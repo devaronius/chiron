@@ -96,7 +96,17 @@ def referenced_paths(text: str):
         yield re.sub(r'[:#].*$', '', token).rstrip('.,;')
 
 
+#: chiron's own source tree, marked by its installer, which is never itself installed.
+#: The prose names installed paths — `.claude/agents/`, `aiOS/aios.config.json`,
+#: `aiOS/maps/` — that the source tree carries only as seeds, so the two checks that
+#: resolve them run in a vault, and in `tools/selftest.sh`'s installed one, instead.
+SOURCE_TREE = (REPO_ROOT / 'tools' / 'chiron-install.py').is_file()
+SOURCE_SKIP = ("chiron's source tree carries these paths only as seeds; "
+               'tools/selftest.sh checks them inside an installed vault')
+
+
 class TestReferencedPathsExist(unittest.TestCase):
+    @unittest.skipIf(SOURCE_TREE, SOURCE_SKIP)
     def test_no_prose_points_at_a_file_that_does_not_exist(self):
         missing = {}
         for doc in documents():
@@ -119,6 +129,7 @@ class TestReferencedPathsExist(unittest.TestCase):
         # one vault's size turns every new note into a failing test somewhere else.
         self.assertGreater(found, 20, 'the extractor matched almost nothing')
 
+    @unittest.skipIf(SOURCE_TREE, SOURCE_SKIP)
     def test_allowlist_has_no_dead_entries(self):
         # An allowlisted path that now exists, or is no longer referenced anywhere, is
         # a claim nobody is checking. Drop it rather than leaving it to rot.

@@ -20,8 +20,12 @@ _spec = importlib.util.spec_from_file_location('coverage_gap', _PATH)
 cg = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cg)
 
-CONFIG = json.loads((_HERE.parents[3] / 'aios.config.json').read_text(encoding='utf-8'))
-CODE = CONFIG['code']
+#: chiron's own source tree, which carries the config only as a seed. Marked by the
+#: installer, which is never itself installed — a vault running on defaults, with no
+#: aios.config.json, is still a vault and still runs these checks.
+SOURCE_TREE = (_HERE.parents[4] / 'tools' / 'chiron-install.py').is_file()
+_CONFIG = _HERE.parents[3] / 'aios.config.json'
+CODE = json.loads(_CONFIG.read_text(encoding='utf-8'))['code'] if _CONFIG.is_file() else {}
 
 
 #: Each `code` key and how to read its value off the module. A key present in the config
@@ -49,6 +53,11 @@ class TestConfigIsLive(unittest.TestCase):
     set: a vault with no code to scan configures nothing, and the checks it would drive
     are off by design rather than broken.
     """
+
+    def setUp(self):
+        if SOURCE_TREE:
+            self.skipTest("chiron's source tree carries aios.config.json only as a seed; "
+                          'tools/selftest.sh runs this inside an installed vault')
 
     def test_every_config_key_drives_a_constant(self):
         for key, value in CODE.items():
