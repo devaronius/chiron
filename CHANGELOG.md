@@ -50,13 +50,14 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Fixed
 
-- **`aiOS/tools/vault/tests` passes in chiron's own source tree.** `test_doc_paths` and
-  `test_coverage_gap` check the *installed* layout (`aiOS/aios.config.json`,
+- **`aiOS/tools/vault/tests` passes in chiron's own source tree** (#18). `test_doc_paths`
+  and `test_coverage_gap` check the *installed* layout (`aiOS/aios.config.json`,
   `.claude/agents/`, `aiOS/maps/`), which the source tree carries only as seeds, so
-  `run-tests.sh` there reported 3 failures and an import error on every run. Both now
-  skip with that reason when no `aiOS/aios.config.json` exists, the way
-  `test_adapter_parity` already does. `tools/selftest.sh` still runs them in an
-  installed vault, where they pass.
+  `run-tests.sh` there reported 3 failures and an import error on every run. The four
+  installed-layout tests now skip, with that reason, only where `tools/chiron-install.py`
+  exists. The installer is never installed, so a vault, including one running on defaults
+  without `aios.config.json`, still runs them, and `tools/selftest.sh` runs them in an
+  installed vault. `test_coverage_gap` no longer reads the config at import.
 
 - **`wiki-sync.py --update` baselined sources the wiki did not reflect.** It now refuses
   while a NEW source is cited by no wiki note, or a CHANGED source is NOT RECONCILED, and
