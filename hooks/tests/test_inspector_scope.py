@@ -494,7 +494,8 @@ class TestRoundOneOfReview(ScopeCase):
     def test_a_digit_before_a_redirect_belongs_to_the_word(self):
         # `c16>&1` opens c16 and redirects; stripping `6>&1` would judge `c1`.
         self.assertRefused('git -C /tmp/claude/scratchpad/c16>&1 status')
-        self.assertRefused('ls c16>/dev/null')
+        # Read as the shell reads it: `ls c16`, stdout discarded — harmless.
+        self.assertAllowed('ls c16>/dev/null')
         for command in ('ls 2>&1', 'ls >/dev/null', 'ls 2>/dev/null', 'ls &>/dev/null'):
             self.assertAllowed(command)
         self.assertRefused('ls >/dev/nullX')
@@ -518,6 +519,52 @@ class TestRoundOneOfReview(ScopeCase):
                         'git worktree add /tmp/claude/scratchpad/wt feat/x'):
             self.assertRefused(command)
         self.assertAllowed('git worktree add --detach /tmp/claude/scratchpad/wt origin/feat/x')
+
+
+class TestRoundTwoOfReview(ScopeCase):
+    """Shapes the second review reproduced (chiron#16): the reader must see the words
+    the shell sees, and containment must compare files, not spellings."""
+
+    def test_the_lexer_reads_escapes_and_fds_as_the_shell_does(self):
+        self.assertEqual(scope._lex('printf x w\\ 2>&1'),
+                         [('word', 'printf'), ('word', 'x'), ('word', 'w 2'),
+                          ('op', '>&'), ('word', '1')])
+        self.assertEqual(scope._lex('ls 2>&1'),
+                         [('word', 'ls'), ('op', '2>&'), ('word', '1')])
+        self.assertEqual(scope._lex("echo 'a b>&1 '"),
+                         [('word', 'echo'), ('word', 'a b>&1 ')])
+
+    @registered('/tmp/claude/scratchpad/w ')
+    def test_an_escaped_or_quoted_space_cannot_shorten_a_path(self):
+        # The shell keeps `w 2`; a stripper working on raw text judged `w `.
+        self.assertRefused('git -C /tmp/claude/scratchpad/w\\ 2>&1 status')
+        self.assertRefused("git -C '/tmp/claude/scratchpad/w 2>&1 ' status")
+
+    def test_a_case_swapped_spelling_of_the_repo_is_still_the_repo(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            repo = pathlib.Path(directory) / 'Repo'
+            (repo / 'scratchpad').mkdir(parents=True)
+            swapped = pathlib.Path(directory) / 'rEPO'
+            if not swapped.exists():
+                self.skipTest('case-sensitive filesystem: a case-swapped path is another path')
+            with mock.patch.object(scope, 'REPO_ROOT', repo):
+                self.assertIsNotNone(
+                    scope.refuse_write(str(swapped / 'scratchpad' / 'aiOS' / 'x.py')))
+                self.assertIsNotNone(scope.refuse_write(str(repo / 'scratchpad' / 'x.py')))
+
+    def test_unittest_and_the_runner_run_only_from_a_review_tree(self):
+        # `-m` puts the working directory first on sys.path: a `unittest` package
+        # written there would run instead of the stdlib one.
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            pad = pathlib.Path(directory) / 'scratchpad'
+            pad.mkdir()
+            self.assertIsNotNone(scope.refuse_bash(
+                f'python3 -m unittest discover -s {REPO_ROOT}/.claude/hooks/tests', pad))
+            self.assertIsNotNone(scope.refuse_bash(
+                f'{REPO_ROOT}/aiOS/tools/run-tests.sh', pad))
+        self.assertAllowed('python3 -m unittest discover -s .claude/hooks/tests')
 
 
 class TestWriteScope(unittest.TestCase):

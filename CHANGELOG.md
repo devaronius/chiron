@@ -52,9 +52,11 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 - **A strict command reader in `inspector-scope.py`** (#15). The regex splitter read
   commands differently from the shell in a new place every time a consumer probed it,
-  through twelve review rounds on its testbench (devaronius/gcms#294). So each command is
-  now read once with `shlex`, operators as tokens, and must be plain words joined by `&&` or
-  `|`.
+  through twelve review rounds on its testbench (devaronius/gcms#294). Each command is now
+  read once by a small lexer that handles quoting, escapes, operators and redirection file
+  descriptors in one left-to-right pass, as the shell does. Nothing is stripped or split
+  before the quoting is known, so `w\\ 2>&1` stays the word `w 2`. The command must be
+  plain words joined by `&&` or `|`.
   - The only redirections allowed are `2>&1` and `>/dev/null`.
   - Refused: newlines, comments (found by reading with and without them), `;`, `||`, a
     lone `&`, subshells, heredocs, a leading `NAME=value`, and an unquoted `$`, backtick,
@@ -79,7 +81,11 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   - `sed` is limited to `sed -n '<range>p'`, and `find` loses its run and delete actions.
   - `awk`, `file` and `mktemp` are gone.
 - **Writes** resolve `..` and symlinks before the scratchpad check, never land inside a
-  `.git` (any case), and never in a `scratchpad` folder inside the repo.
+  `.git` (any case), and never in a `scratchpad` folder inside the repo. "Inside the repo"
+  is decided by file identity (`samefile`), not by spelling, so a case-swapped path on a
+  case-insensitive filesystem is still the repo.
+- **`python3 -m unittest` and `run-tests.sh`** run only with the working directory in the
+  repo or a registered worktree, because `-m` imports from it first.
 - **The configured client, the reporters, the suites and `run-tests.sh`** run only from
   the repo or a live registered worktree, not from a file of that name elsewhere.
 - **The inspector's report** carries five sections after the recommendation and basis:

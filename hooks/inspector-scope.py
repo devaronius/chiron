@@ -221,53 +221,119 @@ REPORTER_RE = re.compile(
 
 HEREDOC = re.compile(r'<<-?\s*[\'"]?(\w+)[\'"]?')
 ENV_ASSIGN = re.compile(r'^\w+=')
-OPERATOR_CHARS = set('();<>|&')
-#: The only operators a command may use. `;`, `||`, a lone `&` and subshells are
-#: refused rather than interpreted — fewer shapes, fewer places to read a command
-#: differently from the shell.
+#: The only operators a command may join with. `;`, `||`, a lone `&` and subshells are
+#: refused rather than interpreted — fewer shapes, fewer places to read wrongly.
 ALLOWED_OPERATORS = {'&&', '|'}
-#: The redirections that name no file. Bounded, so `>/dev/nullX` is not one.
-# Anchored at a word start: in `c16>&1` the shell opens `c16` and redirects, so the `6`
-# is part of the path, not a file descriptor the stripper may take.
-HARMLESS_REDIRECTS = re.compile(
-    r'(?<!\S)(?:\d|&)?>\s*/dev/null(?=$|\s)|(?<!\S)\d?>&\d(?=$|\s)')
+OPERATORS = ('&&', '||', '>>', '<<', '>&', '&>', '<&', '>|', '|', '&', ';', '<', '>',
+             '(', ')')
+#: Characters the shell expands outside single quotes ($ and ` inside "…" too).
 EXPANSION_CHARS = set('{}*?[')
 
 
-def _unquoted_expansion(command: str) -> str | None:
-    """The first brace or glob character the shell would expand, if any.
+class _Reject(Exception):
+    pass
 
-    Expansion makes words after the hook has judged the command: `{--output=x,y}`
-    becomes `--output=x y`, and `*` becomes whatever names sit in the directory —
-    including a file the agent named `--upload-pack=<cmd>`. Read with the shell's own
-    quoting: nothing is special inside '…'; a backslash escapes inside "…" and outside.
+
+def _lex(command: str) -> list[tuple[str, str]]:
+    """The command as the shell's tokeniser sees it: ('word', text) and ('op', text).
+
+    Hand-written rather than regex-then-shlex, because every review of the earlier
+    reader found a new place where stripping or splitting text *before* the quoting was
+    read gave the hook a different command than the shell: an escaped quote, a `#`
+    hiding a quote, `c16>&1`, `w\\ 2>&1`. Here quoting, escapes and operators are read
+    in one pass, left to right, as the shell does.
+
+    A redirection's file descriptor is the word right before it only when that word is
+    unquoted digits: `2>&1` is fd 2, `w\\ 2>&1` is the word `w 2` and then `>&1`.
     """
-    quote, escaped = None, False
-    for char in command:
-        if escaped:
-            escaped = False
-        elif quote == "'":
+    tokens: list[tuple[str, str]] = []
+    word, plain_digits, started, quote = '', True, False, None
+    i, n = 0, len(command)
+
+    def end_word():
+        nonlocal word, plain_digits, started
+        if started:
+            tokens.append(('word', word))
+        word, plain_digits, started = '', True, False
+
+    while i < n:
+        char = command[i]
+        if quote == "'":
             if char == "'":
                 quote = None
-        elif char == '\\':
-            escaped = True
-        elif char in ('$', '`'):
-            return char                     # expands outside '…', inside "…" too
-        elif quote == '"':
+            else:
+                word += char
+            i += 1
+            continue
+        if quote == '"':
             if char == '"':
                 quote = None
+            elif char in '$`':
+                raise _Reject(f'`{char}` inside double quotes expands; spell the value out')
+            elif char == '\\' and i + 1 < n:
+                following = command[i + 1]
+                word += following if following in '$`"\\' else '\\' + following
+                i += 1
+            else:
+                word += char
+            i += 1
+            continue
+        if char in ' \t':
+            end_word()
+        elif char in '\r\n':
+            raise _Reject('one command per call — no newlines')
+        elif char == '\\':
+            if i + 1 >= n:
+                raise _Reject('a trailing backslash')
+            word += command[i + 1]
+            started, plain_digits = True, False
+            i += 1
         elif char in ('"', "'"):
-            quote = char
+            quote, started, plain_digits = char, True, False
+        elif char == '#' and not started:
+            raise _Reject('a `#` comment — the shell drops what follows it, so the hook '
+                          'would judge text that never runs')
+        elif char in '$`':
+            raise _Reject(f'an unquoted `{char}` expands into words the hook never saw; '
+                          'spell values out')
         elif char in EXPANSION_CHARS:
-            return char
-    return None
+            raise _Reject(f'an unquoted `{char}` — the shell expands braces and globs into '
+                          "words the hook never saw; quote patterns in '…'")
+        elif char in '|&;<>()':
+            op = next(o for o in OPERATORS if command.startswith(o, i))
+            fd = None
+            if op[0] in '<>' or op in ('>&', '<&'):
+                if started and plain_digits and word:
+                    fd = word                       # `2>`: the digits are the fd
+                    word, plain_digits, started = '', True, False
+            end_word()
+            tokens.append(('op', op if fd is None else fd + op))
+            i += len(op)
+            continue
+        else:
+            word += char
+            started = True
+            if not char.isdigit():
+                plain_digits = False
+        i += 1
+    if quote:
+        raise _Reject('unbalanced quotes')
+    end_word()
+    return tokens
 
 
-def _tokens(command: str, comments: bool) -> list[str]:
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    lexer.commenters = '#' if comments else ''
-    return list(lexer)
+def _harmless_redirect(op: str, target: tuple[str, str] | None) -> bool:
+    """`[n]>&m`, `[n]>/dev/null` and `&>/dev/null` — the redirections naming no file."""
+    if target is None or target[0] != 'word':
+        return False
+    fd, sign = op.rstrip('>&<|'), op[len(op.rstrip('>&<|')):]
+    if fd and not fd.isdigit():
+        return False
+    if sign == '>&':
+        return target[1].isdigit()
+    if sign in ('>', '&>') and (sign == '>' or not fd):
+        return target[1] == '/dev/null'
+    return False
 
 
 def commands(command: str) -> tuple[list[list[str]] | None, str | None]:
@@ -276,47 +342,38 @@ def commands(command: str) -> tuple[list[list[str]] | None, str | None]:
 
 
 def commands_and_joins(command: str):
-    """The simple commands in [command], each a list of plain words — or why not.
+    """The simple commands in [command], each a list of plain words, and the operators
+    joining them — or why the command is not that shape.
 
-    **Strict on purpose.** A regex splitter read commands differently from the shell
-    in a new place every time it was probed: an escaped quote, a `#` hiding a quote, a
-    lone `&`, a brace that expanded into a flag. So the command is read once with the
-    shell's rules (`shlex`, operators as tokens) and must be plain words joined by
-    `&&` or `|`, carrying only the redirections `2>&1` and `>/dev/null`. No newlines,
-    no comments, no `;`, no subshells, no `$`, no backticks, no leading `NAME=value`,
-    no unquoted brace or glob. A comment is found by reading with and without them:
-    `echo a#b && x` is no comment to the shell, but is to shlex.
+    **Strict on purpose.** Plain words joined by `&&` or `|`, with only the
+    redirections `[n]>&m`, `[n]>/dev/null` and `&>/dev/null`. No newlines, no comments,
+    no `;`, `||`, lone `&`, subshells or heredocs, no unquoted `$`, backtick, brace or
+    glob, no leading `NAME=value`.
     """
-    if HEREDOC.search(command):
-        return None, ('a heredoc — run the command inline; a heredoc smuggles an '
-                      'interpreter past the allowlist'), []
-    if '\n' in command or '\r' in command:
-        return None, 'one command per call — no newlines', []
-    command = HARMLESS_REDIRECTS.sub(' ', command)
-    expanded = _unquoted_expansion(command)
-    if expanded:
-        return None, (f'an unquoted `{expanded}` — the shell expands variables, backticks, '
-                      'braces and globs into words the hook never saw; quote patterns in '
-                      "'…' and spell values out"), []
     try:
-        read = _tokens(command, comments=True)
-        literal = _tokens(command, comments=False)
-    except ValueError:
-        return None, 'unbalanced quotes, or a `#` comment hiding one', []
-    if read != literal:
-        return None, ('a `#` comment — the shell drops what follows it, so the hook would '
-                      'judge text that never runs'), []
+        tokens = _lex(command)
+    except _Reject as reason:
+        return None, str(reason), []
     out: list[list[str]] = [[]]
     joins: list[str] = []
-    for token in read:
-        if token and set(token) <= OPERATOR_CHARS:
-            if token not in ALLOWED_OPERATORS:
-                return None, (f'`{token}` — join commands with `&&` or `|` only; a '
-                              'redirection writes a file the hook does not see'), []
+    i = 0
+    while i < len(tokens):
+        kind, text = tokens[i]
+        if kind == 'word':
+            out[-1].append(text)
+        elif any(c in text for c in '<>'):
+            target = tokens[i + 1] if i + 1 < len(tokens) else None
+            if not _harmless_redirect(text, target):
+                return None, (f'`{text}` — a redirection writes or reads a file the hook '
+                              'does not see; only `2>&1` and `>/dev/null` forms are '
+                              'allowed'), []
+            i += 1                                  # skip its target
+        elif text in ALLOWED_OPERATORS:
             out.append([])
-            joins.append(token)
-            continue
-        out[-1].append(token)
+            joins.append(text)
+        else:
+            return None, (f'`{text}` — join commands with `&&` or `|` only'), []
+        i += 1
     if any(not words for words in out):
         return None, 'an operator with no command on one side', []
     for words in out:
@@ -329,6 +386,29 @@ def commands_and_joins(command: str):
 def _resolve(path: str, cwd: pathlib.Path) -> pathlib.Path:
     target = pathlib.Path(os.path.expanduser(path))
     return pathlib.Path(os.path.normpath(target if target.is_absolute() else cwd / target))
+
+
+def _within(path, root) -> bool:
+    """[path] is [root] or inside it, by file identity, not by spelling.
+
+    macOS paths ignore case, so `/USERS/…/repo/x` names the repo while comparing as a
+    different string; `samefile` compares the files. A path not yet created is judged
+    by its nearest existing ancestor.
+    """
+    candidate = pathlib.Path(os.path.realpath(path))
+    if not os.path.exists(root):
+        # Nothing on disk to compare by identity (a root git lists is always there, so
+        # this is a test's fixture): fall back to the resolved spelling.
+        real = os.path.realpath(root)
+        return str(candidate) == real or str(candidate).startswith(real + os.sep)
+    for ancestor in (candidate, *candidate.parents):
+        if ancestor.exists():
+            try:
+                if os.path.samefile(ancestor, root):
+                    return True
+            except OSError:
+                return False
+    return False
 
 
 def _registered_roots() -> set[str]:
@@ -376,7 +456,8 @@ def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
         if previous == '-C':
             where = _resolve(word, where)
         previous = word
-    if os.path.realpath(where) not in _registered_roots():
+    if not any(_within(where, root) and _within(root, where)
+               for root in _registered_roots()):
         return ('Run git from the root of this repository or of one of its worktrees '
                 '(`git worktree list`) — anywhere else git may open a repository whose '
                 'config runs a program.')
@@ -484,6 +565,11 @@ def refuse_python(segment: str, cwd: pathlib.Path = REPO_ROOT) -> str | None:
                                for script in SCRIPTS):
         return None
     suite = UNITTEST_RE.match(segment)
+    if suite and not in_review_tree('.', cwd):
+        # `-m` puts the working directory first on sys.path, so a `unittest` package
+        # the agent wrote there would run instead of the stdlib's.
+        return ('Run unittest from the repo or a registered worktree — `-m` imports from '
+                'the working directory first.')
     if suite:
         return None if in_review_tree(suite.group(1), cwd) else (
             f'Discover a tests/ directory of this repo or of a worktree git registered '
@@ -555,7 +641,7 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
                     'that votes or moves a work item — that is what keeps the sign-off '
                     'with the human. curl could do both.')
         if RUNNER_RE.match(segment):
-            if not in_review_tree(words[0], cwd):
+            if not in_review_tree(words[0], cwd) or not in_review_tree('.', cwd):
                 return ('Run aiOS/tools/run-tests.sh from this repo or a worktree git '
                         'registered for it.')
             continue
@@ -573,27 +659,21 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
     return None
 
 
-def in_review_tree(path: str, cwd: pathlib.Path) -> bool:
-    """Inside the repo or a live registered worktree, once symlinks are resolved —
-    where a script is the branch under review, not one the agent wrote."""
-    target = os.path.realpath(_resolve(path, cwd))
-    return any(target == root or target.startswith(root + os.sep)
-               for root in _registered_roots())
+def in_review_tree(path, cwd: pathlib.Path) -> bool:
+    """Inside the repo or a live registered worktree, by file identity — where a
+    script is the branch under review, not one the agent wrote."""
+    target = _resolve(str(path), cwd)
+    return any(_within(target, root) for root in _registered_roots())
 
 
 def in_scratchpad(path: pathlib.Path) -> bool:
-    """Under a `scratchpad` directory once `..` is resolved, and not inside the
-    repository — a folder of that name in the repo is still the repo."""
-    # realpath, not normpath: a symlink committed to a PR branch would otherwise let
-    # a write through the worktree land outside the scratchpad.
+    """Under a `scratchpad` directory once `..` and symlinks are resolved, and not inside
+    the repository by file identity — a folder of that name in the repo is still the
+    repo, however its path is spelled."""
     resolved = pathlib.Path(os.path.realpath(path))
     if 'scratchpad' not in resolved.parts:
         return False
-    try:
-        resolved.relative_to(os.path.realpath(REPO_ROOT))
-        return False
-    except ValueError:
-        return True
+    return not _within(resolved, REPO_ROOT)
 
 
 def refuse_write(path: str) -> str | None:
