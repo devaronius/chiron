@@ -56,7 +56,6 @@ import json
 import pathlib
 import os
 import re
-import shlex
 import subprocess
 import sys
 
@@ -219,7 +218,6 @@ REPORTER_RE = re.compile(
     r'))\b(.*)$'
 )
 
-HEREDOC = re.compile(r'<<-?\s*[\'"]?(\w+)[\'"]?')
 ENV_ASSIGN = re.compile(r'^\w+=')
 #: The only operators a command may join with. `;`, `||`, a lone `&` and subshells are
 #: refused rather than interpreted — fewer shapes, fewer places to read wrongly.
@@ -246,6 +244,11 @@ def _lex(command: str) -> list[tuple[str, str]]:
     A redirection's file descriptor is the word right before it only when that word is
     unquoted digits: `2>&1` is fd 2, `w\\ 2>&1` is the word `w 2` and then `>&1`.
     """
+    # Anywhere, quoted or not: a backslash before a newline is a line continuation the
+    # shell deletes (`--upload-pa\\<newline>ck=` runs as `--upload-pack=`), and a
+    # newline inside quotes is a word the shell keeps whole. One command per call.
+    if '\n' in command or '\r' in command:
+        raise _Reject('one command per call — no newlines, quoted or escaped')
     tokens: list[tuple[str, str]] = []
     word, plain_digits, started, quote = '', True, False, None
     i, n = 0, len(command)
@@ -280,8 +283,6 @@ def _lex(command: str) -> list[tuple[str, str]]:
             continue
         if char in ' \t':
             end_word()
-        elif char in '\r\n':
-            raise _Reject('one command per call — no newlines')
         elif char == '\\':
             if i + 1 >= n:
                 raise _Reject('a trailing backslash')

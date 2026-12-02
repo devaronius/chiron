@@ -553,6 +553,15 @@ class TestRoundTwoOfReview(ScopeCase):
                     scope.refuse_write(str(swapped / 'scratchpad' / 'aiOS' / 'x.py')))
                 self.assertIsNotNone(scope.refuse_write(str(repo / 'scratchpad' / 'x.py')))
 
+    def test_a_line_continuation_cannot_rebuild_a_refused_option(self):
+        # The shell deletes a backslash-newline pair, quoted or not:
+        # `--upload-pa\\<LF>ck=` runs as `--upload-pack=`.
+        for command in ("git ls-remote --upload-pa\\\nck='touch x' .",
+                        'git fetch origin "--ref\\\nmap=+refs/heads/x:refs/heads/main" x',
+                        'git -C /tmp/claude/scratch\\\npad/x status',
+                        "echo 'a\nb'"):
+            self.assertRefused(command)
+
     def test_unittest_and_the_runner_run_only_from_a_review_tree(self):
         # `-m` puts the working directory first on sys.path: a `unittest` package
         # written there would run instead of the stdlib one.
