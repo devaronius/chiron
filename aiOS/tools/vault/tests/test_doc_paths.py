@@ -97,6 +97,14 @@ def referenced_paths(text: str):
 
 
 class TestReferencedPathsExist(unittest.TestCase):
+    def setUp(self):
+        # The prose names installed paths — `.claude/agents/`, `aiOS/aios.config.json`,
+        # `aiOS/maps/` — that chiron's own source tree only carries as seeds. Checked
+        # where they exist: in a vault, and in `tools/selftest.sh`'s installed one.
+        if not (REPO_ROOT / 'aiOS' / 'aios.config.json').is_file():
+            self.skipTest('no aiOS/aios.config.json — not an installed vault; '
+                          'tools/selftest.sh runs this inside one')
+
     def test_no_prose_points_at_a_file_that_does_not_exist(self):
         missing = {}
         for doc in documents():

@@ -20,8 +20,11 @@ _spec = importlib.util.spec_from_file_location('coverage_gap', _PATH)
 cg = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cg)
 
-CONFIG = json.loads((_HERE.parents[3] / 'aios.config.json').read_text(encoding='utf-8'))
-CODE = CONFIG['code']
+#: Seeded at install, so it exists in a vault and not in chiron's own source tree —
+#: where `tools/selftest.sh` runs this suite inside an installed vault instead.
+_CONFIG = _HERE.parents[3] / 'aios.config.json'
+INSTALLED = _CONFIG.is_file()
+CODE = json.loads(_CONFIG.read_text(encoding='utf-8'))['code'] if INSTALLED else {}
 
 
 #: Each `code` key and how to read its value off the module. A key present in the config
@@ -49,6 +52,11 @@ class TestConfigIsLive(unittest.TestCase):
     set: a vault with no code to scan configures nothing, and the checks it would drive
     are off by design rather than broken.
     """
+
+    def setUp(self):
+        if not INSTALLED:
+            self.skipTest('no aiOS/aios.config.json — not an installed vault; '
+                          'tools/selftest.sh runs this inside one')
 
     def test_every_config_key_drives_a_constant(self):
         for key, value in CODE.items():
