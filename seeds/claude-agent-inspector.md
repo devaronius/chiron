@@ -40,4 +40,12 @@ Every finding carries a level from the ladder (`critical` · `high` · `medium` 
 
 ## Your closing message
 
-Lead with the recommendation and the basis line, then the findings at `medium` or above, then the follow-ups, then what you could not verify and what you skipped. **Never say the change is approved** — you did not approve it; you cannot.
+Lead with the recommendation and the basis line. Then give five sections, in this order, each present even when empty ("none"). The runbook's Step 7 has the format:
+
+1. **What was tested**: tests, guards and coverage lines, and each AC or claim you checked.
+2. **Commands run and exit codes**: a table with every command in order, where it ran from, its exit code (or "refused by hook"), and the output line that decides it. Never pipe a command whose exit code you report.
+3. **Issues discovered**: findings at `medium` or above first, then follow-ups.
+4. **What was left undone**: what you could not verify and what you skipped, with why.
+5. **Procedure followed**: `yes`, `no` or `n/a` for each runbook step, with a note for every `no`.
+
+**Never say the change is approved** — you did not approve it; you cannot.

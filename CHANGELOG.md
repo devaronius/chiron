@@ -48,6 +48,55 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `aios.config.json`). Module tests ship as `aiOS/tools/vault/tests/test_archive_module.py`. First built in the
   Catharina Gilde Helmond vault.
 
+### Changed — the inspector reads commands like the shell, and reports in five sections
+
+- **A strict command reader in `inspector-scope.py`** (#15). The regex splitter read
+  commands differently from the shell in a new place every time a consumer probed it,
+  through twelve review rounds on its testbench (devaronius/gcms#294). Each command is now
+  read once by a small lexer that handles quoting, escapes, operators and redirection file
+  descriptors in one left-to-right pass, as the shell does. Nothing is stripped or split
+  before the quoting is known, so `w\\ 2>&1` stays the word `w 2`. The command must be
+  plain words joined by `&&` or `|`.
+  - The only redirections allowed are `2>&1` and `>/dev/null`.
+  - Refused: newlines, comments (found by reading with and without them), `;`, `||`, a
+    lone `&`, subshells, heredocs, a leading `NAME=value`, and an unquoted `$`, backtick,
+    `{`, `}`, `*`, `?` or `[`. The harmless redirections are matched only at a word start
+    (in `c16>&1` the `6` is part of the path). `cd` takes one existing directory and is
+    followed, so git is judged in the directory it really runs in; a `cd` inside a pipe
+    is refused, because a pipeline's subshells move nothing.
+- **git only reads, in a repository git registered.**
+  - git runs only where the repository it opens is the repo or a live registered worktree
+    (`git worktree list`, prunable entries skipped), so a bare repo or `.GIT` the agent
+    wrote cannot run its config.
+  - `--upload-pack`, `--receive-pack`, `--exec`, `--output`, `--ext-diff` and
+    `--textconv` are refused in any abbreviation, and `--git-dir` / `--work-tree` are
+    refused.
+  - `fetch` takes no refspec and no `--refmap`; `worktree add` requires `--detach` and
+    `remove` takes only `--force`.
+  - `branch`, `remote` and `symbolic-ref` are allowed only in their listing forms.
+- **Read-only heads stay read-only.**
+  - `sort` loses `--output`, `--compress-program`, `--batch-size` and `-T`, including inside
+    a short-option cluster such as `-no`; `uniq` loses its output operand, `-` included;
+    `rg` loses `--pre`.
+  - `sed` is limited to `sed -n '<range>p'`, and `find` loses its run and delete actions.
+  - `awk`, `file` and `mktemp` are gone.
+- **Writes** resolve `..` and symlinks before the scratchpad check, never land inside a
+  `.git` (any case), and never in a `scratchpad` folder inside the repo. "Inside the repo"
+  is decided by file identity (`samefile`), not by spelling, so a case-swapped path on a
+  case-insensitive filesystem is still the repo.
+- **`python3 -m unittest` and `run-tests.sh`** run only with the working directory in the
+  repo or a registered worktree, because `-m` imports from it first.
+- **The configured client, the reporters, the suites and `run-tests.sh`** run only from
+  the repo or a live registered worktree, not from a file of that name elsewhere.
+- **The inspector's report** carries five sections after the recommendation and basis:
+  1. what was tested;
+  2. commands run and exit codes (never piped when the code is reported);
+  3. issues discovered;
+  4. what was left undone;
+  5. whether the procedure was followed, per runbook step.
+
+  This is in `inspector.runbook.md` Step 7 and the seeded Claude adapter.
+
 ### Fixed
 
 - **`wiki-sync.py --update` baselined sources the wiki did not reflect.** It now refuses
