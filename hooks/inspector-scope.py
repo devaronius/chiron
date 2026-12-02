@@ -54,7 +54,10 @@ from __future__ import annotations
 
 import json
 import pathlib
+import os
 import re
+import shlex
+import subprocess
 import sys
 
 AGENT = 'inspector'
@@ -72,13 +75,27 @@ def _config() -> dict:
 
 _AGENTS = (_config().get('agents') or {}).get(AGENT) or {}
 
-# Read-only shell. Nothing here writes to the repo, the remote, or the board.
+# Read-only shell. Nothing here writes to the repo, the remote, or the board — and
+# the heads that *can* run a program or write a file through some flag (`sort`, `uniq`,
+# `rg`, `sed`, `find`) are judged by `refuse_head`, not waved through. Gone entirely:
+# `awk` (`system()`), `file` (`-C` writes), `mktemp`.
 ALLOWED_HEADS = {
     'grep', 'egrep', 'fgrep', 'rg', 'find', 'ls', 'cat', 'head', 'tail', 'wc',
-    'sort', 'uniq', 'cut', 'tr', 'jq', 'shasum', 'sha256sum', 'file', 'stat',
-    'basename', 'dirname', 'echo', 'printf', 'true', 'diff', 'date', 'cd', 'pwd',
-    'mktemp', 'awk', 'sed',
+    'sort', 'uniq', 'cut', 'tr', 'jq', 'shasum', 'sha256sum', 'stat',
+    'basename', 'dirname', 'echo', 'printf', 'true', 'diff', 'date', 'pwd', 'sed',
 }
+# Options that make an otherwise read-only head run a program or write a file. Matched
+# by prefix, because GNU long options accept any unambiguous abbreviation.
+HEAD_REFUSED_OPTIONS = {
+    'sort': ('--output', '--compress-program', '--batch-size', '--temporary-directory',
+             '-o', '-T'),
+    'rg': ('--pre',),
+    'find': ('-exec', '-execdir', '-ok', '-okdir', '-delete', '-fprint', '-fprintf',
+             '-fls'),
+}
+# `sed` reads a line range and nothing else: `-i` edits in place and a `w` command
+# writes, so only `sed -n '<range>p' <file>` is let through.
+SED_PRINT = re.compile(r'^(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?p$')
 
 #: The toolchain the Inspector runs to turn opinions into facts — `agents.inspector.
 #: buildCommands` in aios.config.json, e.g. ["flutter", "dart", "go", "npm"]. Empty by
@@ -97,8 +114,19 @@ GIT_READONLY = {
 }
 # Global options that take a value, so the value is not mistaken for the subcommand.
 # `-c key=value` is deliberately absent: a config override can run a command
-# (`core.fsmonitor`, `diff.external`), so `git -c … diff` stays refused.
-GIT_VALUE_OPTIONS = {'-C', '--git-dir', '--work-tree', '--namespace'}
+# (`core.fsmonitor`, `diff.external`), so `git -c … diff` stays refused. So are
+# `--git-dir` and `--work-tree`: git must open a repository the hook picked.
+GIT_VALUE_OPTIONS = {'-C', '--namespace'}
+# Options that run a program or write a file, on whichever read verb carries them —
+# `fetch --upload-pack='<cmd>' .` runs <cmd>, `diff --output=<file>` overwrites it.
+# Matched by prefix, since git accepts any unambiguous abbreviation (`--upload-pac`).
+GIT_REFUSED_OPTIONS = ('--upload-pack', '--receive-pack', '--exec', '--output',
+                       '--ext-diff', '--textconv')
+# The forms of the three dual-use verbs that only read.
+GIT_BRANCH_READ = {'-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose',
+                   '--show-current', '--list', '-l', '--contains', '--no-contains',
+                   '--merged', '--no-merged', '--points-at', '--sort', '--format'}
+GIT_REMOTE_READ = {'show', 'get-url', '-v', '--verbose'}
 # The only other global options let through. Anything else before the subcommand is
 # refused rather than skipped: `-c` and `--config-env` set config for one run, and config
 # can name a command (`core.fsmonitor`, `diff.external`) that the read-only verb then runs.
@@ -106,9 +134,6 @@ GIT_GLOBAL_FLAGS = {'--no-pager', '-P', '--version', '--help'}
 # `git config` reads or writes; only the reading forms are let through, because a written
 # `core.fsmonitor` is run by the very next `git status`.
 GIT_CONFIG_READ = {'--get', '--get-all', '--get-regexp', '--list', '-l'}
-# Git reads config from the environment too (`GIT_CONFIG_COUNT`/`_KEY_n`/`_VALUE_n`,
-# `GIT_CONFIG_PARAMETERS`, `GIT_EXTERNAL_DIFF`), and `segments()` drops a leading `X=…`.
-GIT_ENV = re.compile(r'(?:^|[\s;|&(])GIT_\w*=')
 GIT_WORKTREE_OK = {'add', 'list', 'remove', 'prune'}
 
 # `python3` is allowed ONLY as a launcher for a named script — never `-c`, never a
@@ -119,10 +144,6 @@ GIT_WORKTREE_OK = {'add', 'list', 'remove', 'prune'}
 # sign-off with the human. With none configured, mode 2 (review a pull request) is
 # simply unavailable and the runbook says so.
 SCRIPTS = tuple(_AGENTS.get('scripts') or ())
-SCRIPT_RE = (re.compile(r'^python3?\s+\S*(?:' +
-                        '|'.join(re.escape(s) for s in SCRIPTS) + r')\b')
-             if SCRIPTS else None)
-
 # The vault reporters. Without these a review of a docs change cannot reproduce the
 # one class of evidence such a PR actually carries — lint state, wiki drift, whether
 # a note is capture-ready — so the Inspector is left restating the author's own
@@ -136,10 +157,8 @@ SCRIPT_RE = (re.compile(r'^python3?\s+\S*(?:' +
 # Enumerating what may be passed survives both, because an obfuscated flag is still
 # an unrecognised `-…` word.
 #
-# **It is still not airtight, and the difference matters.** `segments()` does not
-# split on `&` or `$(`, so `ls & python3 …/wiki-sync.py --update` is read as `ls` and
-# the flag is never inspected. That route is pre-existing and tracked as #47470; this
-# list closes the innocent and the abbreviated cases, not a determined one.
+# `commands()` refuses `&`, `$(…)` and every other shape it cannot read as plain
+# words, so the flags checked here are the flags the script receives.
 #
 #   vault-lint.py   --fix     rewrites `created:` frontmatter
 #   wiki-sync.py    --update  re-snapshots the drift baseline, which would let a
@@ -215,49 +234,166 @@ def own_suite(path: str) -> bool:
     return target.is_relative_to(REPO_ROOT) or 'scratchpad' in target.parts
 
 
-SEPARATORS = re.compile(r'\|\||&&|[;|\n]')
 HEREDOC = re.compile(r'<<-?\s*[\'"]?(\w+)[\'"]?')
 ENV_ASSIGN = re.compile(r'^\w+=')
-QUOTED = re.compile(r'"[^"]*"|\'[^\']*\'')
+OPERATOR_CHARS = set('();<>|&')
+#: The only operators a command may use. `;`, `||`, a lone `&` and subshells are
+#: refused rather than interpreted — fewer shapes, fewer places to read a command
+#: differently from the shell.
+ALLOWED_OPERATORS = {'&&', '|'}
+#: The redirections that name no file. Bounded, so `>/dev/nullX` is not one.
+HARMLESS_REDIRECTS = re.compile(r'(?:\d|&)?>\s*/dev/null(?=$|\s)|\d?>&\d(?=$|\s)')
+EXPANSION_CHARS = set('{}*?[')
 
 
-def segments(command: str) -> list[str]:
-    """Command heads, with heredoc bodies stripped so their text isn't parsed as code.
+def _unquoted_expansion(command: str) -> str | None:
+    """The first brace or glob character the shell would expand, if any.
 
-    Splitting is quote-aware: a `|` inside `jq '.[] | .key'` is an argument, not a
-    pipe. Separators are located in a same-length masked copy, then sliced out of
-    the original. Kept in step with researcher-scope.py deliberately — a parity
-    test holds the two together rather than a shared import, because a PreToolUse
-    hook must stay cheap to start.
+    Expansion makes words after the hook has judged the command: `{--output=x,y}`
+    becomes `--output=x y`, and `*` becomes whatever names sit in the directory —
+    including a file the agent named `--upload-pack=<cmd>`. Read with the shell's own
+    quoting: nothing is special inside '…'; a backslash escapes inside "…" and outside.
     """
-    heredoc = HEREDOC.search(command)
-    if heredoc:
-        command = command[:heredoc.start()]
-    masked = QUOTED.sub(lambda m: 'Q' * len(m.group(0)), command)
+    quote, escaped = None, False
+    for char in command:
+        if escaped:
+            escaped = False
+        elif quote == "'":
+            if char == "'":
+                quote = None
+        elif char == '\\':
+            escaped = True
+        elif char in ('$', '`'):
+            return char                     # expands outside '…', inside "…" too
+        elif quote == '"':
+            if char == '"':
+                quote = None
+        elif char in ('"', "'"):
+            quote = char
+        elif char in EXPANSION_CHARS:
+            return char
+    return None
 
-    pieces, last = [], 0
-    for found in SEPARATORS.finditer(masked):
-        pieces.append(command[last:found.start()])
-        last = found.end()
-    pieces.append(command[last:])
 
-    out = []
-    for piece in pieces:
-        piece = piece.replace('$(', ' ').replace('`', ' ').strip()
-        words = [w for w in piece.split() if not ENV_ASSIGN.match(w)]
-        if words:
-            out.append(' '.join(words))
-    return out
+def _tokens(command: str, comments: bool) -> list[str]:
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = '#' if comments else ''
+    return list(lexer)
 
 
-def refuse_git(segment: str) -> str | None:
-    words = segment.split()
+def commands(command: str) -> tuple[list[list[str]] | None, str | None]:
+    """The simple commands in [command], each a list of plain words — or why not.
+
+    **Strict on purpose.** A regex splitter read commands differently from the shell
+    in a new place every time it was probed: an escaped quote, a `#` hiding a quote, a
+    lone `&`, a brace that expanded into a flag. So the command is read once with the
+    shell's rules (`shlex`, operators as tokens) and must be plain words joined by
+    `&&` or `|`, carrying only the redirections `2>&1` and `>/dev/null`. No newlines,
+    no comments, no `;`, no subshells, no `$`, no backticks, no leading `NAME=value`,
+    no unquoted brace or glob. A comment is found by reading with and without them:
+    `echo a#b && x` is no comment to the shell, but is to shlex.
+    """
+    if HEREDOC.search(command):
+        return None, ('a heredoc — run the command inline; a heredoc smuggles an '
+                      'interpreter past the allowlist')
+    if '\n' in command or '\r' in command:
+        return None, 'one command per call — no newlines'
+    command = HARMLESS_REDIRECTS.sub(' ', command)
+    expanded = _unquoted_expansion(command)
+    if expanded:
+        return None, (f'an unquoted `{expanded}` — the shell expands variables, backticks, '
+                      'braces and globs into words the hook never saw; quote patterns in '
+                      "'…' and spell values out")
+    try:
+        read = _tokens(command, comments=True)
+        literal = _tokens(command, comments=False)
+    except ValueError:
+        return None, 'unbalanced quotes, or a `#` comment hiding one'
+    if read != literal:
+        return None, ('a `#` comment — the shell drops what follows it, so the hook would '
+                      'judge text that never runs')
+    out: list[list[str]] = [[]]
+    for token in read:
+        if token and set(token) <= OPERATOR_CHARS:
+            if token not in ALLOWED_OPERATORS:
+                return None, (f'`{token}` — join commands with `&&` or `|` only; a '
+                              'redirection writes a file the hook does not see')
+            out.append([])
+            continue
+        out[-1].append(token)
+    if any(not words for words in out):
+        return None, 'an operator with no command on one side'
+    for words in out:
+        if ENV_ASSIGN.match(words[0]):
+            return None, (f'`{words[0]}` — a leading NAME=value can turn a read into a '
+                          'command (GIT_EXTERNAL_DIFF, GIT_CONFIG_*, PYTHONPATH)')
+    return out, None
+
+
+def _resolve(path: str, cwd: pathlib.Path) -> pathlib.Path:
+    target = pathlib.Path(os.path.expanduser(path))
+    return pathlib.Path(os.path.normpath(target if target.is_absolute() else cwd / target))
+
+
+def _registered_roots() -> set[str]:
+    """This repository and the live worktrees git itself registered for it.
+
+    A worktree git lists as `prunable` has lost its directory, and anyone could
+    recreate that path as a repository of their own — so it counts only while its
+    `.git` is there.
+    """
+    roots = {os.path.realpath(REPO_ROOT)}
+    try:
+        listing = subprocess.run(
+            ['git', '-C', str(REPO_ROOT), 'worktree', 'list', '--porcelain'],
+            capture_output=True, text=True, timeout=5, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return roots
+    for block in listing.split('\n\n'):
+        lines = block.splitlines()
+        path = next((l[len('worktree '):] for l in lines if l.startswith('worktree ')), None)
+        if not path or any(l.startswith('prunable') for l in lines):
+            continue
+        if os.path.exists(os.path.join(path, '.git')):
+            roots.add(os.path.realpath(path))
+    return roots
+
+
+def _abbreviates(word: str, refused: tuple[str, ...]) -> str | None:
+    """The refused option [word] spells, allowing any unambiguous abbreviation."""
+    name = word.split('=', 1)[0]
+    for option in refused:
+        if option.startswith('--'):
+            if name.startswith('--') and len(name) > 2 and option.startswith(name):
+                return option
+        elif name.startswith(option):                   # `-o` / `-ofile` / `-T…`
+            return option
+    return None
+
+
+def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
+    # The repository git opens must be one git registered — never a directory the
+    # agent could have filled with a `config` of its own (a bare repository needs no
+    # `.git`), so this checks identity rather than looking for `.git` in a path.
+    where, previous = cwd, None
+    for word in words[1:]:
+        if previous == '-C':
+            where = _resolve(word, where)
+        previous = word
+    if os.path.realpath(where) not in _registered_roots():
+        return ('Run git from the root of this repository or of one of its worktrees '
+                '(`git worktree list`) — anywhere else git may open a repository whose '
+                'config runs a program.')
     subs, skip = [], False
     for word in words[1:]:
         if skip:
             skip = False
         elif word in GIT_VALUE_OPTIONS:
             skip = True
+        elif _abbreviates(word, GIT_REFUSED_OPTIONS):
+            return (f'`{word.split("=", 1)[0]}` makes git run a program or write a file '
+                    '(git accepts any unambiguous prefix of an option); git here only reads')
         elif not word.startswith('-'):
             subs.append(word)
         elif not subs and word.split('=', 1)[0] not in GIT_GLOBAL_FLAGS:
@@ -267,17 +403,37 @@ def refuse_git(segment: str) -> str | None:
     if not subs:
         return None  # bare `git` / `git --version`
     sub = subs[0]
+    flags = {w.split('=', 1)[0] for w in words[1:] if w.startswith('-')} - GIT_GLOBAL_FLAGS
     if sub == 'worktree':
         action = subs[1] if len(subs) > 1 else ''
         if action not in GIT_WORKTREE_OK:
             return f'git worktree {action} — only {", ".join(sorted(GIT_WORKTREE_OK))}'
-        if action == 'add' and 'scratchpad' not in segment:
-            return ('git worktree add must target a path under your scratchpad — a '
-                    'worktree inside the repo is still the repo')
+        if action in ('add', 'remove'):
+            allowed = {'--detach'} if action == 'add' else {'--force', '-f'}
+            if not flags - {'-C'} <= allowed:
+                return (f'git worktree {action} takes only {", ".join(sorted(allowed))} — '
+                        '`-b`, `-B` and `--force` on add create or reset a branch')
+            target = subs[2] if len(subs) > 2 else ''
+            if not target or not in_scratchpad(_resolve(target, where)):
+                return ('git worktree add and remove only a path under your scratchpad — a '
+                        'worktree inside the repo is still the repo')
         return None
     if sub == 'config' and not GIT_CONFIG_READ & set(words):
         return ('Read config with `git config --get <key>` or `--list`; writing it is '
                 'refused, since a written `core.fsmonitor` runs on the next `git status`.')
+    if sub == 'fetch' and any(':' in w or w.startswith('+') for w in subs[1:]):
+        return ('git fetch takes a remote and branch names, no refspec — `+src:dst` '
+                'force-moves a branch someone is standing on')
+    if sub == 'branch' and (not flags - {'-C'} <= GIT_BRANCH_READ
+                            or (len(subs) > 1 and not flags & {'--list', '-l', '--contains',
+                                                               '--no-contains', '--merged',
+                                                               '--no-merged', '--points-at'})):
+        return ('git branch only lists (`-a`, `-r`, `-v`, `--list <pattern>`, '
+                '`--contains <rev>`); a bare name creates a branch and `-d`/`-m`/`-f` move one')
+    if sub == 'remote' and (len(subs) > 1 and subs[1] not in GIT_REMOTE_READ):
+        return '`git remote` only shows (`-v`, `show`, `get-url`); the rest rewrites the remote'
+    if sub == 'symbolic-ref' and (len(subs) != 2 or not flags - {'-C'} <= {'--short', '-q'}):
+        return '`git symbolic-ref` only reads (`git symbolic-ref [--short] HEAD`)'
     if sub not in GIT_READONLY:
         return (f'Review a PR branch with `git worktree add` under your scratchpad, and read '
                 f'with the read-only verbs ({", ".join(sorted(GIT_READONLY))}). `git {sub}` is '
@@ -287,7 +443,27 @@ def refuse_git(segment: str) -> str | None:
     return None
 
 
-def refuse_python(segment: str) -> str | None:
+def refuse_head(words: list[str]) -> str | None:
+    """A read-only head with none of the options that make it run or write."""
+    head = words[0]
+    if head == 'sed':
+        files = words[3:]                       # none: it reads a pipe
+        if len(words) < 3 or words[1] != '-n' or not SED_PRINT.match(words[2]) \
+                or any(w.startswith('-') for w in files):
+            return ("sed only as `sed -n '<from>,<to>p' [file]` — `-i` edits in place and "
+                    'a `w` command writes a file')
+        return None
+    if head == 'uniq' and len([w for w in words[1:] if not w.startswith('-')]) > 1:
+        return '`uniq` with a second operand writes to it; pipe its output instead'
+    hit = next((option for w in words[1:]
+                for option in [_abbreviates(w, HEAD_REFUSED_OPTIONS.get(head, ()))] if option),
+               None)
+    if hit:
+        return f'`{head} {hit}` runs a program, deletes or writes a file'
+    return None
+
+
+def refuse_python(segment: str, cwd: pathlib.Path = REPO_ROOT) -> str | None:
     """None if this is a named script given only flags it is allowed to receive.
 
     Every `-…` word must be on that script's list. Refusing *unknown* flags rather
@@ -295,11 +471,15 @@ def refuse_python(segment: str) -> str | None:
     and a `$(…)` substitution all unrecognised here, where a blocklist of exact
     spellings waved each of them through.
 
-    Not a complete boundary: a command the splitter never reaches — anything after an
-    unsplit `&` or inside `$(…)` — is not inspected at all. Tracked as #47470.
+    `commands()` has already refused `&`, `$(…)` and every other shape this could not
+    read, so the segment is exactly the words the shell will run.
     """
     segment = segment.replace('"', '').replace("'", '')
-    if SCRIPT_RE is not None and SCRIPT_RE.match(segment):
+    words = segment.split()
+    # The configured client is the one script that writes to the board, so it must
+    # be this repository's own file — not one of that name the agent wrote somewhere.
+    if len(words) >= 2 and any(_resolve(words[1], cwd) == REPO_ROOT / script
+                               for script in SCRIPTS):
         return None
     suite = UNITTEST_RE.match(segment)
     if suite:
@@ -333,23 +513,30 @@ def refuse_python(segment: str) -> str | None:
     return None
 
 
-def refuse_bash(command: str) -> str | None:
-    if HEREDOC.search(command):
-        return ('Run the command inline, not as a heredoc — a heredoc smuggles an '
-                'interpreter past the allowlist.')
-    if GIT_ENV.search(QUOTED.sub('', command)):
-        return ('Run git without a `GIT_*=` assignment: git reads config and commands '
-                'from those variables, which walks around the read-only verbs.')
-    for segment in segments(command):
-        words = segment.split()
+def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
+    cwd = cwd or REPO_ROOT
+    parsed, reason = commands(command)
+    if parsed is None:
+        return f'{reason}. Run plain commands, one per call, with paths spelled out.'
+    for words in parsed:
         head = words[0]
+        segment = ' '.join(words)
+        if head == 'cd':
+            # Followed, so git is judged in the directory it will really run in —
+            # which is only sound when the hook resolves the same place the shell will.
+            target = _resolve(words[1], cwd) if len(words) == 2 else None
+            if target is None or words[1].startswith('-') or not target.is_dir():
+                return ('`cd` takes one existing directory and no options — the hook must '
+                        'resolve the same place the shell will')
+            cwd = target
+            continue
         if head in ('python', 'python3'):
-            reason = refuse_python(segment)
+            reason = refuse_python(segment, cwd)
             if reason:
                 return reason
             continue
         if head == 'git':
-            reason = refuse_git(segment)
+            reason = refuse_git(words, cwd)
             if reason:
                 return reason
             continue
@@ -360,7 +547,12 @@ def refuse_bash(command: str) -> str | None:
                     'with the human. curl could do both.')
         if RUNNER_RE.match(segment):
             continue
-        if head in BUILD_HEADS or head in ALLOWED_HEADS:
+        if head in BUILD_HEADS:
+            continue
+        if head in ALLOWED_HEADS:
+            reason = refuse_head(words)
+            if reason:
+                return reason
             continue
         return (f'Use a command on the Inspector allowlist; `{head}` is not on it. Reach '
                 f'a tracker through the configured client ({", ".join(SCRIPTS) or "none configured"}), '
@@ -369,13 +561,31 @@ def refuse_bash(command: str) -> str | None:
     return None
 
 
+def in_scratchpad(path: pathlib.Path) -> bool:
+    """Under a `scratchpad` directory once `..` is resolved, and not inside the
+    repository — a folder of that name in the repo is still the repo."""
+    resolved = pathlib.Path(os.path.normpath(path))
+    if 'scratchpad' not in resolved.parts:
+        return False
+    try:
+        resolved.relative_to(REPO_ROOT)
+        return False
+    except ValueError:
+        return True
+
+
 def refuse_write(path: str) -> str | None:
     if not path:
         return 'no file_path'
-    target = pathlib.Path(path).expanduser()
+    target = _resolve(path, pathlib.Path.cwd())
+    # macOS paths ignore case: `.GIT/config` opens as `.git/config`, and a config
+    # there makes git run a program of the writer's choosing.
+    if any(part.lower() == '.git' for part in target.parts):
+        return ('Never write inside a `.git` directory — a config there makes git run a '
+                'program of your choosing.')
     # Matched as a path SEGMENT rather than a substring, so a checkout that happens
     # to live under a directory of that name does not switch the whole scope off.
-    if 'scratchpad' in target.parts:
+    if in_scratchpad(target):
         return None
     return (f'Write to your scratchpad; {path} is outside it. The Inspector never writes '
             'code (you review it, you do not change it), docs/ or .claude/. Report the '
@@ -395,7 +605,8 @@ def main() -> int:
     supplied = payload.get('tool_input') or {}
 
     if tool == 'Bash':
-        reason = refuse_bash(supplied.get('command', ''))
+        reason = refuse_bash(supplied.get('command', ''),
+                             pathlib.Path(payload.get('cwd') or REPO_ROOT))
     elif tool in ('Write', 'Edit', 'NotebookEdit'):
         reason = refuse_write(supplied.get('file_path', ''))
     else:

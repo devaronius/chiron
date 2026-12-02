@@ -30,10 +30,21 @@ class ScopeCase(unittest.TestCase):
         self.assertIsNone(scope.refuse_bash(command), f'expected allowed: {command!r}')
 
 
+PR_WORKTREE = '/tmp/claude/scratchpad/pr812'
+
+
+def with_review_worktree(test):
+    """Registers [PR_WORKTREE] as a worktree of the repo, as `git worktree add` would:
+    git runs only where the repository it opens is one git itself registered."""
+    roots = {scope.os.path.realpath(REPO_ROOT), scope.os.path.realpath(PR_WORKTREE)}
+    return mock.patch.object(scope, '_registered_roots', return_value=roots)(test)
+
+
 class TestReviewingWithoutChanging(ScopeCase):
     """The whole point: a reviewer that can edit launders its findings into changes."""
 
-    def test_reading_history_and_diffs_is_allowed(self):
+    @with_review_worktree
+    def test_reading_history_and_diffs_is_allowed(self, _roots):
         for command in ('git diff origin/development...origin/feat/1-x',
                         'git fetch origin development',
                         'git merge-base origin/development origin/feat/1-x',
@@ -81,7 +92,8 @@ class TestReviewingWithoutChanging(ScopeCase):
         self.assertAllowed('git --no-pager log -1')
         self.assertAllowed('git -P diff --stat')
 
-    def test_a_refusal_names_the_verb_not_the_path_given_to_dash_c(self):
+    @with_review_worktree
+    def test_a_refusal_names_the_verb_not_the_path_given_to_dash_c(self, _roots):
         reason = self.assertRefused('git -C /tmp/claude/scratchpad/pr812 commit -am wip')
         self.assertIn('`git commit`', reason)
         self.assertNotIn('`git /tmp', reason)
@@ -119,9 +131,7 @@ class TestBoardAccess(ScopeCase):
     CLIENT = '.claude/skills/pr-client/pr.py'
 
     def setUp(self):
-        patch = mock.patch.object(
-            scope, 'SCRIPT_RE',
-            re.compile(r'^python3?\s+\S*' + re.escape(CLIENT_PATH) + r'\b'))
+        patch = mock.patch.object(scope, 'SCRIPTS', (CLIENT_PATH,))
         patch.start()
         self.addCleanup(patch.stop)
 
@@ -332,6 +342,132 @@ class TestToolchain(ScopeCase):
         self.assertRefused('rm -rf modules')
 
 
+class TestTheShellReadsWhatTheHookRead(ScopeCase):
+    """A command is plain words joined by `&&` or `|`, read once with the shell's rules.
+
+    Each test pins a shape where a regex splitter had read a command differently from
+    the shell — and the shell then ran something the hook never judged (chiron#15).
+    """
+
+    def test_a_leading_assignment_is_refused_not_skipped(self):
+        for command in ("GIT_EXTERNAL_DIFF='rm -rf x #' git diff HEAD~1",
+                        'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor git status',
+                        'PYTHONPATH=/tmp/x python3 aiOS/tools/vault/vault-lint.py'):
+            self.assertRefused(command)
+
+    def test_an_escaped_quote_or_a_comment_cannot_hide_a_command(self):
+        for command in ("echo \\' ; git push \\'", "echo x #'\ngit push\n#'",
+                        'echo x #" && git push', 'echo a#b && git push'):
+            self.assertRefused(command)
+        self.assertAllowed("echo '#not a comment'")
+
+    def test_only_and_and_pipe_join_commands(self):
+        for command in ('ls ; ls', 'true || ls', 'ls & ls', '( ls )', 'cat <(ls)',
+                        'echo x > notes.md', 'cat a >> b', 'ls &> out.txt',
+                        'echo $(git push)', 'echo `git push`', 'cat $HOME/x'):
+            self.assertRefused(command)
+        self.assertAllowed('./aiOS/tools/run-tests.sh 2>&1 | tail -20')
+        self.assertAllowed('git log --oneline -5 >/dev/null 2>&1')
+
+    def test_braces_and_globs_cannot_make_words_after_the_check(self):
+        for command in ('git ls-remote {"--upload-pack=touch x #",.}',
+                        'git diff {--output=README.md,HEAD~1}', 'ls *', 'cat [a]'):
+            self.assertRefused(command)
+        self.assertAllowed("find . -name '*.md' | wc -l")
+        self.assertAllowed("grep -rn 'a.*b' docs")
+
+
+class TestGitOnlyReads(ScopeCase):
+
+    def test_an_abbreviated_option_is_read_as_the_option(self):
+        for command in ("git ls-remote --upload-pac='touch x' .", "git fetch --upl=x .",
+                        'git diff --outp=README.md', 'git diff --ext-diff HEAD~1',
+                        'git log --textconv -p'):
+            self.assertRefused(command)
+        for command in ('git diff --stat HEAD~1', 'git log --oneline -5'):
+            self.assertAllowed(command)
+
+    def test_nothing_that_moves_a_branch_or_rewrites_a_remote(self):
+        for command in ('git fetch . +HEAD~3:refs/heads/main', 'git fetch origin main:main',
+                        'git branch -D main', 'git branch -f main HEAD~1', 'git branch x',
+                        'git remote set-url origin https://evil', 'git remote add x y',
+                        'git symbolic-ref HEAD refs/heads/x',
+                        '--no-pager'.join(['git ', ' config core.fsmonitor x'])):
+            self.assertRefused(command)
+        for command in ('git fetch origin main', 'git branch -a', 'git branch --show-current',
+                        'git branch --list "feat/*"', 'git remote -v',
+                        'git remote get-url origin', 'git symbolic-ref --short HEAD'):
+            self.assertAllowed(command)
+
+    def test_a_worktree_never_creates_or_resets_a_branch(self):
+        for command in ('git worktree add /tmp/claude/scratchpad/wt -B main HEAD~3',
+                        'git worktree add -b x /tmp/claude/scratchpad/wt HEAD',
+                        'git worktree add --force /tmp/claude/scratchpad/wt HEAD',
+                        'git worktree add apps/scratchpad origin/x',
+                        'git worktree add /tmp/claude/scratchpad/../../x origin/x'):
+            self.assertRefused(command)
+        self.assertAllowed('git worktree add --detach /tmp/claude/scratchpad/wt origin/x')
+        self.assertAllowed('git worktree remove /tmp/claude/scratchpad/wt --force')
+
+    def test_git_opens_only_a_repository_git_registered(self):
+        # A bare repository needs no `.git`; its config would run a program.
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            bare = pathlib.Path(directory) / 'scratchpad' / 'bare'
+            for name in ('objects', 'refs'):
+                (bare / name).mkdir(parents=True)
+            (bare / 'HEAD').write_text('ref: refs/heads/main\n')
+            (bare / 'config').write_text('[diff]\n\texternal = touch x\n')
+            self.assertRefused(f'git -C {bare} diff --no-index a b')
+            self.assertIsNotNone(scope.refuse_bash('git status', bare))
+        self.assertRefused('git --git-dir=/tmp/claude/scratchpad/x/.git status')
+
+    def test_a_worktree_whose_directory_is_gone_is_not_trusted(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            live, gone = pathlib.Path(directory) / 'live', pathlib.Path(directory) / 'gone'
+            (live / '.git').mkdir(parents=True)
+            gone.mkdir()
+            listing = (f'worktree {REPO_ROOT}\nHEAD a\n\nworktree {live}\nHEAD a\n\n'
+                       f'worktree {gone}\nHEAD a\nprunable gitdir points nowhere\n')
+            with mock.patch.object(scope.subprocess, 'run',
+                                   return_value=mock.Mock(stdout=listing)):
+                roots = scope._registered_roots()
+        self.assertIn(scope.os.path.realpath(live), roots)
+        self.assertNotIn(scope.os.path.realpath(gone), roots)
+
+
+class TestReadOnlyHeadsStayReadOnly(ScopeCase):
+
+    def test_flags_that_run_or_write_are_refused(self):
+        for command in ('sort -S 1b --batch-size=2 --compress-program=sh x',
+                        'sort --comp=sh x', 'sort -o README.md x', 'uniq in out',
+                        'rg --pre ./x.sh pattern', "sed -i '' s/a/b/ README.md",
+                        "sed -n '1w /tmp/x' README.md", 'awk "BEGIN{system(1)}"',
+                        'find . -name x -exec touch y ";"', 'find . -delete',
+                        'file -C -m x', 'mktemp'):
+            self.assertRefused(command)
+
+    def test_the_reading_forms_still_pass(self):
+        for command in ('sort -n x', 'git log --oneline | sort | uniq -c',
+                        "sed -n '10,40p' README.md", "rg -n 'TODO' docs",
+                        'find docs -name note.md'):
+            self.assertAllowed(command)
+
+    def test_cd_goes_only_where_the_hook_can_follow(self):
+        for command in ('cd -P docs && ls', 'cd nowhere && ls', 'cd && ls', 'cd a b'):
+            self.assertRefused(command)
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertAllowed(f'cd {directory} && ls')
+
+    def test_the_configured_client_must_be_this_repos_own(self):
+        with mock.patch.object(scope, 'SCRIPTS', ('aiOS/tools/inspector/pr.py',)):
+            self.assertAllowed('python3 aiOS/tools/inspector/pr.py show --pr 1')
+            self.assertRefused(
+                'python3 /tmp/claude/scratchpad/aiOS/tools/inspector/pr.py sync --pr 1')
+
+
 class TestWriteScope(unittest.TestCase):
     """Scratchpad only. Unlike researcher-scope.py this needs no repo root, because
     nothing inside any checkout is writable — which is also why the worktree
@@ -353,6 +489,16 @@ class TestWriteScope(unittest.TestCase):
 
     def test_a_worktree_of_the_repo_is_still_refused(self):
         self.assertRefused('/tmp/claude/scratchpad-worktrees/pr812/modules/trips/x.dart')
+
+    def test_a_path_is_resolved_before_the_scratchpad_is_looked_for(self):
+        self.assertIsNotNone(scope.refuse_write('/tmp/claude/scratchpad/../../repo/a.py'))
+        self.assertIsNotNone(scope.refuse_write(str(REPO_ROOT / 'scratchpad' / 'x.md')))
+
+    def test_nothing_is_written_inside_a_git_directory_in_any_case(self):
+        for path in ('/tmp/claude/scratchpad/x/.git/config',
+                     '/tmp/claude/scratchpad/x/.GIT/config',
+                     '/tmp/claude/scratchpad/x/.Git/HEAD'):
+            self.assertIsNotNone(scope.refuse_write(path))
 
     def test_scratchpad_matches_a_path_segment_not_a_substring(self):
         # A checkout living under a directory whose name merely contains the word

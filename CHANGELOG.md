@@ -48,6 +48,45 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `aios.config.json`). Module tests ship as `aiOS/tools/vault/tests/test_archive_module.py`. First built in the
   Catharina Gilde Helmond vault.
 
+### Changed — the inspector reads commands like the shell, and reports in five sections
+
+- **A strict command reader in `inspector-scope.py`** (#15). The regex splitter read
+  commands differently from the shell in a new place every time a consumer probed it,
+  through twelve review rounds on its testbench (devaronius/gcms#294). So each command is
+  now read once with `shlex`, operators as tokens, and must be plain words joined by `&&` or
+  `|`.
+  - The only redirections allowed are `2>&1` and `>/dev/null`.
+  - Refused: newlines, comments (found by reading with and without them), `;`, `||`, a
+    lone `&`, subshells, heredocs, a leading `NAME=value`, and an unquoted `$`, backtick,
+    `{`, `}`, `*`, `?` or `[`. `cd` takes one existing directory and is followed, so git
+    is judged in the directory it really runs in.
+- **git only reads, in a repository git registered.**
+  - git runs only where the repository it opens is the repo or a live registered worktree
+    (`git worktree list`, prunable entries skipped), so a bare repo or `.GIT` the agent
+    wrote cannot run its config.
+  - `--upload-pack`, `--receive-pack`, `--exec`, `--output`, `--ext-diff` and
+    `--textconv` are refused in any abbreviation, and `--git-dir` / `--work-tree` are
+    refused.
+  - `fetch` takes no refspec; `worktree add` takes only `--detach` and `remove` only
+    `--force`.
+  - `branch`, `remote` and `symbolic-ref` are allowed only in their listing forms.
+- **Read-only heads stay read-only.**
+  - `sort` loses `--output`, `--compress-program`, `--batch-size` and `-T`; `uniq` loses
+    its output operand; `rg` loses `--pre`.
+  - `sed` is limited to `sed -n '<range>p'`, and `find` loses its run and delete actions.
+  - `awk`, `file` and `mktemp` are gone.
+- **Writes** resolve `..` before the scratchpad check, never land inside a `.git` (any
+  case), and never in a `scratchpad` folder inside the repo.
+- **The configured client** must be the repo's own file, not one of that name elsewhere.
+- **The inspector's report** carries five sections after the recommendation and basis:
+  1. what was tested;
+  2. commands run and exit codes (never piped when the code is reported);
+  3. issues discovered;
+  4. what was left undone;
+  5. whether the procedure was followed, per runbook step.
+
+  This is in `inspector.runbook.md` Step 7 and the seeded Claude adapter.
+
 ### Fixed
 
 - **`wiki-sync.py --update` baselined sources the wiki did not reflect.** It now refuses

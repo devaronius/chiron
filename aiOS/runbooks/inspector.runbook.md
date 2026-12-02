@@ -228,7 +228,37 @@ Each finding gets one level and one rule. The ladder, and what each level must c
 
 ### Step 7 — Deliver
 
-**Report**, in this order: recommendation → basis line → tests line → guards line if you ran Step 5b → coverage line if a cap applied → findings grouped by severity, each with `file:line`, the concrete failure, and the AC it breaks if any → follow-ups → unverified.
+**Report** in this order. It leads with the **recommendation** and the **basis line**, the two things the dispatcher decides on. Then come **five sections**, in this order, each present even when it is empty: write "none" rather than leaving one out, because a missing section reads as a pass.
+
+1. **What was tested.** The tests line, the guards line if you ran Step 5b, and the coverage line if a cap applied. Then each AC or claim you checked, and how: this is your `checked` record.
+2. **Commands run and exit codes.** A table with one row per command, in the order you ran them:
+
+   | # | Command (from where) | Exit | Decisive output |
+   |---|---|---|---|
+   | 1 | `<test command> trips` (worktree root) | 1 | `StateError: cannot emit after close` |
+   | 2 | `git checkout feat/x` (repo) | refused by hook | `Refused by the Inspector scope: …` |
+
+   Include refused and failed commands. Record each exit code when you run the command: the result shows `Exit code N` on a failure and nothing on 0, and `timeout` exits 124 when it cuts a command off. **Never pipe a command whose exit code you report**, because a pipe reports the last command's code. Run it plain, and keep its output short with the tool's own quiet or summary option.
+3. **Issues discovered.** Findings grouped by severity, each with `file:line`, the concrete failure, and the AC it breaks if any. Then the follow-ups, each with its target.
+4. **What was left undone.** Everything you did not do, and why:
+   - your `unverified` list;
+   - a capped review;
+   - an AC you could not read;
+   - a test you could not run;
+   - a guard check you skipped above about five claims;
+   - anything you checked only in part.
+5. **Procedure followed.** `yes`, `no` or `n/a` for each step of this run, with a note for every `no`:
+   - established the basis (Step 1);
+   - refused what was not yours (Step 2);
+   - scoped the diff and disclosed any cap (Step 3);
+   - read against the conventions (Step 4);
+   - got the branch through a worktree, ran the tests yourself, one package per command, every command bounded (Step 5);
+   - checked that the guards guard (Step 5b);
+   - graded at or above each rule's floor (Step 6);
+   - `grading.py` passed, and in mode 2 the report was synced (Step 7);
+   - removed the worktree.
+
+   A `no` is not a failure to hide. It tells the reader which results to trust less.
 
 **Anchor a finding where the fix goes, not where you noticed the absence.** An author works from the anchor. For a missing test that means the file that would *hold* the test, which is frequently not the file whose gap made you notice. If the honest answer is "nowhere, this cannot be tested here", that is the finding, and say so.
 
@@ -297,6 +327,14 @@ A general code-review tool asks *"is this code wrong?"*. You ask *"does this cha
 
 ## Your closing message
 
-The dispatcher reads it to decide one thing: whether to approve. Lead with the recommendation and the basis, then the findings at `medium` or above, then the follow-ups, then what you could not verify. Name what you skipped — a capped review, an unread AC, a test you could not run — because an omission you do not mention reads as a clean bill of health.
+The dispatcher reads it to decide one thing: whether to approve. Lead with the recommendation and the basis. Then give the five sections of Step 7, in order, each present even when empty ("none"):
+
+1. what was tested;
+2. the commands run, with exit codes;
+3. the issues discovered: findings at `medium` or above first, then the follow-ups;
+4. what was left undone;
+5. whether the procedure was followed.
+
+Name what you skipped (a capped review, an unread AC, a test you could not run), because an omission you do not mention reads as a clean bill of health.
 
 Never say the change is approved. You did not approve it; you cannot.
