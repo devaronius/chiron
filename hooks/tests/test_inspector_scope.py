@@ -33,6 +33,12 @@ class ScopeCase(unittest.TestCase):
 PR_WORKTREE = '/tmp/claude/scratchpad/pr812'
 
 
+def registered(*paths):
+    """Registers [paths] as worktrees of the repo, as `git worktree add` would."""
+    roots = {scope.os.path.realpath(REPO_ROOT)} | {scope.os.path.realpath(p) for p in paths}
+    return mock.patch.object(scope, '_registered_roots', new=lambda: roots)
+
+
 def with_review_worktree(test):
     """Registers [PR_WORKTREE] as a worktree of the repo, as `git worktree add` would:
     git runs only where the repository it opens is one git itself registered."""
@@ -104,7 +110,8 @@ class TestWorktrees(ScopeCase):
     have someone else's code on disk without disturbing the human's checkout."""
 
     def test_a_worktree_under_the_scratchpad_is_allowed(self):
-        self.assertAllowed('git worktree add /tmp/claude/scratchpad/pr812 origin/feat/1-x')
+        self.assertAllowed(
+            'git worktree add --detach /tmp/claude/scratchpad/pr812 origin/feat/1-x')
         self.assertAllowed('git worktree list')
         self.assertAllowed('git worktree remove /tmp/claude/scratchpad/pr812')
 
@@ -161,9 +168,14 @@ class TestBoardAccess(ScopeCase):
         ):
             self.assertAllowed(command)
 
+    @registered('/tmp/scratchpad/wt')
     def test_a_reporter_reached_through_a_scratchpad_worktree_is_still_allowed(self):
         self.assertAllowed(
             'python3 /tmp/scratchpad/wt/aiOS/tools/vault/vault-lint.py')
+
+    def test_a_reporter_the_agent_wrote_outside_any_worktree_is_refused(self):
+        # A scratchpad file of that name is not the branch under review.
+        self.assertRefused('python3 /tmp/scratchpad/notes/aiOS/tools/vault/vault-lint.py')
 
     def test_the_flags_that_make_a_reporter_write_are_refused(self):
         """Read-only has to be a boundary, not a convention the agent observes."""
@@ -262,6 +274,7 @@ class TestReportersAndSuites(ScopeCase):
         self.assertAllowed('python3 aiOS/tools/inspector/grading.py /tmp/scratchpad/findings-session.json')
         self.assertRefused('python3 aiOS/tools/inspector/grading.py f.json --write')
 
+    @registered('/tmp/scratchpad/wt')
     def test_one_suite_may_be_discovered_by_its_directory(self):
         for command in (
             "python3 -I -m unittest discover -s aiOS/tools/vault/tests -p 'test_*.py'",
@@ -297,6 +310,7 @@ class TestToolchain(ScopeCase):
     """The Inspector runs the tests itself — that is what makes a red test a fact
     rather than an opinion."""
 
+    @registered('/Users/x/wt')
     def test_the_repo_test_runner_is_allowed_by_exact_path(self):
         """A reviewer who cannot run the suite can only repeat the author's count —
         which is how "543 tests" survived two passes while the real number was 545."""
@@ -468,6 +482,44 @@ class TestReadOnlyHeadsStayReadOnly(ScopeCase):
                 'python3 /tmp/claude/scratchpad/aiOS/tools/inspector/pr.py sync --pr 1')
 
 
+class TestRoundOneOfReview(ScopeCase):
+    """Shapes a review of the first strict reader reproduced (chiron#16)."""
+
+    def test_cd_inside_a_pipe_is_refused_because_it_moves_nothing(self):
+        # Each side of a pipe is its own subshell; the hook must not follow that cd.
+        for command in ('cd /tmp | git status', 'cd /tmp && cd /var | git rev-parse HEAD',
+                        'git log | cd /tmp'):
+            self.assertRefused(command)
+
+    def test_a_digit_before_a_redirect_belongs_to_the_word(self):
+        # `c16>&1` opens c16 and redirects; stripping `6>&1` would judge `c1`.
+        self.assertRefused('git -C /tmp/claude/scratchpad/c16>&1 status')
+        self.assertRefused('ls c16>/dev/null')
+        for command in ('ls 2>&1', 'ls >/dev/null', 'ls 2>/dev/null', 'ls &>/dev/null'):
+            self.assertAllowed(command)
+        self.assertRefused('ls >/dev/nullX')
+
+    def test_sort_and_uniq_never_write(self):
+        for command in ('sort -no README.md x', 'sort -nT /tmp x', 'uniq - README.md',
+                        'uniq -c - README.md'):
+            self.assertRefused(command)
+        for command in ('sort -n x', 'sort -k2 -t , x', 'uniq -c'):
+            self.assertAllowed(command)
+
+    def test_a_refmap_cannot_move_a_branch(self):
+        for command in ("git fetch origin '--refmap=+refs/heads/x:refs/heads/main' x",
+                        "git fetch origin --refm=+refs/heads/x:refs/heads/main x"):
+            self.assertRefused(command)
+
+    def test_a_worktree_is_always_added_detached(self):
+        # Without --detach, git creates a branch: one named for the path, or one
+        # tracking a remote branch of a matching name.
+        for command in ('git worktree add /tmp/claude/scratchpad/wt',
+                        'git worktree add /tmp/claude/scratchpad/wt feat/x'):
+            self.assertRefused(command)
+        self.assertAllowed('git worktree add --detach /tmp/claude/scratchpad/wt origin/feat/x')
+
+
 class TestWriteScope(unittest.TestCase):
     """Scratchpad only. Unlike researcher-scope.py this needs no repo root, because
     nothing inside any checkout is writable — which is also why the worktree
@@ -493,6 +545,18 @@ class TestWriteScope(unittest.TestCase):
     def test_a_path_is_resolved_before_the_scratchpad_is_looked_for(self):
         self.assertIsNotNone(scope.refuse_write('/tmp/claude/scratchpad/../../repo/a.py'))
         self.assertIsNotNone(scope.refuse_write(str(REPO_ROOT / 'scratchpad' / 'x.md')))
+
+    def test_a_symlink_cannot_carry_a_write_out_of_the_scratchpad(self):
+        # A PR branch can commit a symlink; a write through it must be judged where
+        # it lands.
+        import tempfile
+        with tempfile.TemporaryDirectory() as outside, \
+                tempfile.TemporaryDirectory() as directory:
+            pad = pathlib.Path(directory) / 'scratchpad' / 'wt'
+            pad.mkdir(parents=True)
+            (pad / 'link').symlink_to(outside)
+            self.assertIsNotNone(scope.refuse_write(str(pad / 'link' / 'x.py')))
+            self.assertIsNone(scope.refuse_write(str(pad / 'notes.md')))
 
     def test_nothing_is_written_inside_a_git_directory_in_any_case(self):
         for path in ('/tmp/claude/scratchpad/x/.git/config',

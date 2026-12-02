@@ -121,7 +121,7 @@ GIT_VALUE_OPTIONS = {'-C', '--namespace'}
 # `fetch --upload-pack='<cmd>' .` runs <cmd>, `diff --output=<file>` overwrites it.
 # Matched by prefix, since git accepts any unambiguous abbreviation (`--upload-pac`).
 GIT_REFUSED_OPTIONS = ('--upload-pack', '--receive-pack', '--exec', '--output',
-                       '--ext-diff', '--textconv')
+                       '--ext-diff', '--textconv', '--refmap')
 # The forms of the three dual-use verbs that only read.
 GIT_BRANCH_READ = {'-a', '--all', '-r', '--remotes', '-v', '-vv', '--verbose',
                    '--show-current', '--list', '-l', '--contains', '--no-contains',
@@ -204,11 +204,10 @@ UNITTEST_RE = re.compile(
 # `python3 -m unittest`; the suites redirect every write at a temp git repo and mock
 # the network (`.claude/hooks/tests/README.md`).
 #
-# Honest limit: discovery imports whatever `test_*.py` it finds, so inside a scratchpad
-# worktree this is arbitrary execution. That is **not new** — `sed -i`, `awk` and
-# `find -exec` already reach the same place from `ALLOWED_HEADS`, and closing the class
-# properly is its own change. This does not make the posture worse; it does make the
-# reviewer able to check a number they are otherwise asked to trust.
+# Honest limit: discovery imports whatever `test_*.py` it finds, so inside a review
+# worktree this runs the branch's code — which is what reviewing a branch means. A
+# suite, a reporter or this runner is therefore only run from the repo or a worktree
+# git registered (`in_review_tree`), never from a file the agent wrote elsewhere.
 # `2>&1` and `2>/dev/null` are allowed: a failing run is unreadable without them and
 # neither names a file. A `>` redirection to a path is deliberately not matched.
 RUNNER_RE = re.compile(
@@ -220,20 +219,6 @@ REPORTER_RE = re.compile(
     r'))\b(.*)$'
 )
 
-def own_suite(path: str) -> bool:
-    """A suite path is this repo's own, or sits in a worktree under the scratchpad.
-
-    The pattern above only checks the path's tail, so any directory anywhere ending in
-    `aiOS/tools/x/tests` would match; this pins it to the repo or the reviewer's test bed.
-    """
-    if '..' in pathlib.PurePath(path).parts:
-        return False
-    target = pathlib.Path(path).expanduser()
-    if not target.is_absolute():
-        return True                              # relative: resolved against the repo
-    return target.is_relative_to(REPO_ROOT) or 'scratchpad' in target.parts
-
-
 HEREDOC = re.compile(r'<<-?\s*[\'"]?(\w+)[\'"]?')
 ENV_ASSIGN = re.compile(r'^\w+=')
 OPERATOR_CHARS = set('();<>|&')
@@ -242,7 +227,10 @@ OPERATOR_CHARS = set('();<>|&')
 #: differently from the shell.
 ALLOWED_OPERATORS = {'&&', '|'}
 #: The redirections that name no file. Bounded, so `>/dev/nullX` is not one.
-HARMLESS_REDIRECTS = re.compile(r'(?:\d|&)?>\s*/dev/null(?=$|\s)|\d?>&\d(?=$|\s)')
+# Anchored at a word start: in `c16>&1` the shell opens `c16` and redirects, so the `6`
+# is part of the path, not a file descriptor the stripper may take.
+HARMLESS_REDIRECTS = re.compile(
+    r'(?<!\S)(?:\d|&)?>\s*/dev/null(?=$|\s)|(?<!\S)\d?>&\d(?=$|\s)')
 EXPANSION_CHARS = set('{}*?[')
 
 
@@ -283,6 +271,11 @@ def _tokens(command: str, comments: bool) -> list[str]:
 
 
 def commands(command: str) -> tuple[list[list[str]] | None, str | None]:
+    parsed, reason, _ = commands_and_joins(command)
+    return parsed, reason
+
+
+def commands_and_joins(command: str):
     """The simple commands in [command], each a list of plain words — or why not.
 
     **Strict on purpose.** A regex splitter read commands differently from the shell
@@ -296,39 +289,41 @@ def commands(command: str) -> tuple[list[list[str]] | None, str | None]:
     """
     if HEREDOC.search(command):
         return None, ('a heredoc — run the command inline; a heredoc smuggles an '
-                      'interpreter past the allowlist')
+                      'interpreter past the allowlist'), []
     if '\n' in command or '\r' in command:
-        return None, 'one command per call — no newlines'
+        return None, 'one command per call — no newlines', []
     command = HARMLESS_REDIRECTS.sub(' ', command)
     expanded = _unquoted_expansion(command)
     if expanded:
         return None, (f'an unquoted `{expanded}` — the shell expands variables, backticks, '
                       'braces and globs into words the hook never saw; quote patterns in '
-                      "'…' and spell values out")
+                      "'…' and spell values out"), []
     try:
         read = _tokens(command, comments=True)
         literal = _tokens(command, comments=False)
     except ValueError:
-        return None, 'unbalanced quotes, or a `#` comment hiding one'
+        return None, 'unbalanced quotes, or a `#` comment hiding one', []
     if read != literal:
         return None, ('a `#` comment — the shell drops what follows it, so the hook would '
-                      'judge text that never runs')
+                      'judge text that never runs'), []
     out: list[list[str]] = [[]]
+    joins: list[str] = []
     for token in read:
         if token and set(token) <= OPERATOR_CHARS:
             if token not in ALLOWED_OPERATORS:
                 return None, (f'`{token}` — join commands with `&&` or `|` only; a '
-                              'redirection writes a file the hook does not see')
+                              'redirection writes a file the hook does not see'), []
             out.append([])
+            joins.append(token)
             continue
         out[-1].append(token)
     if any(not words for words in out):
-        return None, 'an operator with no command on one side'
+        return None, 'an operator with no command on one side', []
     for words in out:
         if ENV_ASSIGN.match(words[0]):
             return None, (f'`{words[0]}` — a leading NAME=value can turn a read into a '
-                          'command (GIT_EXTERNAL_DIFF, GIT_CONFIG_*, PYTHONPATH)')
-    return out, None
+                          'command (GIT_EXTERNAL_DIFF, GIT_CONFIG_*, PYTHONPATH)'), []
+    return out, None, joins
 
 
 def _resolve(path: str, cwd: pathlib.Path) -> pathlib.Path:
@@ -409,14 +404,17 @@ def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
         if action not in GIT_WORKTREE_OK:
             return f'git worktree {action} — only {", ".join(sorted(GIT_WORKTREE_OK))}'
         if action in ('add', 'remove'):
-            allowed = {'--detach'} if action == 'add' else {'--force', '-f'}
-            if not flags - {'-C'} <= allowed:
-                return (f'git worktree {action} takes only {", ".join(sorted(allowed))} — '
-                        '`-b`, `-B` and `--force` on add create or reset a branch')
             target = subs[2] if len(subs) > 2 else ''
             if not target or not in_scratchpad(_resolve(target, where)):
                 return ('git worktree add and remove only a path under your scratchpad — a '
                         'worktree inside the repo is still the repo')
+            allowed = {'--detach'} if action == 'add' else {'--force', '-f'}
+            # Without --detach, `worktree add <path> [<ref>]` can create a branch: one
+            # named for the path, or one tracking a remote branch whose name matches.
+            if not flags - {'-C'} <= allowed or (action == 'add' and '--detach' not in flags):
+                return ('git worktree add needs --detach and takes nothing else; remove '
+                        'takes only --force — `-b`, `-B`, `--force` on add, or a bare name, '
+                        'create or reset a branch')
         return None
     if sub == 'config' and not GIT_CONFIG_READ & set(words):
         return ('Read config with `git config --get <key>` or `--list`; writing it is '
@@ -453,8 +451,12 @@ def refuse_head(words: list[str]) -> str | None:
             return ("sed only as `sed -n '<from>,<to>p' [file]` — `-i` edits in place and "
                     'a `w` command writes a file')
         return None
-    if head == 'uniq' and len([w for w in words[1:] if not w.startswith('-')]) > 1:
+    if head == 'uniq' and len([w for w in words[1:] if w == '-' or not w.startswith('-')]) > 1:
         return '`uniq` with a second operand writes to it; pipe its output instead'
+    if head == 'sort' and any(w.startswith('-') and not w.startswith('--')
+                              and ('o' in w[1:] or 'T' in w[1:]) for w in words[1:]):
+        # A short-option cluster: `-no` is `-n -o`, and `-o` writes its operand.
+        return '`sort -o` (alone or in a cluster like `-no`) writes a file; pipe instead'
     hit = next((option for w in words[1:]
                 for option in [_abbreviates(w, HEAD_REFUSED_OPTIONS.get(head, ()))] if option),
                None)
@@ -483,10 +485,13 @@ def refuse_python(segment: str, cwd: pathlib.Path = REPO_ROOT) -> str | None:
         return None
     suite = UNITTEST_RE.match(segment)
     if suite:
-        return None if own_suite(suite.group(1)) else (
-            f'Discover a tests/ directory of this repo or of a worktree under your '
-            f'scratchpad; {suite.group(1)} is neither.')
+        return None if in_review_tree(suite.group(1), cwd) else (
+            f'Discover a tests/ directory of this repo or of a worktree git registered '
+            f'for it; {suite.group(1)} is neither.')
     found = REPORTER_RE.match(segment)
+    if found and not in_review_tree(found.group(1), cwd):
+        return (f'Run {found.group(1)} from this repo or a worktree git registered for it — '
+                'a reporter anywhere else is a file you could have written.')
     if not found:
         named = ', '.join(SCRIPTS) if SCRIPTS else 'nothing (no pull-request client ' \
                                                    'is configured for this repo)'
@@ -515,12 +520,16 @@ def refuse_python(segment: str, cwd: pathlib.Path = REPO_ROOT) -> str | None:
 
 def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
     cwd = cwd or REPO_ROOT
-    parsed, reason = commands(command)
+    parsed, reason, joins = commands_and_joins(command)
     if parsed is None:
         return f'{reason}. Run plain commands, one per call, with paths spelled out.'
-    for words in parsed:
+    for index, words in enumerate(parsed):
         head = words[0]
         segment = ' '.join(words)
+        if head == 'cd' and '|' in joins[max(index - 1, 0):index + 1]:
+            # Each side of a pipe runs in its own subshell, so a `cd` there moves
+            # nothing the hook could follow.
+            return '`cd` inside a pipeline changes nothing for the rest; join it with `&&`'
         if head == 'cd':
             # Followed, so git is judged in the directory it will really run in —
             # which is only sound when the hook resolves the same place the shell will.
@@ -546,6 +555,9 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
                     'that votes or moves a work item — that is what keeps the sign-off '
                     'with the human. curl could do both.')
         if RUNNER_RE.match(segment):
+            if not in_review_tree(words[0], cwd):
+                return ('Run aiOS/tools/run-tests.sh from this repo or a worktree git '
+                        'registered for it.')
             continue
         if head in BUILD_HEADS:
             continue
@@ -561,14 +573,24 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
     return None
 
 
+def in_review_tree(path: str, cwd: pathlib.Path) -> bool:
+    """Inside the repo or a live registered worktree, once symlinks are resolved —
+    where a script is the branch under review, not one the agent wrote."""
+    target = os.path.realpath(_resolve(path, cwd))
+    return any(target == root or target.startswith(root + os.sep)
+               for root in _registered_roots())
+
+
 def in_scratchpad(path: pathlib.Path) -> bool:
     """Under a `scratchpad` directory once `..` is resolved, and not inside the
     repository — a folder of that name in the repo is still the repo."""
-    resolved = pathlib.Path(os.path.normpath(path))
+    # realpath, not normpath: a symlink committed to a PR branch would otherwise let
+    # a write through the worktree land outside the scratchpad.
+    resolved = pathlib.Path(os.path.realpath(path))
     if 'scratchpad' not in resolved.parts:
         return False
     try:
-        resolved.relative_to(REPO_ROOT)
+        resolved.relative_to(os.path.realpath(REPO_ROOT))
         return False
     except ValueError:
         return True
@@ -580,7 +602,8 @@ def refuse_write(path: str) -> str | None:
     target = _resolve(path, pathlib.Path.cwd())
     # macOS paths ignore case: `.GIT/config` opens as `.git/config`, and a config
     # there makes git run a program of the writer's choosing.
-    if any(part.lower() == '.git' for part in target.parts):
+    if any(part.lower() == '.git'
+           for part in (*target.parts, *pathlib.Path(os.path.realpath(target)).parts)):
         return ('Never write inside a `.git` directory — a config there makes git run a '
                 'program of your choosing.')
     # Matched as a path SEGMENT rather than a substring, so a checkout that happens

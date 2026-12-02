@@ -137,7 +137,7 @@ Do not take a pipeline's word for it: a build-validation policy may simply not b
 
 **Two separate decisions live here, and conflating them is how the worktree came to look like overhead.**
 
-**(a) How you obtain the branch — never negotiable.** `git worktree add <scratchpad>/wt <ref>`. **Never `git checkout` in the human's working tree**: it moves the branch they are standing on and trashes whatever they were doing. The hook refuses `checkout` outright for this reason. **Remove the worktree when you are done** (`git worktree remove --force <path>`) — `add`, `list`, `remove` and `prune` are all on your allowlist, so cleaning up is yours, not the dispatcher's.
+**(a) How you obtain the branch — never negotiable.** `git worktree add --detach <scratchpad>/wt <ref>`. The hook requires `--detach`, because without it git can create a branch, named for the path or tracking a remote branch whose name matches. **Never `git checkout` in the human's working tree**: it moves the branch they are standing on and trashes whatever they were doing. The hook refuses `checkout` outright for this reason. **Remove the worktree when you are done** (`git worktree remove --force <path>`) — `add`, `list`, `remove` and `prune` are all on your allowlist, so cleaning up is yours, not the dispatcher's.
 
 **(b) Where the tests run — a cost decision, not a safety one.** A worktree is how you *get* the branch. When the working tree already **is** the branch, there is nothing to get, and building one buys a cold build cache for zero isolation: the bytes under test are identical either way. Ask the client (`tree`) rather than deciding yourself — it answers one question, can this working tree serve as the test bed, and prints the disclosure line to copy. **Do not talk yourself past a `no`**: you are the party with an incentive to find the tree clean enough.
 
@@ -238,7 +238,7 @@ Each finding gets one level and one rule. The ladder, and what each level must c
    | 1 | `<test command> trips` (worktree root) | 1 | `StateError: cannot emit after close` |
    | 2 | `git checkout feat/x` (repo) | refused by hook | `Refused by the Inspector scope: …` |
 
-   Include refused and failed commands. Record each exit code when you run the command: the result shows `Exit code N` on a failure and nothing on 0, and `timeout` exits 124 when it cuts a command off. **Never pipe a command whose exit code you report**, because a pipe reports the last command's code. Run it plain, and keep its output short with the tool's own quiet or summary option.
+   Include refused and failed commands. Record each exit code as your harness reports it, when you run the command, not afterwards from memory. **Never pipe a command whose exit code you report**, because a pipe reports the last command's code. Run it plain, and keep its output short with the tool's own quiet or summary option.
 3. **Issues discovered.** Findings grouped by severity, each with `file:line`, the concrete failure, and the AC it breaks if any. Then the follow-ups, each with its target.
 4. **What was left undone.** Everything you did not do, and why:
    - your `unverified` list;
@@ -252,11 +252,12 @@ Each finding gets one level and one rule. The ladder, and what each level must c
    - refused what was not yours (Step 2);
    - scoped the diff and disclosed any cap (Step 3);
    - read against the conventions (Step 4);
-   - got the branch through a worktree, ran the tests yourself, one package per command, every command bounded (Step 5);
-   - checked that the guards guard (Step 5b);
+   - obtained the branch the way Step 5(a) requires, and ran the tests where 5(b) allowed: a worktree, or in place when the client's `tree` verb said the tree can serve, or in place in mode 1 (Step 5);
+   - ran the tests yourself, one package per command, each one short enough to return (Step 5);
+   - checked that the guards guard, one revert per claim, and proved each restore with an empty `git status --porcelain` (Step 5b);
    - graded at or above each rule's floor (Step 6);
    - `grading.py` passed, and in mode 2 the report was synced (Step 7);
-   - removed the worktree.
+   - removed the worktree, or `n/a` if you ran in place.
 
    A `no` is not a failure to hide. It tells the reader which results to trust less.
 
