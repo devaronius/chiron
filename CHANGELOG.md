@@ -7,7 +7,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
-## [Unreleased]
+## [3.1.0] — 2026-12-02
 
 ### Added
 
