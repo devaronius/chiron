@@ -12,12 +12,12 @@ import json
 import re
 
 from aios.vault.open_items.items import item_id, lane_of
+from aios.vault.vault_lib import RESEARCH_DIR
 
-RESEARCH_DIR = 'docs/vault/calendar/research/'
 SLUG_WORDS = 5
 
 
-def plan(items, *, self_handle: str) -> list[dict]:
+def plan(items, *, self_handle: str, source_rel: str) -> list[dict]:
     """One entry per frontier item: {id, route, ...}. `route` is `researcher`, `thread`,
     `queue` (an `agent` task or untyped item), `misrouted` (any other type assigned to
     `agent`), `skip`
@@ -27,6 +27,9 @@ def plan(items, *, self_handle: str) -> list[dict]:
     `items` is the frontier, already filtered (`flow.frontier`): open, blockers done,
     unclaimed. A researcher's note path is declared here so two researchers dispatched
     together cannot collide on one.
+
+    [source_rel] is the notes folder as a repo-relative path (`Vault.rel('vault')`): the
+    note path and the thread's prompt are read by an agent starting at the repo root.
     """
     out = []
     for it in items:
@@ -44,10 +47,10 @@ def plan(items, *, self_handle: str) -> list[dict]:
         elif it.needs == 'research':
             slug = slug_of(it.desc)
             out.append({'id': ref, 'route': 'researcher', 'slug': slug,
-                        'note': f'{RESEARCH_DIR}{slug}-{ref}.md'})
+                        'note': f'{source_rel}/{RESEARCH_DIR}{slug}-{ref}.md'})
         else:
             out.append({'id': ref, 'route': 'thread', 'needs': it.needs,
-                        'prompt': thread_prompt(ref, it)})
+                        'prompt': thread_prompt(ref, it, source_rel)})
         if lane == 'unrouted':
             out[-1]['unrouted'] = True
     return out
@@ -62,9 +65,9 @@ def slug_of(desc: str) -> str:
     return '-'.join(words[:SLUG_WORDS]) or 'findings'
 
 
-def thread_prompt(ref: str, it) -> str:
+def thread_prompt(ref: str, it, source_rel: str) -> str:
     """What a new thread is told: the note, the item, and to claim it before anything."""
-    return (f'Work open item {ref} ({it.needs}) in docs/vault/{it.src} with the wayfinder '
+    return (f'Work open item {ref} ({it.needs}) in {source_rel}/{it.src} with the wayfinder '
             'skill. '
             f'Claim it first: python3 aiOS/tools/vault/open-items.py --claim {ref}. '
             f'The item: {it.desc}')
@@ -80,7 +83,8 @@ ROUTE_LABEL = {
 }
 
 
-def render(items, effort: str, today, as_json: bool, *, self_handle: str) -> tuple[int, str]:
+def render(items, effort: str, today, as_json: bool, *, self_handle: str,
+           source_rel: str) -> tuple[int, str]:
     """`--dispatch`: (exit code, text). An effort that owns no item exits 1, as
     `--frontier` does, so a typo is not read as nothing left to hand off."""
     from aios.vault.open_items.claims import read_claims   # noqa: PLC0415
@@ -89,7 +93,8 @@ def render(items, effort: str, today, as_json: bool, *, self_handle: str) -> tup
     if not any(i.owner == effort for i in items):
         return 1, f"no item is owned by `{effort}` — check the note's basename"
     entries = plan(frontier(items, effort, read_claims(today), today,
-                            self_handle=self_handle), self_handle=self_handle)
+                            self_handle=self_handle), self_handle=self_handle,
+                     source_rel=source_rel)
     if as_json:
         return 0, json.dumps({'effort': effort, 'items': entries}, ensure_ascii=False, indent=2)
     lines = [f'🚚 {effort}: {len(entries)} on the frontier to dispatch']

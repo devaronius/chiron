@@ -78,8 +78,8 @@ def render_lane(items, lane: str, today: dt.date, show_all: bool,
 
     # Only the human's digest carries the lint, and only for items it is not already
     # listing. Emitting it everywhere printed a ripe `mine` item twice — once numbered,
-    # once as a warning — and made `--lane other` speak at all, which AGENTS.md says it
-    # must never do: that lane is silent unless the item is asked for by name. An agent
+    # once as a warning — and made `--lane other` speak at all, which the lane rules say
+    # it must never do: that lane is silent unless the item is asked for by name. An agent
     # item's repair falls to the owner, so it warns only the owner's digest.
     # Human lanes only. The queue's race is a colliding-writes problem and wants a real
     # mutex; letting an advisory marker cover it would make it look like a guarantee.
@@ -144,9 +144,11 @@ def render_lane(items, lane: str, today: dt.date, show_all: bool,
 
 
 def lane_json(items, lane: str, today: dt.date, show_all: bool, *, self_handle: str,
-              me: str | None = None) -> str:
+              me: str | None = None, roots: tuple[str, ...] = ()) -> str:
     """The machine surface. Nothing ever regex-parses the rendered ledger — a consumer
-    that wants item data adds a flag here instead."""
+    that wants item data adds a flag here instead.
+
+    [roots] are the folders a bare path in a description is read under (`path_roots`)."""
     who = {"self_handle": self_handle, "me": me}
     if lane == "mine":
         picked = lane_items(items, "mine", today, show_all, **who) + \
@@ -163,7 +165,7 @@ def lane_json(items, lane: str, today: dt.date, show_all: bool, *, self_handle: 
             "age": i.age(today), "ripe": is_ripe(i, today, **who),
             "ready": is_ready(i, today, items),
             "why": why_ripe(i, today, **who), "src": i.src,
-            "ticket": ticket_of(i.desc), "paths": paths_in(i.desc),
+            "ticket": ticket_of(i.desc), "paths": paths_in(i.desc, roots),
             "blocked_by": i.blocked_by,
         } for i in picked],
     }, ensure_ascii=False, indent=2)

@@ -22,7 +22,7 @@ actually present — `removed` and `outside` opt out, since a scoped-out ticket'
 stopped mattering and items outside the map carry a work-item type instead.
 
 Edge kinds render as three visually distinct arrows:
-`blocks` is a real Predecessor link, `carved` is a ticket carved out of another's
+`blocks` is a real blocking link, `carved` is a ticket carved out of another's
 answer, and `spun` leaves the box for work ruled beyond the destination.
 
 One node is drawn that no work item backs: the **origin** — where the loose idea
@@ -31,7 +31,7 @@ arrived, before `/grill-with-docs` charted it into tickets. It is not an excepti
 the graph's own topology, pointing at exactly those tickets nothing inside the map points
 at. Roots that descend from nothing read as arbitrary; roots that descend from the idea
 read as the first thing charting produced. It carries a distinct shape and unlabelled
-dotted edges so it is never mistaken for a ticket or for a real Predecessor link.
+dotted edges so it is never mistaken for a ticket or for a real blocking link.
 """
 from __future__ import annotations
 

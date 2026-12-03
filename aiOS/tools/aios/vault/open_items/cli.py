@@ -11,13 +11,13 @@ import sys
 
 # Layout comes from the Vault — one definition of where the vault is, so a move like
 # aiOS/ going to the repo root is a one-file change rather than a hunt.
-from aios.core.git import Git
+from aios.core.git import Git, GitError
 from aios.vault.open_items.claims import claim, read_claims, release, release_claims
 from aios.vault.open_items.dispatch import render as render_dispatch
 from aios.vault.open_items.flow import (
     IDLE_SECONDS, make_server, panel, panel_file, render_coverage, render_flow, render_frontier,
     serve_until_idle)
-from aios.vault.open_items.items import (assignee_for, dangling_after, scan,
+from aios.vault.open_items.items import (assignee_for, dangling_after, path_roots, scan,
                                         untethered_stories)
 from aios.vault.open_items.ledger import lane_json, ledger_path, render, render_lane
 from aios.vault.vault_lib import Vault
@@ -25,6 +25,19 @@ from aios.vault.vault_lib import Vault
 
 def _git_email() -> str:
     return Git(None).try_run("config", "user.email")
+
+
+def _me(vault: Vault) -> str | None:
+    """Whose `mine` lane this run computes: the person at the keyboard, by git email.
+
+    None — the owner's lane — when `assignees.people` maps nobody: a vault that names no
+    people is one person's, and the person at the keyboard is its owner. Reading them as
+    unmapped instead would leave the owner a digest of unrouted items only.
+    """
+    people = vault.config["assignees"].get("people") or {}
+    if not people:
+        return None
+    return assignee_for(_git_email(), people)
 
 
 def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
@@ -49,7 +62,7 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     ap.add_argument("--dispatch", metavar="EFFORT",
                     help="Where each frontier item of one effort goes when handed off: "
                          "research to a researcher, a person's item to a thread, the "
-                         "queue's to the queue. Reads origin/development unless --ref "
+                         f"queue's to the queue. Reads {vault.base_ref} unless --ref "
                          "says otherwise. With --json, as JSON.")
     ap.add_argument("--coverage", metavar="EFFORT",
                     help="Check an effort note's ## Backbone: every step has a story "
@@ -72,7 +85,7 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
                          "Names the branch that held it.")
     ap.add_argument("--ref", metavar="REF",
                     help="With --lane or --dispatch: read the vault as committed at REF (e.g. "
-                         "origin/development) instead of the working tree.")
+                         f"{vault.base_ref}) instead of the working tree.")
     args = ap.parse_args(argv)
     if args.ref and not (args.lane or args.dispatch):
         ap.error("--ref only goes with --lane or --dispatch: the other modes write from "
@@ -81,11 +94,22 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     # The vault's owner, from config; see lane_of.
     self_handle = str(vault.config["assignees"].get("self", "")).strip().lower()
     today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
-    items = scan(today, vault.source, ref=args.ref)
+    ref = args.ref
+    if args.dispatch and not ref:
+        # Read as committed on the base branch: that is where a researcher reads its item
+        # and where a new thread's worktree starts, so an item still uncommitted here
+        # would be dispatched to an agent that cannot find it.
+        ref = vault.base_ref
+    try:
+        items = scan(today, vault.source, ref=ref)
+    except GitError as exc:
+        # Loud, but a message rather than a traceback: an empty vault would read as
+        # nothing being due, and a missing ref is a setup slip the user fixes.
+        print(f"open-items: cannot read the vault at that ref: {exc}", file=sys.stderr)
+        return 1
 
     if args.claim:
-        me = assignee_for(_git_email(), vault.config["assignees"].get("people", {}))
-        return claim(items, args.claim, today, self_handle=self_handle, me=me)
+        return claim(items, args.claim, today, self_handle=self_handle, me=_me(vault))
 
     if args.release:
         return release(args.release, today)
@@ -134,13 +158,8 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
         return code
 
     if args.dispatch:
-        # Read as committed on development: that is where a researcher reads its item and
-        # where a new thread's worktree starts, so an item still uncommitted here would
-        # be dispatched to an agent that cannot find it.
-        if not args.ref:
-            items = scan(today, vault.source, ref="origin/development")
         code, text = render_dispatch(items, args.dispatch, today, args.json,
-                                     self_handle=self_handle)
+                                     self_handle=self_handle, source_rel=vault.rel("vault"))
         print(text)
         return code
 
@@ -151,10 +170,10 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
         return code
 
     if args.lane:
-        me = assignee_for(_git_email(), vault.config["assignees"].get("people", {}))
+        me = _me(vault)
         if args.json:
             print(lane_json(items, args.lane, today, args.all,
-                            self_handle=self_handle, me=me))
+                            self_handle=self_handle, me=me, roots=path_roots(vault)))
         else:
             text = render_lane(items, args.lane, today, args.all,
                                claims=read_claims(today), self_handle=self_handle, me=me)

@@ -86,6 +86,12 @@ DEFAULT_CONFIG = {
     # unmapped sees only the unrouted items. `agent` is a reserved literal, not
     # configurable. Empty `self` means no blocked item silently lands on anyone.
     "assignees": {"self": "", "people": {}},
+    # Top-level repo folders holding the project's code, e.g. ["apps", "packages"]. An
+    # open item's description may name a path in plain text, without backticks; it is read
+    # as a deliverable (open-items `--json` `paths`, the queue's denylist pre-check) only
+    # under one of these, the vault's own folder, the aiOS folder or `.claude`. Empty
+    # means plain-text paths elsewhere are not read; backticked paths always are.
+    "pathRoots": [],
 }
 
 

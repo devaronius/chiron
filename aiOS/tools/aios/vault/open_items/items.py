@@ -3,6 +3,7 @@ them, and which lane each one routes to."""
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import hashlib
 import re
 from pathlib import Path, PurePosixPath
@@ -86,10 +87,11 @@ def assignee_for(email: str, people: dict[str, str]) -> str:
 
 
 # The vault's owner (`self_handle`, from `assignees.self`): holds blocked items no person
-# is assigned to, and is whose lane the committed ledger is computed as, so that file
-# reads the same whoever regenerates it.
+# is assigned to, and is whose lane the ledger table is computed as, so it reads the same
+# whoever regenerates it.
 # Whose `mine` lane this run computes (`me`). None means the owner's; `--lane` sets it to
-# the person at the keyboard (see assignee_for), so a colleague's digest is their own.
+# the person at the keyboard (see assignee_for), so a colleague's digest is their own —
+# unless `assignees.people` maps nobody, when the vault is one person's (cli `_me`).
 def lane_of(it: Item, *, self_handle: str, me: str | None = None) -> str:
     """Which lane an item routes to: mine · agent · other · unrouted (· done).
 
@@ -181,10 +183,8 @@ def owner_of(rel_path: str) -> tuple[str, bool]:
 
 # Derived from the description, never new inline fields. open_item.md rules a `ticket::`
 # field out: the mapping is one line of prose and a field buys nothing the description
-# does not already carry. (It used to be justified by this file being chiron-vendored
-# and liable to upgrade conflicts — `aiOS/` forked and is no longer installer-managed,
-# so that cost is gone and the rule rests on the field being unnecessary.) Parsing the
-# `Tracked as [#NNNNN](url)` convention that already exists adds no syntax at all.
+# does not already carry. Parsing the `Tracked as [#NNNNN](url)` convention that already
+# exists adds no syntax at all.
 #
 # They exist because the agent queue's three eligibility gates — a code item needs a
 # ticket, a denied deliverable is not eligible, code items are capped — were all stated
@@ -199,11 +199,38 @@ BACKTICKED = re.compile(r"`([^`\n]+)`")
 # the pre-check. Rejects `_intlSystemNotBuilt` (no dot, no slash) and `'…'.t(`
 # (characters a path cannot hold).
 PATHISH = re.compile(r"^[A-Za-z0-9._*/-]+$")
-# A bare path counts too, but only under a top-level repo folder: items are typed
-# straight into Obsidian, and a gate that needs backticks is one plain text slips past.
-# Anchoring on the folder keeps prose like `and/or` or `index.md` out.
-BARE_PATH = re.compile(
-    r"(?<![\w`/.-])((?:docs|aiOS|\.claude|apps|modules|packages)/[A-Za-z0-9._*/-]+)")
+
+
+# A bare path counts too, but only under a known top-level repo folder (`path_roots`):
+# items are typed straight into Obsidian, and a gate that needs backticks is one plain
+# text slips past. Anchoring on the folder keeps prose like `and/or` or `index.md` out.
+@functools.lru_cache(maxsize=None)
+def bare_path_re(roots: tuple[str, ...]) -> re.Pattern | None:
+    """The pattern for a bare path under one of [roots]; None when there are none."""
+    if not roots:
+        return None
+    folders = "|".join(re.escape(r) for r in sorted(set(roots), key=len, reverse=True))
+    return re.compile(rf"(?<![\w`/.-])((?:{folders})/[A-Za-z0-9._*/-]+)")
+
+
+def path_roots(vault) -> tuple[str, ...]:
+    """The top-level repo folders a bare path in an item may start with.
+
+    The vault's own (its directory, or `vault` and `wiki` when it is the repo root), the
+    aiOS directory, `.claude`, and whatever `pathRoots` adds for the project's code — the
+    framework cannot know where a project keeps its source, so it only reads what it is
+    told.
+    """
+    def top(path: Path) -> list[str]:
+        try:
+            return list(path.relative_to(vault.repo_root).parts[:1])
+        except ValueError:
+            return []           # outside the repo: no repo-relative path starts there
+
+    own = (top(vault.source) + top(vault.wiki) if vault.config["vaultAtRepoRoot"]
+           else top(vault.root))
+    extra = [str(r).strip("/") for r in vault.config.get("pathRoots") or []]
+    return tuple(dict.fromkeys(r for r in [*own, *top(vault.aios_dir), ".claude", *extra] if r))
 
 
 def ticket_of(desc: str) -> str:
@@ -212,18 +239,18 @@ def ticket_of(desc: str) -> str:
 
 
 # A path named only as behaviour or a condition is not a deliverable: "accept test paths
-# under `.claude/hooks/tests`" is something the tool must do, "once `map_launcher.dart` is
-# rebuilt" a condition, "Leave `.azuredevops/**` alone" an instruction not to touch it,
-# "a test under `x` is refused" an observation. Reading them as deliverables refused
-# #49444 as a denied deliverable (2026-11-20). `under` alone is NOT a marker (QA, !44944):
-# "Add a test under `x`" edits `x`, and dropping it would let the queue start an item the
-# guard then refuses, every run. So the markers are narrow phrases, and an unknown phrasing
-# still counts as a path, which is the safe side of the comment above PATHISH. Add one with
-# the item that needs it.
+# under `.claude/hooks/tests`" is something the tool must do, "once `launcher.py` is
+# rebuilt" a condition, "Leave `.github/**` alone" an instruction not to touch it,
+# "a test under `x` is refused" an observation. Reading them as deliverables once refused
+# an item as a denied deliverable. `under` alone is NOT a marker: "Add a test under `x`"
+# edits `x`, and dropping it would let the queue start an item the guard then refuses,
+# every run. So the markers are narrow phrases, and an unknown phrasing still counts as a
+# path, which is the safe side of the comment above PATHISH. Add one with the item that
+# needs it.
 MENTION_BEFORE = re.compile(
     r"(?:\bonce|\bleave|\brefus(?:e|es|ed)|\brows?"
     # `accept … under` reaches at most two words ("accept test paths under `x`"). A cap by
-    # word count, not a list of clause-break words: that list is open-ended (QA, !44944).
+    # word count, not a list of clause-break words: that list is open-ended.
     r"|\baccepts?\s+(?:[\w'-]+\s+){0,2}under)\s+(?:(?:the|a|an)\s+)?$",
     re.IGNORECASE)
 MENTION_AFTER = re.compile(r"\s*(?:is|are|was|were)\s+refused\b", re.IGNORECASE)
@@ -234,18 +261,24 @@ def _mentioned(desc: str, start: int, end: int) -> bool:
             or MENTION_AFTER.match(desc, end) is not None)
 
 
-def paths_in(desc: str) -> list[str]:
+def paths_in(desc: str, roots: tuple[str, ...] = ()) -> list[str]:
     """Repo-relative paths the item's description names as deliverables, in order,
-    de-duplicated. A path only mentioned (see `MENTION_BEFORE`) is left out."""
+    de-duplicated. A path only mentioned (see `MENTION_BEFORE`) is left out.
+
+    Backticked paths are read whatever folder they start with; a bare one only under
+    [roots] (`path_roots`), and not at all when there are none."""
     out: list[str] = []
     for m in BACKTICKED.finditer(desc):
         t = m.group(1).strip().rstrip(",;:.")
         if (PATHISH.match(t) and ("/" in t or "." in t) and t not in out
                 and not _mentioned(desc, m.start(), m.end())):
             out.append(t)
+    bare = bare_path_re(tuple(roots))
+    if bare is None:
+        return out
     # Same-length blanks keep each bare match's offset in `desc`.
     blanked = BACKTICKED.sub(lambda m: " " * len(m.group()), desc)
-    for m in BARE_PATH.finditer(blanked):
+    for m in bare.finditer(blanked):
         t = m.group(1).rstrip(",;:.")
         if t not in out and not _mentioned(desc, m.start(1), m.end(1)):
             out.append(t)

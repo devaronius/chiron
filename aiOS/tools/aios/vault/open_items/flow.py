@@ -9,7 +9,6 @@ import threading
 import time
 from pathlib import Path
 
-from aios.core.config import REPO_ROOT
 from aios.vault.open_items import graph
 from aios.vault.open_items.claims import claims_dir, read_claims
 from aios.vault.open_items.items import (Item, blockers_done, item_id, scan, sort_key,

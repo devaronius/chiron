@@ -1,7 +1,7 @@
 """dispatch.plan: each frontier item gets the route the wayfinder design gives it.
 
-48059-AC3: a frontier item with `needs:: research` goes to a researcher agent, claimed by
-the dispatcher first. Items for a person go to a thread of their own, the queue's items
+A frontier item with `needs:: research` goes to a researcher agent, claimed by the
+dispatcher first. Items for a person go to a thread of their own, the queue's items
 stay the queue's, and a colleague's item is not taken (fog_question.md, *Dispatch*).
 """
 from __future__ import annotations
@@ -24,9 +24,13 @@ def items(*lines: str):
     return scan_notes([(f'efforts/works/{EFFORT}.md', text)])
 
 
-def routed(*lines: str) -> dict:
+# The notes folder as the repo sees it: `docs/vault` for a vault under `docs/`.
+NOTES = 'docs/vault'
+
+
+def routed(*lines: str, source_rel: str = NOTES) -> dict:
     return {entry['id']: entry for entry in
-            dispatch.plan(items(*lines), self_handle='stefan')}
+            dispatch.plan(items(*lines), self_handle='stefan', source_rel=source_rel)}
 
 
 RESEARCH = 'Find out how long an activation code lives'
@@ -39,7 +43,7 @@ class TestTheRoutes(unittest.TestCase):
             item_id(RESEARCH)]
         self.assertEqual((entry['route'], entry['slug'], entry['note']),
                          ('researcher', 'find-out-how-long-an',
-                          f'docs/vault/calendar/research/find-out-how-long-an-{item_id(RESEARCH)}.md'))
+                          f'{NOTES}/calendar/research/find-out-how-long-an-{item_id(RESEARCH)}.md'))
 
     def test_two_research_items_alike_in_their_first_words_get_their_own_notes(self):
         other = 'Find out how long an access token lives'
@@ -57,7 +61,7 @@ class TestTheRoutes(unittest.TestCase):
             item_id(GRILL)]
         self.assertEqual(entry['route'], 'thread')
         self.assertIn(f'open-items.py --claim {item_id(GRILL)}', entry['prompt'])
-        self.assertIn(f'docs/vault/efforts/works/{EFFORT}.md', entry['prompt'])
+        self.assertIn(f'{NOTES}/efforts/works/{EFFORT}.md', entry['prompt'])
 
     def test_the_queues_item_stays_the_queues_and_a_colleagues_is_not_taken(self):
         plan = routed(f'{RESEARCH}. [needs:: task] [status:: open] [assignee:: agent]',
@@ -66,14 +70,14 @@ class TestTheRoutes(unittest.TestCase):
                          {item_id(RESEARCH): 'queue', item_id(GRILL): 'skip'})
 
     def test_only_a_task_goes_to_the_queue_and_any_other_type_for_agent_is_misrouted(self):
-        # AGENTS.md: research is never the queue's, and an agent never answers a grill item.
+        # Research is never the queue's, and an agent never answers a grill item.
         plan = routed(f'{RESEARCH}. [needs:: research] [status:: open] [assignee:: agent]',
                       f'{GRILL}. [needs:: grill] [status:: open] [assignee:: agent]')
         self.assertEqual({k: v['route'] for k, v in plan.items()},
                          {item_id(RESEARCH): 'misrouted', item_id(GRILL): 'misrouted'})
 
     def test_an_untyped_agent_item_is_ordinary_queue_work(self):
-        # QA on !44194: a ticketed agent item with no needs:: is what the queue runs.
+        # A ticketed agent item with no needs:: is what the queue runs.
         plan = routed(f'{GRILL}. [status:: open] [assignee:: agent]')
         self.assertEqual(plan[item_id(GRILL)]['route'], 'queue')
 
@@ -83,7 +87,16 @@ class TestTheRoutes(unittest.TestCase):
 
     def test_the_thread_is_pointed_at_the_note_the_item_lives_in(self):
         entry = routed(f'{GRILL}. [needs:: grill] [status:: open] [assignee:: stefan]')[item_id(GRILL)]
-        self.assertIn(f'docs/vault/efforts/works/{EFFORT}.md', entry['prompt'])
+        self.assertIn(f'{NOTES}/efforts/works/{EFFORT}.md', entry['prompt'])
+
+    def test_a_vault_at_the_repo_root_names_its_own_paths(self):
+        plan = routed(f'{RESEARCH}. [needs:: research] [status:: open] [assignee:: stefan]',
+                      f'{GRILL}. [needs:: grill] [status:: open] [assignee:: stefan]',
+                      source_rel='vault')
+        self.assertEqual(plan[item_id(RESEARCH)]['note'],
+                         f'vault/calendar/research/find-out-how-long-an-{item_id(RESEARCH)}.md')
+        self.assertIn(f' vault/efforts/works/{EFFORT}.md', plan[item_id(GRILL)]['prompt'])
+        self.assertNotIn('docs/', plan[item_id(GRILL)]['prompt'])
 
     def test_an_untyped_item_is_typed_before_it_goes_anywhere(self):
         plan = routed(f'{GRILL}. [status:: open] [assignee:: stefan]')
@@ -94,7 +107,8 @@ class TestTheListing(unittest.TestCase):
     def test_an_effort_that_owns_nothing_is_a_typo_not_an_empty_frontier(self):
         import datetime as dt  # noqa: PLC0415
         code, text = dispatch.render(items(f'{GRILL}. [status:: open]'), 'entry_flow_ui',
-                                     dt.date(2026, 11, 11), False, self_handle='stefan')
+                                     dt.date(2026, 11, 11), False, self_handle='stefan',
+                                     source_rel=NOTES)
         self.assertEqual(code, 1)
         self.assertIn("check the note's basename", text)
 

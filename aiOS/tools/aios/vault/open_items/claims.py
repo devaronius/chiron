@@ -142,7 +142,8 @@ def release(key: str, today: dt.date, out=print) -> int:
     silent, which is as far as an advisory marker should go.
 
     The item is not touched. A claim answers no question, so dropping one cannot
-    either; the disposition AGENTS.md asks for is still owed afterwards.
+    either; the disposition the project's instruction file asks for is still owed
+    afterwards.
     """
     path = claims_dir() / f"{key}.json"
     try:

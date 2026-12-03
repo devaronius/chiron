@@ -9,8 +9,9 @@ line carrying Dataview inline fields, e.g.:
 `assignee::` is *who must act next*, and the only thing that routes an item to a lane
 (see the concept note): `agent`, a person's handle, or absent. The `mine` lane is the
 person at the keyboard's: their git email, looked up in aios.config.json
-`assignees.people`. A blocked item goes to its assignee, or to the vault's owner
-(`assignees.self`) when no person holds it, because unblocking is a human act.
+`assignees.people` — or, in a vault that maps nobody there, the owner's
+(`assignees.self`). A blocked item goes to its assignee, or to the owner when no person
+holds it, because unblocking is a human act.
 
 This script walks vault/, finds every line with a `[status:: …]` field,
 computes each item's age from `raised::`, de-duplicates items that appear in more
@@ -31,14 +32,17 @@ Usage:
   python3 aiOS/tools/vault/open-items.py --lane --all     # the whole human lane
   python3 aiOS/tools/vault/open-items.py --lane --json    # the same, for a hook or the queue
   python3 aiOS/tools/vault/open-items.py --lane agent --json   # the agent queue's input
-  python3 aiOS/tools/vault/open-items.py --lane --ref origin/development   # as merged, not as checked out
+  python3 aiOS/tools/vault/open-items.py --lane --ref origin/main   # as merged, not as checked out
 
 The package, one concern per module:
-  items   the parsing and routing core: Item, scan, lanes, ripeness, ids and order
-  claims  this machine's same-day claims: read, write, release
-  flow    wayfinder's view of one effort: frontier, coverage, task flow, live panel
-  ledger  the ledger table and the lane digests, as Markdown, text and JSON
-  cli     main(), the command line
+  items     the parsing and routing core: Item, scan, lanes, ripeness, ids and order
+  claims    this machine's same-day claims: read, write, release
+  flow      wayfinder's view of one effort: frontier, coverage, task flow, live panel
+  graph     the task flow as mermaid, and its splice into the effort note
+  dispatch  where each frontier item goes when it is handed off
+  edit      closing an item or adding to its trail without rewording it
+  ledger    the ledger table and the lane digests, as Markdown, text and JSON
+  cli       main(), the command line
 """
 from aios.vault.open_items.claims import (
     claim, claims_dir, read_claims, release, release_claims, write_claim)
@@ -50,14 +54,15 @@ from aios.vault.open_items.flow import (
     serve_until_idle, short_title)
 from aios.vault.open_items.items import (
     AGENT, BACKTICKED, CALLOUT_RE, FENCE_RE, FIELD_RE, GLYPH, GLYPH_RE, Item, NO_DUE, PATHISH,
-    TASK_RE, TICKET_RE, assignee_for, blockers_done, clean_desc, dangling_after, dedupe, untethered_stories,
-    is_ready, is_ripe, is_view, item_id, lane_items, lane_of, malformed_due_items, owner_of,
-    paths_in, scan, sort_key, ticket_of, why_ripe)
+    TASK_RE, TICKET_RE, assignee_for, bare_path_re, blockers_done, clean_desc, dangling_after,
+    dedupe, untethered_stories, is_ready, is_ripe, is_view, item_id, lane_items, lane_of,
+    malformed_due_items, owner_of, path_roots, paths_in, scan, sort_key, ticket_of, why_ripe)
 from aios.vault.open_items.ledger import lane_json, ledger_path, render, render_lane
 
 __all__ = [
     'AGENT', 'BACKTICKED', 'CALLOUT_RE', 'FENCE_RE', 'FIELD_RE', 'GLYPH', 'GLYPH_RE', 'Item',
-    'NO_DUE', 'PATHISH', 'TASK_RE', 'TICKET_RE', 'assignee_for', 'blockers_done', 'clean_desc',
+    'NO_DUE', 'PATHISH', 'TASK_RE', 'TICKET_RE', 'assignee_for', 'bare_path_re',
+    'blockers_done', 'clean_desc', 'path_roots',
     'dangling_after', 'dedupe', 'untethered_stories', 'is_ready', 'is_ripe', 'is_view', 'item_id', 'lane_items',
     'lane_of', 'malformed_due_items', 'owner_of', 'paths_in', 'scan', 'sort_key', 'ticket_of',
     'why_ripe', 'claim', 'claims_dir', 'read_claims', 'release', 'release_claims',

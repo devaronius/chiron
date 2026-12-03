@@ -4,8 +4,8 @@
 ordering rule every view sorts by. The routing table is the whole point of
 `assignee::`: it decides what an unattended queue may pick up and what the
 session-start hook puts in front of a human. Two rules carry the risk and are pinned
-directly — absence must never resolve to `agent`, and `blocked` must outrank the lane
-whoever the item is assigned to.
+directly — absence must never resolve to `agent`, and a blocked item must reach a person:
+its assignee, or the vault's owner when the agent or nobody holds it.
 
 **Ownership** — which note is treated as an item's owner. A time-boxed calendar note
 (a day, briefing, meeting or sprint) mentions items that belong somewhere else, so the
@@ -132,16 +132,16 @@ class TestLaneOfFollowsThePerson(unittest.TestCase):
 
 
 class TestWhoIsAtTheKeyboard(unittest.TestCase):
-    PEOPLE = {'stefan.klerkx@ctrlchain.com': 'stefan', 'stefan.klerkx@gmail.com': 'stefan'}
+    PEOPLE = {'stefan@example.test': 'stefan', 'stefan@home.example.test': 'stefan'}
 
     def test_a_mapped_email_resolves_to_its_handle(self):
-        self.assertEqual(oi.assignee_for('stefan.klerkx@gmail.com', self.PEOPLE), 'stefan')
+        self.assertEqual(oi.assignee_for('stefan@home.example.test', self.PEOPLE), 'stefan')
 
     def test_the_email_is_matched_case_insensitively(self):
-        self.assertEqual(oi.assignee_for(' Stefan.Klerkx@ctrlchain.com ', self.PEOPLE), 'stefan')
+        self.assertEqual(oi.assignee_for(' Stefan@Example.TEST ', self.PEOPLE), 'stefan')
 
     def test_an_unmapped_email_resolves_to_nobody(self):
-        self.assertEqual(oi.assignee_for('brian.denouden@ctrlchain.com', self.PEOPLE), '')
+        self.assertEqual(oi.assignee_for('brian@example.test', self.PEOPLE), '')
 
     def test_no_email_resolves_to_nobody(self):
         self.assertEqual(oi.assignee_for('', self.PEOPLE), '')
@@ -151,7 +151,7 @@ class TestDigestFollowsTheGitEmail(unittest.TestCase):
     """main(): `--lane` resolves whose lane it prints from the git email."""
 
     def setUp(self):
-        self.vault = temp_vault(self, people={'stefan.klerkx@ctrlchain.com': 'stefan'})
+        self.vault = temp_vault(self, people={'stefan@example.test': 'stefan'})
         patches = [
             mock.patch.object(oi_cli, 'scan', return_value=[
                 item(desc='stefans item', assignee='stefan', due='2026-09-01'),
@@ -170,10 +170,10 @@ class TestDigestFollowsTheGitEmail(unittest.TestCase):
         return out.getvalue()
 
     def test_the_owner_sees_their_own_items(self):
-        self.assertIn('stefans item', self.digest('stefan.klerkx@ctrlchain.com'))
+        self.assertIn('stefans item', self.digest('stefan@example.test'))
 
     def test_an_unmapped_person_sees_only_unrouted_items(self):
-        out = self.digest('brian.denouden@ctrlchain.com')
+        out = self.digest('brian@example.test')
         self.assertIn('nobodys item', out)
         self.assertNotIn('stefans item', out)
 
@@ -409,16 +409,16 @@ class TestClaimsLiveBesideTheHandoffs(unittest.TestCase):
     Every T3 thread runs in its own worktree, and a folder named after the *worktree* is
     one no sibling thread ever looks in. `--git-common-dir` points at the main
     checkout's `.git` from inside any worktree, which is the whole reason it is asked
-    for. Same derivation as the session-handoff skill and `aiOS/tools/repo/safe_point.dart`.
+    for. Same derivation as the session-handoff skill.
     """
 
     def test_the_directory_is_named_after_the_main_checkout(self):
-        with mock.patch.object(oi_claims, '_git', return_value='/Users/x/dev/MobileCarrier/.git'), \
+        with mock.patch.object(oi_claims, '_git', return_value='/Users/x/dev/shop/.git'), \
              mock.patch.dict(os.environ, {'HOME': '/Users/x'}):
             self.assertEqual(
                 oi.claims_dir(),
                 pathlib.Path('/Users/x/.claude/projects/'
-                             '-Users-x-dev-MobileCarrier/claims'))
+                             '-Users-x-dev-shop/claims'))
 
     def test_it_asks_git_for_the_common_dir_not_the_worktrees(self):
         # The call is the only observable here: both directories exist and both are
@@ -469,7 +469,7 @@ class TestClaimsExpireAtEndOfDay(unittest.TestCase):
 class TestClaimingIsTheStartItDisposition(unittest.TestCase):
     """`--claim <id>` is how "start it" is answered, not a step beside it.
 
-    AGENTS.md already requires one disposition per ripe item and the SessionStart hook
+    The project's instruction file already requires one disposition per ripe item and the SessionStart hook
     re-asks until it gets one, so the advisory write is put at a moment that already
     has a forcing function rather than inventing a second one.
 
@@ -525,7 +525,7 @@ class TestClaimingIsTheStartItDisposition(unittest.TestCase):
         #
         # The vault is a temp one because the *unwired* state this test exists to catch is
         # exactly the state in which main() falls through to the ledger write — and at
-        # the red commit it did, overwriting the real docs/open-items.md with these
+        # the red commit it did, overwriting the real ledger with these
         # four fixtures. A test must not be able to write the vault when it fails.
         vault = temp_vault(self)
         argv = ['--claim', '06eaf769']
@@ -543,7 +543,7 @@ class TestTheLedgerRunReleasesClaims(unittest.TestCase):
     """Release is not a ritual the author has to remember.
 
     A step fired by hand at the end of a session fires at the one moment no hook
-    re-asks. AGENTS.md already mandates a ledger run after any `status::`/`assignee::`
+    re-asks. The instruction file already mandates a ledger run after any `status::`/`assignee::`
     change, so release rides it — for free, and on the happy path: work finishes, item
     closes, claim evaporates. `--release` covers the other path only, where the session
     walks away without closing anything (`TestReleasingAClaimEarly`).
@@ -603,13 +603,19 @@ class TestTheLedgerRunReleasesClaims(unittest.TestCase):
 
 
 
+#: chiron's own source tree, marked by its installer, which is never itself installed. It
+#: carries the vault's .gitignore only as a seed, so the check that reads it runs in an
+#: installed vault instead.
+SOURCE_TREE = (HERE.parents[4] / 'tools' / 'chiron-install.py').is_file()
+
+
 class TestTheTableStaysOutOfGit(unittest.TestCase):
     """The generated table conflicted between PRs on nearly every merge.
 
     Its `As of` date and `Age (d)` column change every day on every row, so two
     branches regenerated on different days rewrote the whole file. The table now goes
-    to a gitignored file; the committed `docs/open-items.md` is a hand-written note
-    the scanner never touches. Decision: `atlas/concepts/open_item.md`, 2026-10-23.
+    to a gitignored file; the committed `open-items.md` is a hand-written note the
+    scanner never touches. Decision: `atlas/concepts/open_item.md`, 2026-10-23.
     """
 
     def setUp(self):
@@ -618,6 +624,8 @@ class TestTheTableStaysOutOfGit(unittest.TestCase):
     def test_the_scanner_writes_the_local_file(self):
         self.assertEqual(oi.ledger_path(self.vault), self.vault.root / 'open-items.local.md')
 
+    @unittest.skipIf(SOURCE_TREE, "chiron's source tree carries the vault's .gitignore only "
+                                  'as a seed; an installed vault runs this check')
     def test_the_local_file_is_gitignored(self):
         rel = oi.ledger_path(self.vault).relative_to(self.vault.repo_root).as_posix()
         r = subprocess.run(['git', 'check-ignore', '--no-index', '-q', rel],
@@ -739,7 +747,7 @@ class TestMalformedDueIsSurfaced(unittest.TestCase):
             oi.malformed_due_items([item(status='done', due='nonsense')]), [])
 
     def test_the_other_lane_stays_silent(self):
-        # AGENTS.md: another dev's item is never raised unless asked for by name.
+        # Another dev's item is never raised unless asked for by name.
         theirs = item('their thing', assignee='jamie', due='2026-10-32')
         self.assertEqual(oi.render_lane([theirs], 'other', TODAY, show_all=False,
                                         self_handle=SELF), '')
@@ -789,9 +797,12 @@ class TestTicketAndPathsAreDerivedNotDeclared(unittest.TestCase):
     unchanged and `--json` gains the two things the queue's gates needed and never had.
     """
 
+    # The folders a bare path is read under in a `docs/` vault (`path_roots`).
+    ROOTS = ('docs', 'aiOS', '.claude')
+
     def test_a_tracked_as_reference_yields_the_number(self):
         self.assertEqual(
-            oi.ticket_of('Fix the thing. Tracked as [#44239](https://dev.azure.com/x)'),
+            oi.ticket_of('Fix the thing. Tracked as [#44239](https://tracker.example.test/x)'),
             '44239')
 
     def test_no_reference_yields_empty_not_none(self):
@@ -804,8 +815,8 @@ class TestTicketAndPathsAreDerivedNotDeclared(unittest.TestCase):
 
     def test_backticked_paths_are_found_in_order(self):
         self.assertEqual(
-            oi.paths_in('Move `modules/a/lib/src/x.dart` into `modules/b/lib/`'),
-            ['modules/a/lib/src/x.dart', 'modules/b/lib/'])
+            oi.paths_in('Move `packages/a/src/x.py` into `packages/b/src/`'),
+            ['packages/a/src/x.py', 'packages/b/src/'])
 
     def test_identifiers_are_not_paths(self):
         # The live item names `_intlSystemNotBuilt` and `'…'.t(` in backticks.
@@ -820,19 +831,31 @@ class TestTicketAndPathsAreDerivedNotDeclared(unittest.TestCase):
 
     def test_a_bare_path_under_a_repo_folder_counts_without_backticks(self):
         # Items are typed straight into Obsidian; a gate that needs backticks is one a
-        # plain-text item slips past (49297, inspector on !43833).
-        self.assertEqual(oi.paths_in('Fix the broken link in docs/wiki/index.md.'),
+        # plain-text item slips past.
+        self.assertEqual(oi.paths_in('Fix the broken link in docs/wiki/index.md.', self.ROOTS),
                          ['docs/wiki/index.md'])
 
     def test_a_bare_denied_path_is_found_so_the_denylist_sees_it(self):
-        self.assertEqual(oi.paths_in('Tidy .claude/settings.json and aiOS/maps/vault-map.md'),
+        self.assertEqual(oi.paths_in('Tidy .claude/settings.json and aiOS/maps/vault-map.md',
+                                     self.ROOTS),
                          ['.claude/settings.json', 'aiOS/maps/vault-map.md'])
 
     def test_bare_words_outside_a_repo_folder_are_not_paths(self):
-        self.assertEqual(oi.paths_in('Update the index.md, e.g. the and/or wording'), [])
+        self.assertEqual(oi.paths_in('Update the index.md, e.g. the and/or wording', self.ROOTS),
+                         [])
+
+    def test_a_bare_path_under_a_folder_nobody_named_is_not_read(self):
+        # The framework cannot know where a project keeps its code; `pathRoots` says.
+        self.assertEqual(oi.paths_in('Fix apps/shop/lib/a.py', self.ROOTS), [])
+        self.assertEqual(oi.paths_in('Fix apps/shop/lib/a.py', (*self.ROOTS, 'apps')),
+                         ['apps/shop/lib/a.py'])
+
+    def test_with_no_roots_only_backticked_paths_are_read(self):
+        self.assertEqual(oi.paths_in('Fix docs/a.md and `docs/b.md`'), ['docs/b.md'])
 
     def test_a_path_named_both_ways_is_listed_once(self):
-        self.assertEqual(oi.paths_in('Edit `docs/a.md`, then docs/a.md again'), ['docs/a.md'])
+        self.assertEqual(oi.paths_in('Edit `docs/a.md`, then docs/a.md again', self.ROOTS),
+                         ['docs/a.md'])
 
     def test_duplicates_collapse(self):
         self.assertEqual(oi.paths_in('`docs/a.md` then `docs/a.md` again'), ['docs/a.md'])
@@ -840,50 +863,51 @@ class TestTicketAndPathsAreDerivedNotDeclared(unittest.TestCase):
     def test_trailing_punctuation_is_stripped(self):
         self.assertEqual(oi.paths_in('see `docs/a.md`.'), ['docs/a.md'])
 
-    # The item for #49444, as the scanner reads it. It names `.claude/hooks/tests` twice,
-    # each time as behaviour the tool must have ("accept test paths under …", "a test under
-    # … is refused"), never as a file the work edits. The queue read it as a denied
-    # deliverable on 2026-11-20 and skipped it.
-    ITEM_49444 = (
-        "Make `tdd:red-check` grade a failing `testWidgets` from its printed `Expected`/`Actual`, "
-        "and accept test paths under `.claude/hooks/tests`. (1) A widget-test red that fails on its "
+    # A real item, as the scanner read it. It names `.claude/hooks/tests` twice, each time
+    # as behaviour the tool must have ("accept test paths under …", "a test under … is
+    # refused"), never as a file the work edits. The queue read it as a denied deliverable
+    # and skipped it.
+    MENTIONS_ONLY = (
+        "Make `tdd:red-check` grade a failing test from its printed `Expected`/`Actual`, "
+        "and accept test paths under `.claude/hooks/tests`. (1) A red that fails on its "
         "assertion is graded `reachability`: the grader reads only the JSON reporter's `error` "
-        "field, and a `testWidgets` failure prints its Expected/Actual to output instead — rows 247 "
+        "field, and this failure prints its Expected/Actual to output instead — rows 247 "
         "and 250 of [[tdd_slice_log]], where `--expect` did not lift it. (2) Row 242: a test under "
         "`.claude/hooks/tests` is refused. Done when both shapes grade `assertion` against a "
         "fixture red, and the tool is run once against row 250's real red (`e7e843c`) per "
-        "`cca-tdd` step 4. Raised by the slice-250 review.")
+        "`tdd` step 4. Raised by the slice-250 review.")
 
     def test_a_path_the_item_only_mentions_is_not_a_deliverable(self):
-        self.assertEqual(oi.paths_in(self.ITEM_49444), [])
+        self.assertEqual(oi.paths_in(self.MENTIONS_ONLY, self.ROOTS), [])
 
     def test_a_path_after_under_is_a_mention(self):
         self.assertEqual(oi.paths_in('Accept test paths under `.claude/hooks/tests`'), [])
 
     def test_a_path_after_once_is_a_condition_not_a_deliverable(self):
         self.assertEqual(
-            oi.paths_in('Delete the guard from `aiOS/tools/tests/a_test.dart` '
-                        'once `map_launcher.dart` is rebuilt'),
-            ['aiOS/tools/tests/a_test.dart'])
+            oi.paths_in('Delete the guard from `aiOS/tools/tests/a_test.py` '
+                        'once `launcher.py` is rebuilt'),
+            ['aiOS/tools/tests/a_test.py'])
 
     def test_a_path_the_item_says_to_leave_alone_is_not_a_deliverable(self):
-        # #49764 says "Leave `.azuredevops/**` alone" and was read as editing it, which
-        # the vault lint (49960) then reported as a denied deliverable.
+        # An item that said "Leave `.github/**` alone" was read as editing it, which the
+        # vault lint then reported as a denied deliverable.
         self.assertEqual(
-            oi.paths_in('Set `.fvmrc` to it. Leave `.azuredevops/**` alone: the next item adds those lines'),
-            ['.fvmrc'])
+            oi.paths_in('Set `.tool-versions` to it. Leave `.github/**` alone: the next item '
+                        'adds those lines'),
+            ['.tool-versions'])
 
     def test_a_path_after_under_is_a_deliverable_when_the_item_adds_something_there(self):
-        # QA on !44944: `under` alone dropped "Add a test under `.claude/hooks/tests`", a real
+        # `under` alone dropped "Add a test under `.claude/hooks/tests`", a real
         # deliverable, so the queue would pick it up and the guard would refuse it, every run.
         self.assertEqual(oi.paths_in('Add a test under `.claude/hooks/tests`'),
                          ['.claude/hooks/tests'])
-        self.assertEqual(oi.paths_in('Add a test under .claude/hooks/tests'),
+        self.assertEqual(oi.paths_in('Add a test under .claude/hooks/tests', self.ROOTS),
                          ['.claude/hooks/tests'])
 
     def test_accept_does_not_reach_across_a_second_clause(self):
-        # QA on !44944, second round: "accept … under" spanned up to 60 characters, so a
-        # second verb inside the span still read the folder as a mention.
+        # "accept … under" once spanned up to 60 characters, so a second verb inside the
+        # span still read the folder as a mention.
         self.assertEqual(
             oi.paths_in('Make the hook accept YAML and add a test under `.claude/hooks/tests`'),
             ['.claude/hooks/tests'])
@@ -895,8 +919,8 @@ class TestTicketAndPathsAreDerivedNotDeclared(unittest.TestCase):
             ['.claude/hooks/tests'])
 
     def test_accept_reaches_at_most_two_words_not_a_list_of_break_words(self):
-        # QA round 3 on !44944: a list of clause-break words is open-ended ("so", "to",
-        # "or", "plus", "which", ...), so the reach is capped by word count instead.
+        # A list of clause-break words is open-ended ("so", "to", "or", "plus", "which",
+        # ...), so the reach is capped by word count instead.
         for text in ('Make it accept YAML so we can add a fixture under `.claude/hooks/tests`',
                      'Accept YAML to cover it, or add a fixture under `.claude/hooks/tests`',
                      'Accept YAML plus a test under `.claude/hooks/tests`',
@@ -912,13 +936,13 @@ class TestTicketAndPathsAreDerivedNotDeclared(unittest.TestCase):
 
     def test_a_path_after_from_is_a_deliverable(self):
         self.assertEqual(
-            oi.paths_in('Delete a guard from `aiOS/tools/tests/example_test.dart`'),
-            ['aiOS/tools/tests/example_test.dart'])
+            oi.paths_in('Delete a guard from `aiOS/tools/tests/example_test.py`'),
+            ['aiOS/tools/tests/example_test.py'])
 
     def test_a_path_in_the_done_when_clause_is_a_deliverable(self):
         self.assertEqual(
-            oi.paths_in('Done when `aiOS/tools/tdd/red_check.dart` grades a widget test'),
-            ['aiOS/tools/tdd/red_check.dart'])
+            oi.paths_in('Done when `aiOS/tools/tdd/red_check.py` grades a failing test'),
+            ['aiOS/tools/tdd/red_check.py'])
 
     def test_a_path_mentioned_then_named_as_a_deliverable_is_still_listed(self):
         # The first mention is skipped, the second counts: one occurrence is enough.
@@ -927,14 +951,49 @@ class TestTicketAndPathsAreDerivedNotDeclared(unittest.TestCase):
             ['docs/a.md'])
 
     def test_both_reach_the_json_surface(self):
-        it = oi.Item(desc='Fix `apps/chaincargo/lib/a.dart`. Tracked as [#9](u)',
+        it = oi.Item(desc='Fix `apps/shop/lib/a.py`, then apps/shop/lib/b.py. '
+                          'Tracked as [#9](u)',
                      status='open', due='', raised='2026-09-01',
                      owner='x', src='x.md', assignee='agent')
-        with mock.patch.object(oi, 'scan', return_value=[it]):
-            payload = oi.lane_json([it], 'agent', dt.date(2026, 10, 2), True, self_handle=SELF)
+        payload = oi.lane_json([it], 'agent', dt.date(2026, 10, 2), True, self_handle=SELF,
+                               roots=('apps',))
         entry = json.loads(payload)['items'][0]
         self.assertEqual(entry['ticket'], '9')
-        self.assertEqual(entry['paths'], ['apps/chaincargo/lib/a.dart'])
+        self.assertEqual(entry['paths'], ['apps/shop/lib/a.py', 'apps/shop/lib/b.py'])
+
+
+class TestPathRoots(unittest.TestCase):
+    """Which top-level folders a bare path may start with: derived from the vault, plus
+    the project's own code folders from `pathRoots`. Nothing project-shaped is assumed."""
+
+    def roots(self, **config):
+        repo = pathlib.Path('/r')
+        return oi.path_roots(Vault({**DEFAULT_CONFIG, **config}, repo_root=repo,
+                                   aios_dir=repo / 'aiOS'))
+
+    def test_a_docs_vault_reads_its_folder_aios_and_claude(self):
+        self.assertEqual(self.roots(), ('docs', 'aiOS', '.claude'))
+
+    def test_the_vault_folder_follows_vault_dir(self):
+        self.assertEqual(self.roots(vaultDir='knowledge')[0], 'knowledge')
+
+    def test_a_vault_at_the_repo_root_reads_its_notes_and_its_wiki(self):
+        self.assertEqual(self.roots(vaultAtRepoRoot=True), ('vault', 'wiki', 'aiOS', '.claude'))
+
+    def test_path_roots_adds_the_projects_code_folders(self):
+        self.assertEqual(self.roots(pathRoots=['apps', 'packages/']),
+                         ('docs', 'aiOS', '.claude', 'apps', 'packages'))
+
+    def test_the_command_line_hands_them_to_the_json(self):
+        vault = temp_vault(self)
+        vault.config['pathRoots'] = ['apps']
+        it = item('Fix apps/shop/a.py and lib/b.py', assignee='agent')
+        out = io.StringIO()
+        with mock.patch.object(oi_cli, 'scan', return_value=[it]), \
+             mock.patch.object(oi_cli, '_git_email', return_value=''), \
+             contextlib.redirect_stdout(out):
+            oi.main(['--lane', 'agent', '--json'], vault=vault)
+        self.assertEqual(json.loads(out.getvalue())['items'][0]['paths'], ['apps/shop/a.py'])
 
 
 class TestScanReadsTheFogFields(unittest.TestCase):
@@ -980,7 +1039,7 @@ class TestScanReadsTheFogFields(unittest.TestCase):
 class TestBlockedBy(unittest.TestCase):
     """`blocked-by:: #NNNNN` names a *ticket* an item waits on, where `after::` names an item.
 
-    Seen 2026-11-11 (#47816): the blocker was two tickets, #47811 and #47812, with no
+    Seen 2026-11-11: the blocker was two tickets, #47811 and #47812, with no
     item in the vault, so `after::` had nothing to point at and the item was re-checked
     every run. The ledger only carries the edge; whether the ticket is done is a board
     read, which the queue makes (`queue-select.py`).
@@ -1135,14 +1194,14 @@ class TestClaimIsJudgedByThePersonAtTheKeyboard(unittest.TestCase):
 
     def test_a_colleague_claims_their_own_item(self):
         mine = item('size the PIN screen', assignee='alex')
-        vault = temp_vault(self)
-        with mock.patch.object(oi_cli, '_git_email', return_value='alex@example.com'), \
+        vault = temp_vault(self, people={'alex@example.test': 'alex'})
+        with mock.patch.object(oi_cli, '_git_email', return_value='alex@example.test'), \
              mock.patch.object(oi_cli, 'scan', return_value=[mine]), \
-             mock.patch.object(oi_cli, 'assignee_for', return_value='alex'), \
              mock.patch.object(oi_claims, 'write_claim') as wrote, \
              contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(oi.main(['--claim', oi.item_id(mine.desc)], vault=vault), 0)
         wrote.assert_called_once()
+
 
 class TestFrontier(unittest.TestCase):
     """The takeable fog questions of one effort."""
@@ -1201,7 +1260,7 @@ class TestDanglingAfterIsSurfaced(unittest.TestCase):
 class TestScanCanReadACommittedVault(unittest.TestCase):
     """`scan(..., ref=)` reads the notes as committed at a ref, not the working tree.
 
-    The morning summary runs in a main checkout that can be days behind `development`;
+    The morning summary runs in a main checkout that can be days behind the base branch;
     read from disk, it ranked items that were already done there as overdue.
     """
 
@@ -1256,24 +1315,35 @@ class TestRefFlag(unittest.TestCase):
         with mock.patch.object(oi_cli, 'scan', return_value=[]) as scan, \
              mock.patch.object(oi_cli, '_git_email', return_value=''), \
              contextlib.redirect_stdout(io.StringIO()):
-            code = oi.main(['--lane', '--json', '--ref', 'origin/development'], vault=self.vault)
+            code = oi.main(['--lane', '--json', '--ref', 'origin/main'], vault=self.vault)
         self.assertEqual(code, 0)
-        self.assertEqual(scan.call_args.kwargs['ref'], 'origin/development')
+        self.assertEqual(scan.call_args.kwargs['ref'], 'origin/main')
 
     def test_without_lane_it_refuses_rather_than_write_the_ledger(self):
         with mock.patch.object(oi_cli, 'scan', return_value=[]), \
              contextlib.redirect_stderr(io.StringIO()), \
              self.assertRaises(SystemExit):
-            oi.main(['--ref', 'origin/development'], vault=self.vault)
+            oi.main(['--ref', 'origin/main'], vault=self.vault)
         self.assertFalse(oi.ledger_path(self.vault).exists())
 
+    def test_a_ref_git_does_not_know_exits_1_with_a_message(self):
+        # Loud, as the scanner is — but a message, not a traceback, on the command line.
+        subprocess.run(['git', 'init', '-q', str(self.vault.repo_root)], check=True)
+        err = io.StringIO()
+        with mock.patch.object(oi_cli, '_git_email', return_value=''), \
+             contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            code = oi.main(['--lane', '--ref', 'origin/nowhere'], vault=self.vault)
+        self.assertEqual(code, 1)
+        self.assertIn('origin/nowhere', err.getvalue())
 
-class TestDispatchReadsDevelopment(unittest.TestCase):
-    """`--dispatch` lists what a researcher or a new thread can find: development as
-    committed, not this worktree (QA on !44194). `--ref` still overrides it."""
+
+class TestDispatchReadsTheBaseBranch(unittest.TestCase):
+    """`--dispatch` lists what a researcher or a new thread can find: the base branch as
+    committed (`baseBranch`), not this worktree. `--ref` still overrides it."""
 
     def setUp(self):
         self.vault = temp_vault(self)
+        self.vault.config['baseBranch'] = 'trunk'
 
     def refs_scanned(self, *argv: str) -> list:
         with mock.patch.object(oi_cli, 'scan', return_value=[]) as scan, \
@@ -1281,8 +1351,15 @@ class TestDispatchReadsDevelopment(unittest.TestCase):
             oi.main(['--dispatch', 'onboarding', *argv], vault=self.vault)
         return [c.kwargs.get('ref') for c in scan.call_args_list]
 
-    def test_by_default_it_reads_origin_development(self):
-        self.assertEqual(self.refs_scanned()[-1], 'origin/development')
+    def test_by_default_it_reads_the_configured_base(self):
+        self.assertEqual(self.refs_scanned()[-1], 'origin/trunk')
+
+    def test_the_help_names_the_base_it_reads(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            oi.main(['--help'], vault=self.vault)
+        self.assertIn('origin/trunk', out.getvalue())
+        self.assertNotIn('development', out.getvalue())
 
     def test_a_ref_given_is_the_one_read(self):
         self.assertEqual(self.refs_scanned('--ref', 'HEAD')[-1], 'HEAD')
@@ -1333,7 +1410,7 @@ class TestBackboneSteps(unittest.TestCase):
         '# Onboarding\n\n'
         '## Backbone\n\n'
         '1. Driver enters an activation code [step:: enter-code] — '
-        '[#47969](https://dev.azure.com/x/47969), [#48027](https://dev.azure.com/x/48027)\n'
+        '[#47969](https://tracker.example.test/47969), [#48027](https://tracker.example.test/48027)\n'
         '2. Driver confirms their details [step:: confirm] — waived: covered by enter-code\n'
         '3. Driver sets a PIN [step:: pin]\n\n'
         '## Decisions\n\n'
@@ -1490,7 +1567,7 @@ class TestFlowDrawsTickets(unittest.TestCase):
                       self.model()['edges'])
 
     def test_a_story_waiting_on_an_open_sibling_is_blocked(self):
-        # Episode A: #50093 rendered takeable while #50090 was still open.
+        # Seen once: #50093 rendered takeable while #50090 was still open.
         self.assertEqual(self.kinds(self.model())['Build the page'], 'blocked')
 
     def test_it_frees_once_every_ticket_is_done(self):
@@ -1517,7 +1594,7 @@ class TestFlowDrawsTickets(unittest.TestCase):
         self.assertEqual(len(edges), len(set(edges)))
 
     def test_a_ticket_two_items_carry_waits_for_both_in_either_order(self):
-        # auth_flow_telemetry has this shape: a done item and an open one on #49980.
+        # A real effort had this shape: a done item and an open follow-up on one ticket.
         follow_up = self.story('Report the rest', '50090')
         self.store.status = 'done'
         for order in ([self.store, follow_up], [follow_up, self.store]):
@@ -1592,7 +1669,7 @@ class TestHandoffReplay(unittest.TestCase):
         self.assertIn('ticketed item lacks needs::, title::, after:: or blocked-by::', out)
 
     def test_the_plain_ledger_run_warns_too(self):
-        # SKILL.md's hand-off step and AGENTS.md name this run as the ledger.
+        # The wayfinder skill's hand-off step names this run as the ledger.
         for it in self.handed_off:
             it.needs, it.title, it.after = '', '', []
         out = io.StringIO()
@@ -1979,6 +2056,49 @@ class TestDedupe(unittest.TestCase):
         kept = oi.dedupe([self.item('calendar/research/deep_linking.md'),
                           self.item('calendar/days/2026-10-01.md')])
         self.assertEqual([i.src for i in kept], ['calendar/research/deep_linking.md'])
+
+
+class TestAOnePersonVault(unittest.TestCase):
+    """A vault that maps no git email in `assignees.people` is its owner's alone, so the
+    digest is the owner's lane — not the unrouted-only digest of an unmapped person,
+    which is what a single-user vault configured with only `assignees.self` would get."""
+
+    def setUp(self):
+        self.vault = temp_vault(self)          # `self` set, `people` empty
+        patcher = mock.patch.object(oi_cli, 'scan', return_value=[
+            item(desc='stefans item', assignee='stefan', due='2026-09-01'),
+            item(desc='blocked on the agent', status='blocked', assignee='agent',
+                 due='2026-09-01'),
+            item(desc='nobodys item'),
+        ])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_main(self, *argv: str) -> str:
+        out = io.StringIO()
+        with mock.patch.object(oi_cli, '_git_email', return_value='anyone@example.test'), \
+             mock.patch.object(oi_cli, 'read_claims', return_value={}), \
+             contextlib.redirect_stdout(out):
+            oi.main([*argv, '--today', '2026-09-30'], vault=self.vault)
+        return out.getvalue()
+
+    def test_the_owners_items_are_in_the_digest(self):
+        out = self.run_main('--lane')
+        self.assertIn('stefans item', out)
+        self.assertIn('blocked on the agent', out)
+        self.assertIn('nobodys item', out)
+
+    def test_the_owner_can_claim_their_own_item(self):
+        with mock.patch.object(oi_cli, 'claim', return_value=0) as claimed:
+            self.run_main('--claim', oi.item_id('stefans item'))
+        self.assertIsNone(claimed.call_args.kwargs['me'])
+
+    def test_once_people_are_mapped_the_email_decides(self):
+        self.vault.config['assignees'] = {'self': SELF,
+                                          'people': {'stefan@example.test': 'stefan'}}
+        out = self.run_main('--lane')
+        self.assertNotIn('stefans item', out)
+        self.assertIn('nobodys item', out)
 
 
 if __name__ == '__main__':
