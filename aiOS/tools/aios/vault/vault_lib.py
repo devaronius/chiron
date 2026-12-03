@@ -27,19 +27,18 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 from datetime import date
 from pathlib import Path
+
+from aios.core.config import AIOS_DIR, CONFIG_PATH, REPO_ROOT, Config
+from aios.core.git import Git
 
 # ── Layout ─────────────────────────────────────────────────────
 
 # aiOS is project-owned and lives at the repo root, beside the vault rather than inside
-# it. It is the one fixed point: this file is aiOS/tools/<group>/vault_lib.py, so the
-# operating layer and the repo are both derived from __file__. The vault is derived from
-# config below, because it cannot be known before the config is read.
-AIOS_DIR = Path(__file__).resolve().parents[2]
-REPO_ROOT = AIOS_DIR.parent
-CONFIG_PATH = AIOS_DIR / "aios.config.json"
+# it. It is the one fixed point, so `aios.core.config` derives the operating layer and the
+# repo from its own location (AIOS_DIR, REPO_ROOT, CONFIG_PATH, imported above). The vault
+# is derived from config below, because it cannot be known before the config is read.
 
 DEFAULT_CONFIG = {
     "briefingNote": "project-brief",
@@ -73,12 +72,9 @@ DEFAULT_CONFIG = {
 
 
 def _load_config() -> dict:
-    cfg = dict(DEFAULT_CONFIG)
-    try:
-        cfg.update(json.loads(CONFIG_PATH.read_text(encoding="utf-8")))
-    except (OSError, json.JSONDecodeError):
-        pass
-    return cfg
+    # With defaults, a missing or malformed file yields the defaults alone: an
+    # unconfigured vault still runs.
+    return dict(Config.load(CONFIG_PATH, defaults=DEFAULT_CONFIG))
 
 
 CONFIG = _load_config()
@@ -404,15 +400,11 @@ def git_last_modified(path: Path, modifications_only: bool = True) -> str | None
     days stale when nothing was edited at all. Most notes never get a modify-commit, so
     without this filter the freshness signal is a pure squash artifact.
     """
-    cmd = ["git", "log", "-1", "--format=%ad", "--date=short"]
+    argv = ["log", "-1", "--format=%ad", "--date=short"]
     if modifications_only:
-        cmd.append("--diff-filter=M")
-    cmd += ["--", str(path)]
-    try:
-        r = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, timeout=15)
-        return r.stdout.strip() or None
-    except (OSError, subprocess.SubprocessError):
-        return None
+        argv.append("--diff-filter=M")
+    argv += ["--", str(path)]
+    return Git(REPO_ROOT).try_run(*argv, timeout=15) or None
 
 
 def today() -> date:

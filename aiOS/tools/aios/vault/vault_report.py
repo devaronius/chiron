@@ -29,16 +29,13 @@ from __future__ import annotations
 
 import argparse
 import datetime
-import importlib.util
+import importlib
 import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import vault_lib as V  # noqa: E402
+from aios.vault import vault_lib as V
 
-SCRIPTS_DIR = Path(__file__).resolve().parent
-TOOLS_DIR = SCRIPTS_DIR.parent      # aiOS/tools — the tool groups live beneath it
 REPORT = V.VAULT_DIR / "vault-report.md"
 SKILLS_DIR = V.REPO_ROOT / ".claude" / "skills"
 SKILL_MAP = V.AIOS_DIR / "maps" / "skill-map.md"
@@ -56,24 +53,19 @@ VAULT_LINK_RE = re.compile(r"\]\((/[A-Za-z0-9._\-/]+)\)")
 
 
 def load_script(stem: str, required: bool = True):
-    """Import a sibling script by filename (they use hyphens, so plain import won't do).
+    """Import a sibling tool's module by its script name (`vault-lint` → `aios.vault.vault_lint`).
 
-    Returns None for an absent optional script. Not every vault installs every tool —
+    Returns None for an absent optional tool. Not every vault installs every tool —
     the code-aware ones only make sense where there is code to scan — and a missing
     optional tool must cost its section, not the whole report.
     """
-    path = SCRIPTS_DIR / f"{stem}.py"
-    if not path.is_file():
-        # Tools are grouped by domain (vault/, wiki/), so a sibling group may own it.
-        path = next(iter(sorted(TOOLS_DIR.glob(f"*/{stem}.py"))), path)
-    if not path.is_file():
-        if required:
-            raise FileNotFoundError(path)
+    name = f"aios.vault.{stem.replace('-', '_')}"
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as e:
+        if required or e.name != name:
+            raise
         return None
-    spec = importlib.util.spec_from_file_location(stem.replace("-", "_"), path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
 
 
 # ── Section 5: aiOS invariants (this script's own checks) ──────

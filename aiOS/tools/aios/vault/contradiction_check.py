@@ -40,10 +40,8 @@ import re
 import sys
 from collections import defaultdict
 from datetime import date
-from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import vault_lib as V  # noqa: E402
+from aios.vault import vault_lib as V
 
 STALE_DAYS = 2
 ISO_DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2})\b")

@@ -47,12 +47,10 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import sys
 from datetime import date, timedelta
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import vault_lib as V  # noqa: E402
+from aios.vault import vault_lib as V
 
 # Project-shaped values come from aios.config.json rather than being repeated here.
 # They were declared there and duplicated as literals in this file, so the config was

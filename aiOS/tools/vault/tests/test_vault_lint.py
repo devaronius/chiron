@@ -7,15 +7,13 @@ here reads the real vault — the check is a pure function over the note list.
 from __future__ import annotations
 
 import datetime
-import importlib.util
 import pathlib
+import sys
 import unittest
 from unittest import mock
 
-_PATH = pathlib.Path(__file__).resolve().parent.parent / 'vault-lint.py'
-_spec = importlib.util.spec_from_file_location('vault_lint', _PATH)
-lint = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(lint)
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
+from aios.vault import vault_lint as lint  # noqa: E402
 
 
 def note(path: str, body: str = '', up=(), related=(), **frontmatter) -> dict:

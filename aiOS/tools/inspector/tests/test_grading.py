@@ -7,19 +7,17 @@ list's own shape is checked separately, and only where chiron has installed it.
 """
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import pathlib
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-_PATH = pathlib.Path(__file__).resolve().parent.parent / 'grading.py'
-_spec = importlib.util.spec_from_file_location('grading', _PATH)
-grading = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(grading)
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
+from aios.inspector import grading  # noqa: E402
 
 RULES = '''
 [ac-unmet]

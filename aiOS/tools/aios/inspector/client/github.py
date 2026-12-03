@@ -14,7 +14,7 @@ import json
 import re
 import subprocess
 
-from . import core
+from aios.inspector.client import core
 
 REVIEW_EVENT = 'COMMENT'
 

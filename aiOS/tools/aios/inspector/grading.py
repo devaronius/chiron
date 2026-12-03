@@ -28,6 +28,8 @@ import pathlib
 import sys
 import tomllib
 
+from aios.core.config import REPO_ROOT
+
 # The ladder, highest first. Medium and up send a PR back.
 SEVERITIES = ('critical', 'high', 'medium', 'low', 'note')
 POSTED = ('critical', 'high', 'medium', 'low')  # notes fold into the summary
@@ -39,7 +41,6 @@ RECOMMENDATIONS = (
     'Reviewed in part — nothing at medium or above in what I read',
 )
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 # The human's floors per rule. The inspector reads it and never writes it.
 RULES_PATH = REPO_ROOT / 'aiOS' / 'runbooks' / 'inspector' / 'severity-rules.toml'
 

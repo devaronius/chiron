@@ -35,10 +35,9 @@ import re
 import sys
 from pathlib import Path
 
-# Layout comes from vault_lib in the sibling tools/vault group — one definition of
-# where the vault is, rather than a second copy that can drift from it.
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "vault"))
-import vault_lib as V  # noqa: E402
+# Layout comes from vault_lib — one definition of where the vault is, rather than a
+# second copy that can drift from it.
+from aios.vault import vault_lib as V
 
 VAULT_DIR = V.VAULT_DIR
 WIKI_DIR = V.WIKI_DIR

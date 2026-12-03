@@ -6,7 +6,6 @@ layout is stubbed: these tests pin the decision, not the scanning.
 """
 from __future__ import annotations
 
-import importlib.util
 import io
 import json
 import pathlib
@@ -16,10 +15,8 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-_PATH = pathlib.Path(__file__).resolve().parent.parent / 'wiki-sync.py'
-_spec = importlib.util.spec_from_file_location('wiki_sync', _PATH)
-ws = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(ws)
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
+from aios.vault import wiki_sync as ws  # noqa: E402
 
 
 def h(x):

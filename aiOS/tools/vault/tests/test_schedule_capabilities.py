@@ -11,15 +11,13 @@ nothing here depends on what the real `aiOS/schedules/` happens to contain.
 """
 from __future__ import annotations
 
-import importlib.util
 import pathlib
+import sys
 import tempfile
 import unittest
 
-_PATH = pathlib.Path(__file__).resolve().parent.parent / 'vault-report.py'
-_spec = importlib.util.spec_from_file_location('vault_report', _PATH)
-vr = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(vr)
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
+from aios.vault import vault_report as vr  # noqa: E402
 
 WITHOUT = '## Without browser-control\n\nFall back to the last dated snapshot.\n'
 

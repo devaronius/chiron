@@ -24,11 +24,9 @@ from __future__ import annotations
 
 import argparse
 import re
-import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import vault_lib as V  # noqa: E402
+from aios.vault import vault_lib as V
 
 MIN_BODY_CHARS = 50
 DATE_BASENAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

@@ -28,15 +28,13 @@ import pathlib
 import subprocess
 import sys
 
-HERE = pathlib.Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+from aios.core.config import CONFIG_PATH
+from aios.inspector import grading
+from aios.inspector.client import core
+from aios.inspector.client.ado import Ado
+from aios.inspector.client.github import GitHub
 
-import grading  # noqa: E402
-from client import core  # noqa: E402
-from client.ado import Ado  # noqa: E402
-from client.github import GitHub  # noqa: E402
-
-CONFIG = HERE.parents[1] / 'aios.config.json'
+CONFIG = CONFIG_PATH
 ADAPTERS = {'github': GitHub, 'ado': Ado}
 
 

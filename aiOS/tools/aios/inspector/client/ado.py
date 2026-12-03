@@ -32,7 +32,7 @@ import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 
-from . import core
+from aios.inspector.client import core
 
 API = '7.1'
 API_POLICY = '7.1-preview.1'  # policy evaluations have no 7.1 route

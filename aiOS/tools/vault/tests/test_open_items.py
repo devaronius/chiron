@@ -17,16 +17,19 @@ items raised by the deep-linking research note with no clickable owner.
 from __future__ import annotations
 
 import datetime as dt
-import importlib.util
 import json
 import pathlib
+import sys
 import unittest
 from unittest import mock
 
-_PATH = pathlib.Path(__file__).resolve().parent.parent / 'open-items.py'
-_spec = importlib.util.spec_from_file_location('open_items', _PATH)
-oi = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(oi)
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
+from aios.vault import open_items as oi  # noqa: E402
+# lane_of reads SELF from the module that defines it, so that is the one to patch.
+from aios.vault.open_items import items as oi_items  # noqa: E402
+# Imported so every submodule has a test that loads it.
+from aios.vault.open_items import cli as oi_cli  # noqa: E402,F401
+from aios.vault.open_items import ledger as oi_ledger  # noqa: E402,F401
 
 TODAY = dt.date(2026, 9, 30)
 
@@ -39,7 +42,7 @@ def item(desc='an item', status='open', assignee='', due='', raised=''):
 
 class TestLaneOf(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(oi, 'SELF', 'stefan')
+        patcher = mock.patch.object(oi_items, 'SELF', 'stefan')
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -72,13 +75,13 @@ class TestLaneOf(unittest.TestCase):
 
     def test_unconfigured_self_claims_nothing(self):
         # An unconfigured vault must show items as someone else's, not silently as mine.
-        with mock.patch.object(oi, 'SELF', ''):
+        with mock.patch.object(oi_items, 'SELF', ''):
             self.assertEqual(oi.lane_of(item(assignee='stefan')), 'other')
 
 
 class TestIsRipe(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(oi, 'SELF', 'stefan')
+        patcher = mock.patch.object(oi_items, 'SELF', 'stefan')
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -114,7 +117,7 @@ class TestIsReady(unittest.TestCase):
     item is not ripe (don't nag), for the queue it is ready now."""
 
     def setUp(self):
-        patcher = mock.patch.object(oi, 'SELF', 'stefan')
+        patcher = mock.patch.object(oi_items, 'SELF', 'stefan')
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -163,14 +166,14 @@ class TestWhyRipe(unittest.TestCase):
                          'due in 6d (2026-10-06)')
 
     def test_unrouted_says_so(self):
-        with mock.patch.object(oi, 'SELF', 'stefan'):
+        with mock.patch.object(oi_items, 'SELF', 'stefan'):
             self.assertEqual(oi.why_ripe(item(assignee=''), TODAY),
                              'unrouted — needs an assignee')
 
 
 class TestDerivedOrder(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(oi, 'SELF', 'stefan')
+        patcher = mock.patch.object(oi_items, 'SELF', 'stefan')
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -199,7 +202,7 @@ class TestDerivedOrder(unittest.TestCase):
 
 class TestLaneRendering(unittest.TestCase):
     def setUp(self):
-        patcher = mock.patch.object(oi, 'SELF', 'stefan')
+        patcher = mock.patch.object(oi_items, 'SELF', 'stefan')
         patcher.start()
         self.addCleanup(patcher.stop)
         self.items = [
@@ -236,7 +239,7 @@ class TestMalformedDueIsSurfaced(unittest.TestCase):
     calls its absence "the quietest possible failure"."""
 
     def setUp(self):
-        patcher = mock.patch.object(oi, 'SELF', 'stefan')
+        patcher = mock.patch.object(oi_items, 'SELF', 'stefan')
         patcher.start()
         self.addCleanup(patcher.stop)
 
