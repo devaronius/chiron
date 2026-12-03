@@ -239,7 +239,10 @@ class TestPackagesAndFeatures(TempRepo):
 class TestApiContracts(TempRepo):
     def classes(self):
         root = self.repo / 'packages' / 'shop_cart'
-        write(root / 'base_api.py', 'class BaseApi:  # the base, not a contract')
+        # The base carries the marker too (a doc line, a subclass of its own), so only
+        # `apiClassExclude` keeps it out — the fixture must not pass without it (#25 QA).
+        write(root / 'base_api.py', 'class BaseApi:  # the base, not a contract\n'
+                                    'class _Default(BaseApi): ...')
         write(root / 'billing_base_api.py', 'class Billing(BaseApi): ...')
         write(root / 'ledger_api.py', 'class Ledger(BaseApi): ...')
         write(root / 'ledger_api_test.py', 'class Fake(BaseApi): ...')

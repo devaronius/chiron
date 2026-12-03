@@ -68,7 +68,7 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
                     help="Check an effort note's ## Backbone: every step has a story "
                          "link or a waiver, no slug repeats. Exit 1 otherwise.")
     ap.add_argument("--serve", metavar="EFFORT",
-                    help="Serve one effort's live task flow on 127.0.0.1 for T3's side "
+                    help="Serve one effort's live task flow on 127.0.0.1 for an editor's side "
                          "panel. Read-only; stops after 10 minutes unpolled, or Ctrl-C.")
     ap.add_argument("--port", type=int, default=8765,
                     help="With --serve. Default: 8765; 0 lets the OS choose.")

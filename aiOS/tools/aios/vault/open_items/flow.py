@@ -262,7 +262,7 @@ setInterval(refresh, 3000);
 
 def make_server(effort: str, port: int, source: Path, *,
                 self_handle: str) -> http.server.ThreadingHTTPServer:
-    """The live task flow for T3's side panel: `/` is the page, `/flow.json` a fresh scan.
+    """The live task flow for an editor's side panel: `/` is the page, `/flow.json` a fresh scan.
 
     Loopback only and read-only — it re-scans the vault per request and writes nothing.
     """

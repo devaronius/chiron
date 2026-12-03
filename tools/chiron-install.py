@@ -342,13 +342,25 @@ def payload(vault_prefix: str, seed_dests: dict, modules: list[str] = ()) -> lis
     return items
 
 
+# Seeds merged by line rather than owned whole: a `.gitignore` is the consumer's file, and
+# a repo-root vault's is the repo's own. Missing lines are appended, the consumer's stay,
+# and nothing is reported once every line is there — so it never comes up for review.
+LINE_SEEDS = {"seeds/vault.gitignore"}
+
+
+def seed_lines(data: bytes) -> list[str]:
+    """The lines of a line-merged seed that carry a rule: comments and blanks aside."""
+    return [l.strip() for l in data.decode("utf-8").splitlines()
+            if l.strip() and not l.lstrip().startswith("#")]
+
+
 def seed_destinations(vault_prefix: str, briefing: str) -> dict:
     """Seeds whose destination is not a straight mirror of their payload path."""
     return {
         "project-brief.md": f"{vault_prefix}{briefing}.md",
         "vault-root.CLAUDE.md": f"{vault_prefix}CLAUDE.md",
-        # Keeps the generated open-items ledger out of git. At a repo-root vault this is the
-        # repo's own .gitignore: an existing one is reported for review, never rewritten.
+        # Keeps the generated open-items ledger out of git. Merged by line (LINE_SEEDS): at
+        # a repo-root vault this is the repo's own .gitignore.
         "vault.gitignore": f"{vault_prefix}.gitignore",
         "aios.config.json": "aiOS/aios.config.json",
         "claude-agent-librarian.md": f"{AGENTS_DEST}/librarian.md",
@@ -476,6 +488,15 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
         want_sha = sha(want)
         upstream_sha = sha(item.abs_src.read_bytes())
 
+        if item.src in LINE_SEEDS and dest.exists():
+            have = {l.strip() for l in dest.read_text(encoding="utf-8").splitlines()}
+            missing = [l for l in seed_lines(want) if l not in have]
+            if missing:
+                actions.append(dict(action="update", dest=dest_rel, src=item.src, cls=item.cls,
+                                    sha="", lines=missing,
+                                    note=f"adds {', '.join(missing)} — your lines stay"))
+            continue
+
         if not dest.exists():
             actions.append(dict(action="add", dest=dest_rel, src=item.src, cls=item.cls,
                                 sha=want_sha, note=""))
@@ -514,10 +535,20 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             sha=upstream_sha if pristine else have_sha, note=why))
 
     actions += plan_retires(target, vault_prefix, migrations, files, hashes)
-    # A migration ahead of this checkout's own VERSION comes up only between releases, on a
-    # checkout of main. Applying it never advances the manifest past VERSION, so it would
-    # be "to apply" on every later run; once nothing on disk is left for it, it is done.
-    # Released migrations are listed as ever — the manifest moving past them retires them.
+    return actions, migrations
+
+
+def pending_migrations(target: Path, vault_prefix: str, migrations: list[dict],
+                       actions: list[dict]) -> list[dict]:
+    """The migrations worth reporting as "to apply".
+
+    A migration ahead of this checkout's own VERSION comes up only between releases, on a
+    checkout of main. Applying it never advances the manifest past VERSION, so it would be
+    "to apply" on every later run; once nothing on disk is left for it, it is done.
+    Released migrations are listed as ever — the manifest moving past them retires them.
+    Only the report is filtered: apply_plan still sees every migration, so a rename's
+    manifest re-keying (a --map'd file, absent at the old path) is never skipped.
+    """
     def pending(m: dict) -> bool:
         if semver(m["version"]) <= semver(version()):
             return True
@@ -528,7 +559,7 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                 or any(a["action"] in ("move", "blocked") for a in actions
                        for old, new in m.get("moves", [])
                        if a["src"] == old.replace("{vault}/", vault_prefix)))
-    return actions, [m for m in migrations if pending(m)]
+    return [m for m in migrations if pending(m)]
 
 
 def plan_retires(target: Path, vault_prefix: str, migrations: list[dict],
@@ -683,6 +714,10 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
         if a["action"] in ("add", "update"):
             item = by_src[a["src"]]
             data = content_for(item, tokens)
+            if a.get("lines"):                          # a line-merged seed: append, keep theirs
+                text = dest.read_text(encoding="utf-8")
+                sep = "" if not text or text.endswith("\n") else "\n"
+                data = (text + sep + "".join(f"{l}\n" for l in a["lines"])).encode("utf-8")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
             copy_exec(item.abs_src, dest)
@@ -934,6 +969,8 @@ def main() -> int:
                    dict(a, action="conflict", note="present upstream, missing here")
                    for a in actions]
 
+    shown = pending_migrations(target, vault_prefix, migrations, actions)
+
     # Not on verify: a current install has already had this choice put to it once.
     found = tracker_hint(target) if not tracker and mode != "verify" else {}
     hint = tracker_flags(found)
@@ -960,7 +997,7 @@ def main() -> int:
                           "trackerHintVia": via,
                           "trackerHintConfig": tracker_config(found) if via == "config" else "",
                           "vaultRoot": vault_prefix.rstrip("/") or ".",
-                          "tokens": tokens, "migrations": migrations,
+                          "tokens": tokens, "migrations": shown,
                           "actions": actions}, indent=2))
         return 1 if any(a["action"] in ("conflict", "review", "keep", "blocked")
                         for a in actions) else 0
@@ -969,7 +1006,7 @@ def main() -> int:
     # seeds into the destination, re-key the manifest and stamp the new version — after
     # which the migration, and its after-upgrade note, never runs again.
     if args.apply and any(a["action"] == "blocked" for a in actions):
-        report(mode, actions, migrations, applied=False)
+        report(mode, actions, shown, applied=False)
         print("✗ nothing written: a directory move is BLOCKED. Merge the two directories "
               "named above, then run --apply again.")
         return 1
@@ -988,13 +1025,13 @@ def main() -> int:
             legacy = target / cand / MANIFEST_REL           # reads a stale layout as current
             if legacy != mpath:
                 legacy.unlink(missing_ok=True)
-        rc = report(mode, actions, migrations, applied=True)
+        rc = report(mode, actions, shown, applied=True)
         print(f"✓ manifest written: {mpath.relative_to(target)}")
         if hint_text:
             print(hint_text)
         return rc
 
-    rc = report(mode, actions, migrations, applied=False)
+    rc = report(mode, actions, shown, applied=False)
     if hint_text:
         print(hint_text)
     return rc

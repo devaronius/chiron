@@ -50,7 +50,7 @@ CODE_FORMS = (
 )
 
 # By hand, `suites` and `tests` run the whole tooling suite, which outlasts any short cap.
-# A caller with a budget passes `--timeout`: the Stop hook passes 25 to fit its 60s.
+# A caller with a budget passes `--timeout`: a hook that must finish in 60s passes 25.
 DEFAULT_TIMEOUT = 180
 TIMEOUT = DEFAULT_TIMEOUT    # what _run uses; main() sets it from --timeout
 

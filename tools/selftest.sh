@@ -677,5 +677,21 @@ else
   printf '    \033[33m-\033[0m skipped: %s is not in this clone (fetch tags to run it)\n' "$PRE_AIOS"
 fi
 
+# ── 16. a .gitignore is merged by line ────────────────────────
+head1 "16. .gitignore — the ledger's line is added, the repo's own lines stay"
+T21=$(new_repo gitignore-root)
+printf '.obsidian/\nnode_modules' > "$T21/.gitignore"
+out=$(inst --target "$T21" --apply --at-repo-root --project-name "Root" 2>&1)
+grep -q "REVIEW" <<<"$out" && bad "an existing .gitignore is not a REVIEW" \
+                          || ok "an existing .gitignore is not a REVIEW"
+check "its own lines stay"            "$(grep -cE '^(\.obsidian/|node_modules)$' "$T21/.gitignore")" "2"
+check "the ledger line is added once" "$(grep -c '^open-items.local.md$' "$T21/.gitignore")" "1"
+before=$(shasum < "$T21/.gitignore")
+out=$(inst --target "$T21" --apply --at-repo-root 2>&1)
+check "a second apply leaves it alone" "$(shasum < "$T21/.gitignore")" "$before"
+grep -q "Nothing to do" <<<"$out" && ok "and has nothing to do" || bad "and has nothing to do"
+( cd "$T21" && git check-ignore -q open-items.local.md ) && ok "git ignores the ledger" \
+                                                         || bad "git ignores the ledger"
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

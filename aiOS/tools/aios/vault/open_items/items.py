@@ -293,7 +293,7 @@ def clean_desc(text: str) -> str:
 
 
 def blockers(pairs) -> list[str]:
-    """The tickets every `blocked-by::` names, as digits: `#47811, #47812` is two.
+    """The tickets every `blocked-by::` names, as digits: `#12, #34` is two.
 
     A value is read only when every token is a clean `#NNNNN` (or `NNNNN`, four or more
     digits). Anything else keeps the raw value as a blocker beside the tickets that did read,

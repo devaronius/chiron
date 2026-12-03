@@ -231,6 +231,23 @@ class TestTwoBranchesOnOneEffort(GitCase):
         self.assertIn('[[2-b]]', effort)
 
 
+class TestAStaleWorktreeRegistration(GitCase):
+    """A worktree folder deleted by hand stays registered. The finish re-adds its own path
+    over that record without `worktree prune`, which drops every missing worktree's."""
+
+    def test_the_finish_runs_again_over_its_own_deleted_folder(self):
+        import shutil
+        worktree = self.scratch / 'a'
+        self.prepare('research/1-a', worktree)
+        other = self.scratch / 'someone-elses'
+        self.git('worktree', 'add', '-q', '--detach', str(other), f'origin/{self.BASE}')
+        shutil.rmtree(worktree)
+        shutil.rmtree(other)
+        self.prepare('research/1-a', worktree)          # no "missing but already registered"
+        self.assertIn(str(other), self.git('worktree', 'list', '--porcelain'),
+                      'another worktree\'s record was pruned')
+
+
 class TestARefusedRun(GitCase):
     def test_a_refusal_leaves_no_worktree_behind(self):
         self.write(f'{self.notes}/calendar/research/3-c.md', 'up: []\nrelated: []')

@@ -35,7 +35,7 @@ from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 
-from aios.core.config import AIOS_DIR, REPO_ROOT, Config
+from aios.core.config import AIOS_DIR, CONFIG_PATH, REPO_ROOT, Config  # CONFIG_PATH: re-exported, 3.1's scripts read it
 
 # ── Layout ─────────────────────────────────────────────────────
 
@@ -311,12 +311,17 @@ def link_targets(note: dict) -> set[str]:
     return targets
 
 
-def unresolved_targets(note: dict, known: set[str], vault_dir_name: str) -> list[str]:
+def unresolved_targets(note: dict, known: set[str],
+                       vault_dir_name: str | None = None) -> list[str]:
     """Targets in `note` that resolve to nothing. Applies all skip rules.
 
     `vault_dir_name` is the vault folder's own name: a link spelled from it
-    (`[[docs/...]]`) is a path, not a note. `Vault.unresolved_targets` supplies it.
+    (`[[docs/...]]`) is a path, not a note. `Vault.unresolved_targets` supplies it; a
+    script outside the package that calls it with two arguments, as before `Vault`, gets
+    this repo's.
     """
+    if vault_dir_name is None:
+        vault_dir_name = Vault.default().root.name
     headings = re.findall(r"^#{1,6}\s+(.+)$", note["body"], re.MULTILINE)
     missing = []
     for t in sorted(link_targets(note)):

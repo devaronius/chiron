@@ -15,22 +15,40 @@ import re
 import subprocess
 import sys
 
-TYPES = ('feat', 'fix', 'docs', 'refactor', 'chore', 'perf', 'test', 'style', 'ci')
+from aios.core.config import Config
 
-# `<type>(<ticket>): <description>`, plus the ` #<pr>` a squash merge appends.
-SUBJECT_RE = re.compile(rf'^(?:{"|".join(TYPES)})(?:\((?P<ticket>\d+)\))?: (?P<desc>.+?)(?: #\d+)?$')
+# The Conventional Commits types, and any scope: a repo narrows either in aios.config.json
+# under `commits` — `{"types": [...], "scope": "\\d+"}` makes the scope a ticket number.
+TYPES = ('build', 'chore', 'ci', 'docs', 'feat', 'fix', 'perf', 'refactor', 'revert',
+         'style', 'test')
+SCOPE = r'[\w./-]+'
+
+
+def subject_re(types=TYPES, scope: str = SCOPE) -> re.Pattern:
+    """`<type>(<scope>): <description>`, plus the ` #<pr>` a squash merge appends."""
+    return re.compile(rf'^(?:{"|".join(map(re.escape, types))})(?:\((?P<ticket>{scope})\))?: '
+                      rf'(?P<desc>.+?)(?: #\d+)?$')
+
+
+SUBJECT_RE = subject_re()
+
+
+def rules(config) -> tuple[tuple[str, ...], str]:
+    """(types, scope pattern) from a config's `commits` section, defaults where unset."""
+    commits = (config or {}).get('commits') or {}
+    return tuple(commits.get('types') or TYPES), commits.get('scope') or SCOPE
 
 # Subjects git writes itself; they are not ours to reshape.
 GIT_GENERATED = ('Merge ', 'Revert "', 'fixup! ', 'squash! ', 'amend! ')
 
 
-def subject_problems(subject: str) -> list[str]:
+def subject_problems(subject: str, types=TYPES, scope: str = SCOPE) -> list[str]:
     """Why [subject] breaks the commit convention; empty when it does not."""
     if subject.startswith(GIT_GENERATED):
         return []
-    match = SUBJECT_RE.match(subject)
+    match = subject_re(types, scope).match(subject)
     if not match:
-        return [f"not '<type>(<ticket>): <description>' with type one of {', '.join(TYPES)}"]
+        return [f"not '<type>(<scope>): <description>' with type one of {', '.join(types)}"]
     found = []
     desc = match.group('desc')
     if desc[0].isupper():
@@ -51,7 +69,7 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ['subject'] and len(argv) == 2:
         lines = pathlib.Path(argv[1]).read_text(encoding='utf-8').splitlines()
         subject = next((line for line in lines if line.strip() and not line.startswith('#')), '')
-        found = subject_problems(subject)
+        found = subject_problems(subject, *rules(Config.load(defaults={})))
         if found:
             print(f'commit-msg: {subject!r}')
             for reason in found:

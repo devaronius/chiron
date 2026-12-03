@@ -25,7 +25,7 @@ class SubjectProblems(unittest.TestCase):
         self.assertEqual(commit_rules.subject_problems('docs: update the onboarding steps'), [])
 
     def test_a_squash_merge_suffix_passes(self):
-        self.assertEqual(commit_rules.subject_problems('fix(43911): start the page index at 0 #42001'), [])
+        self.assertEqual(commit_rules.subject_problems('fix(12): start the page index at 0 #34'), [])
 
     def test_a_subject_without_a_type_is_refused(self):
         self.assertTrue(commit_rules.subject_problems('Added README.md'))
@@ -33,8 +33,22 @@ class SubjectProblems(unittest.TestCase):
     def test_an_unknown_type_is_refused(self):
         self.assertTrue(commit_rules.subject_problems('feature: add the claim subcommand'))
 
-    def test_a_scope_that_is_not_a_ticket_is_refused(self):
-        self.assertTrue(commit_rules.subject_problems('chore(skills): base setup'))
+    def test_any_scope_passes_by_default(self):
+        # chiron's own convention: an area scope where there is no ticket.
+        for subject in ('docs(readme): fix the link', 'build: pin json_serializable',
+                        'chore(skills): base setup'):
+            with self.subTest(subject=subject):
+                self.assertEqual(commit_rules.subject_problems(subject), [])
+
+    def test_a_scope_that_is_not_a_ticket_is_refused_where_the_repo_says_so(self):
+        types, scope = commit_rules.rules({'commits': {'scope': r'\d+'}})
+        self.assertTrue(commit_rules.subject_problems('chore(skills): base setup', types, scope))
+        self.assertEqual(commit_rules.subject_problems('chore(12): base setup', types, scope), [])
+
+    def test_a_type_the_repo_does_not_list_is_refused(self):
+        types, scope = commit_rules.rules({'commits': {'types': ['feat', 'fix']}})
+        self.assertTrue(commit_rules.subject_problems('build: pin it', types, scope))
+        self.assertEqual(commit_rules.rules({}), (commit_rules.TYPES, commit_rules.SCOPE))
 
     def test_a_capitalised_description_is_refused_with_the_rule_it_breaks(self):
         self.assertEqual(commit_rules.subject_problems('chore: Improve claude setup'),

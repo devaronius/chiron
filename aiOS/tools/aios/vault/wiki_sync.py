@@ -65,6 +65,17 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def same_source(path: Path, now: str, baselined: str) -> bool:
+    """Whether a source still matches its baseline.
+
+    A baseline written before the `updated:` line was left out of the hash (chiron 3.x)
+    holds the whole file's hash, which no longer equals `sha256` for any note carrying
+    the line. Accepting it too keeps an upgrade from reporting every such note CHANGED;
+    the next `--update` rewrites the baseline in the new form.
+    """
+    return baselined == now or baselined == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 def scan_sources(source: Path) -> dict[str, dict]:
     """All *.md under vault, keyed by path relative to vault root."""
     out: dict[str, dict] = {}
@@ -195,10 +206,10 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     cur_keys, man_keys = set(current), set(manifest)
     new = sorted(cur_keys - man_keys)
     deleted = sorted(man_keys - cur_keys)
-    changed = sorted(k for k in (cur_keys & man_keys)
-                     if current[k]["sha256"] != manifest[k]["sha256"])
-    unchanged = sorted(k for k in (cur_keys & man_keys)
-                       if current[k]["sha256"] == manifest[k]["sha256"])
+    same = {k for k in (cur_keys & man_keys)
+            if same_source(source / k, current[k]["sha256"], manifest[k]["sha256"])}
+    changed = sorted((cur_keys & man_keys) - same)
+    unchanged = sorted(same)
     # Sources present on disk that no wiki note cites (regardless of manifest state).
     uncovered = sorted(k for k in cur_keys if not notes_for(k, cover))
 

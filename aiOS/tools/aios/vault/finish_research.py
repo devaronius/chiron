@@ -148,7 +148,6 @@ def _vault_at(worktree: Path, vault: Vault) -> Vault:
 def _drop_worktree(repo: Path, worktree: Path) -> None:
     subprocess.run(['git', '-C', str(repo), 'worktree', 'remove', '--force', str(worktree)],
                    capture_output=True)
-    subprocess.run(['git', '-C', str(repo), 'worktree', 'prune'], capture_output=True)
 
 
 def _merge_base(worktree: Path, number: str, efforts: set[str], vault: Vault) -> None:
@@ -187,7 +186,9 @@ def prepare(repo: Path, branch: str, worktree: Path, today: date, *,
     number = ticket(branch)
     _git(repo, 'fetch', '-q', '--prune', 'origin')
     _drop_worktree(repo, worktree)
-    _git(repo, 'worktree', 'add', '-q', '--detach', str(worktree), f'origin/{branch}')
+    # -f, not `worktree prune`: it overrides a stale registration of this one path (a
+    # folder deleted by hand), where prune drops every missing worktree's record.
+    _git(repo, 'worktree', 'add', '-q', '-f', '--detach', str(worktree), f'origin/{branch}')
     try:
         added = _added_notes(worktree, 'HEAD', vault)
         if not added:

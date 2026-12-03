@@ -9,6 +9,7 @@ patching module globals to passing a Vault.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import pathlib
@@ -244,6 +245,31 @@ class GivenASourceWhoseUpdatedDateMoves(WikiSyncCase):
         self.assertEqual(code, 1)
         self.assertEqual(out, '\nSummary: 0 new, 1 changed, 0 deleted, 1 uncovered.'
                               '  Run with --update after reconciling the wiki.\n')
+
+
+class GivenABaselineWrittenBeforeTheDateWasLeftOut(WikiSyncCase):
+    """chiron 3.x hashed the whole file. Upgraded, its baseline must still read as in sync,
+    or every note carrying `updated:` is CHANGED the day the new hash lands (#25 QA)."""
+
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md', updated='2026-10-01', body='body')
+        self.note('a-note', ['a'])
+        self.baseline()
+        path = self.wiki / '.wiki-sync.json'
+        manifest = json.loads(path.read_text())
+        whole = hashlib.sha256((self.vault_dir / 'atlas' / 'a.md').read_bytes()).hexdigest()
+        manifest['files']['atlas/a.md']['sha256'] = whole      # as 3.x wrote it
+        path.write_text(json.dumps(manifest))
+
+    def test_when_nothing_moved_then_the_old_baseline_is_in_sync(self):
+        code, out = self.run_cli('--quiet')
+        self.assertEqual((code, '0 changed' in out), (0, True), out)
+
+    def test_when_the_body_moved_then_it_is_still_changed(self):
+        self.source('atlas/a.md', updated='2026-10-01', body='edited')
+        code, out = self.run_cli('--quiet')
+        self.assertEqual((code, '1 changed' in out), (1, True), out)
 
 
 class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
