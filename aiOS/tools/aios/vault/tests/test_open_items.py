@@ -569,6 +569,9 @@ class TestAClaimIsAFileNamedByItsIdOnly(unittest.TestCase):
         self.said = []
 
     def test_release_refuses_a_path_and_deletes_nothing(self):
+        # The folder must exist, or `claims/../victim.json` does not resolve and release
+        # refuses as "no claim held" whether or not it checks the id.
+        (self.dir / 'claims').mkdir()
         victim = self.dir / 'victim.json'
         victim.write_text('{}')
         self.assertEqual(oi.release('../victim', TODAY, out=self.said.append), 1)
@@ -594,8 +597,38 @@ class TestAClaimIsAFileNamedByItsIdOnly(unittest.TestCase):
                                       self_handle=SELF), 0)
 
     def test_a_claim_is_written_whole(self):
-        oi.write_claim('06eaf769', 'x', 'main', TODAY)
+        # It reaches its name only by a rename from a temp file in the same folder: never
+        # written in place, where a sweep could read half of it.
+        renames = []
+        real = os.replace
+        with mock.patch.object(oi_claims.os, 'replace',
+                               side_effect=lambda a, b: (renames.append((a, b)), real(a, b))):
+            path = oi.write_claim('06eaf769', 'x', 'main', TODAY)
+        self.assertEqual(len(renames), 1)
+        src, dst = map(pathlib.Path, renames[0])
+        self.assertEqual((dst, src.parent), (path, path.parent))
+        self.assertNotEqual(src, dst)
         self.assertEqual([p.name for p in (self.dir / 'claims').iterdir()], ['06eaf769.json'])
+
+    def test_two_detached_worktrees_are_two_holders(self):
+        def git(where):
+            return lambda args: {'--abbrev-ref': 'HEAD', '--show-toplevel': where}[args[1]]
+        with mock.patch.object(oi_claims, '_git', side_effect=git('/wt/a')):
+            self.assertEqual(oi.claim(self.items, '06eaf769', TODAY, out=self.said.append,
+                                      self_handle=SELF), 0)
+        with mock.patch.object(oi_claims, '_git', side_effect=git('/wt/b')):
+            self.assertEqual(oi.claim(self.items, '06eaf769', TODAY, out=self.said.append,
+                                      self_handle=SELF), 1)
+
+    def test_git_runs_in_this_repository_not_the_current_directory(self):
+        from aios.core.config import REPO_ROOT
+        for module, call in ((oi_claims, lambda: oi_claims._git(['status'])),
+                             (oi_cli, oi_cli._git_email)):
+            with self.subTest(module=module.__name__), \
+                    mock.patch.object(module, 'Git') as git:
+                git.return_value.try_run.return_value = ''
+                call()
+                git.assert_called_once_with(REPO_ROOT)
 
 
 class TestTheLedgerRunReleasesClaims(unittest.TestCase):

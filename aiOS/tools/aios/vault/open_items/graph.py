@@ -227,6 +227,22 @@ def render(model: dict) -> str:
     return '\n'.join(out) + '\n\n' + legend
 
 
+def _markers(text: str) -> tuple[int, int] | None:
+    """(start of the open marker's line, end of the close marker's line), or None."""
+    def alone(marker: str, line: str) -> bool:
+        return line.lstrip(' \t>').rstrip() == marker
+    pos, in_fence, start = 0, False, None
+    for line in text.splitlines(keepends=True):
+        if line.lstrip(' \t>').startswith('```'):
+            in_fence = not in_fence
+        elif not in_fence and start is None and alone(GRAPH_OPEN, line):
+            start = pos
+        elif not in_fence and start is not None and alone(GRAPH_CLOSE, line):
+            return start, pos + len(line.rstrip('\r\n'))
+        pos += len(line)
+    return None
+
+
 def write(note: pathlib.Path, block: str) -> str:
     """Splice the block into the note between markers, and touch nothing else.
 
@@ -237,14 +253,13 @@ def write(note: pathlib.Path, block: str) -> str:
     text = note.read_text()
     fenced = f'{GRAPH_OPEN}\n{block}\n{GRAPH_CLOSE}'
 
-    # The markers in order, each on its own line: a marker quoted in prose or a code
-    # sample (or a close before the open) is not the block, and splicing it lost text.
-    open_at = re.search(rf'^{re.escape(GRAPH_OPEN)}$', text, re.M)
-    close_at = (re.search(rf'^{re.escape(GRAPH_CLOSE)}$', text[open_at.end():], re.M)
-                if open_at else None)
-    if open_at and close_at:
-        end = open_at.end() + close_at.end()
-        note.write_text(text[:open_at.start()] + fenced + text[end:])
+    # The markers in order, each on a line of its own (indent, a callout's `>` and
+    # trailing space allowed), outside any code fence: a marker quoted in prose or in a
+    # code sample is not the block, and splicing it lost text.
+    found = _markers(text)
+    if found:
+        start, end = found
+        note.write_text(text[:start] + fenced + text[end:])
         return 'replaced the graph block'
 
     if GRAPH_HEADING in text:

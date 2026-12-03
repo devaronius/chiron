@@ -145,7 +145,11 @@ def claim(items, key: str, today: dt.date, out=print, *, self_handle: str,
 
         return 1
 
-    branch = _git(["rev-parse", "--abbrev-ref", "HEAD"]) or "(detached)"
+    branch = _git(["rev-parse", "--abbrev-ref", "HEAD"])
+    if branch in ("", "HEAD"):
+        # Detached: `--abbrev-ref` says only `HEAD`, the same for every such worktree, and
+        # one would "renew" another's claim. The worktree's own path tells them apart.
+        branch = f"(detached at {_git(['rev-parse', '--show-toplevel']) or '?'})"
     holder = read_claims(today).get(key)
     if holder is not None and holder != branch:
         # Two sessions working from the same morning digest must not both take it: that

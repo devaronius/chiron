@@ -231,6 +231,24 @@ class Write(unittest.TestCase):
         self.assertNotIn('OLD', out)
         self.assertIn('tail', out)
 
+    def test_markers_indented_or_with_trailing_space_are_still_the_block(self):
+        for open_, close in ((f'  {wg.GRAPH_OPEN}', f'  {wg.GRAPH_CLOSE}'),
+                             (f'{wg.GRAPH_OPEN} ', f'{wg.GRAPH_CLOSE}\t')):
+            with self.subTest(open=open_):
+                path = self.note(f'## Task flow\n\n{open_}\nOLD\n{close}\n\ntail\n')
+                self.assertEqual(wg.write(path, 'NEW'), 'replaced the graph block')
+                out = path.read_text()
+                self.assertNotIn('OLD', out)
+                self.assertEqual(out.count(wg.GRAPH_OPEN), 1)
+
+    def test_markers_inside_a_code_sample_are_not_the_block(self):
+        sample = f'```markdown\n{wg.GRAPH_OPEN}\nEXAMPLE\n{wg.GRAPH_CLOSE}\n```\n'
+        path = self.note(f'# T\n\n{sample}\n{wg.GRAPH_OPEN}\nOLD\n{wg.GRAPH_CLOSE}\n')
+        wg.write(path, 'NEW')
+        out = path.read_text()
+        self.assertIn(sample, out)
+        self.assertNotIn('OLD', out)
+
     def test_repeated_writes_do_not_accumulate_blocks(self):
         path = self.note(f'{wg.GRAPH_OPEN}\nOLD\n{wg.GRAPH_CLOSE}\n')
         wg.write(path, 'A')
