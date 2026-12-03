@@ -87,14 +87,16 @@ NOTED_REPLY = f'Now a note as of `old1234` — nothing to change.\n\n{core.signa
 
 HUMAN = 'Still broken on my device — reopening.'
 BACK_REPLY = f'Reproduces again as of `old1234`.\n\n{core.signature(LOGIN)}'
+STILL_REPLY = f'Still reproduces as of `old1234`.\n\n{core.signature(LOGIN)}'
 
 
-def posted(f, *, anchored=True, resolved=False, id='11', body=None, replies=()):
+def posted(f, *, anchored=True, resolved=False, id='11', body=None, replies=(),
+           claimed_fixed=False, ticket='5'):
     """One of our posts; `replies` is the rest of its thread, oldest first."""
-    key = core.finding_key('5', f.get('path', ''), f['slug'])
+    key = core.finding_key(ticket, f.get('path', ''), f['slug'])
     body = body or core.render_finding(f, key, LOGIN)
     return core.Posted(key, id, body, anchored, resolved, 'T1' if anchored else None,
-                       [body, *replies])
+                       [body, *replies], claimed_fixed=claimed_fixed)
 
 
 # ---------------------------------------------------------------- core
@@ -241,11 +243,38 @@ class GivenASyncPlan(unittest.TestCase):
         self.assertEqual(len(plan.reopen), 1)
         self.assertIn('Reproduces again as of `abc1234`', plan.reopen[0][1])
 
-    # The client posts as a person, so a human resolving the thread by hand carries the
-    # same login as the client — only the last comment tells the two apart.
-    def test_WHEN_it_was_resolved_by_hand_on_the_same_account_THEN_it_stays_resolved(self):
+    # A resolve the tracker records as the author's own answer — Azure DevOps' won't fix
+    # or by design — is theirs to make.
+    def test_WHEN_it_was_resolved_as_not_a_fix_THEN_it_stays_resolved(self):
         plan = self.plan(report(finding()), [posted(finding(), resolved=True)])
         self.assertEqual(plan.reopen, [])
+
+    # The author marked it fixed, but it still reproduces: left resolved, the live finding
+    # drops out of view.
+    def test_WHEN_the_author_marked_it_fixed_and_it_still_reproduces_THEN_it_reopens(self):
+        plan = self.plan(report(finding()),
+                         [posted(finding(), resolved=True, claimed_fixed=True)])
+        self.assertEqual(len(plan.reopen), 1)
+        self.assertTrue(plan.reopen[0][1].startswith('Still reproduces as of `abc1234`'))
+        self.assertIn(core.signature(LOGIN), plan.reopen[0][1])
+
+    def test_WHEN_marked_fixed_again_after_we_said_it_still_reproduces_THEN_left_alone(self):
+        plan = self.plan(report(finding()), [posted(
+            finding(), resolved=True, claimed_fixed=True, replies=[STILL_REPLY, HUMAN])])
+        self.assertEqual(plan.reopen, [])
+
+    def test_WHEN_a_fix_claim_is_open_again_THEN_it_is_not_reopened(self):
+        plan = self.plan(report(finding()), [posted(finding(), claimed_fixed=True)])
+        self.assertEqual(plan.reopen, [])
+
+    def test_WHEN_a_report_only_finding_was_marked_fixed_THEN_it_stays_resolved(self):
+        f = finding(severity='low', rule='string-punctuation')
+        self.assertEqual(self.plan(report(f), [posted(f, resolved=True,
+                                                      claimed_fixed=True)]).reopen, [])
+
+    def test_WHEN_a_marked_fixed_finding_no_longer_reproduces_THEN_nothing_is_said(self):
+        plan = self.plan(report(), [posted(finding(), resolved=True, claimed_fixed=True)])
+        self.assertEqual((plan.reopen, plan.stale), ([], []))
 
     def test_WHEN_someone_else_wrote_the_last_reply_THEN_it_stays_resolved(self):
         reply = 'No longer reproduces as of `x`, agreed — closing.'
@@ -293,9 +322,12 @@ class GivenASyncPlan(unittest.TestCase):
         self.assertEqual(len(plan.reopen), 1)
 
     def test_WHEN_we_already_said_it_is_back_and_a_human_resolved_it_THEN_left_alone(self):
-        plan = self.plan(report(finding()),
-                         [posted(finding(), resolved=True, replies=[GONE_REPLY, BACK_REPLY])])
-        self.assertEqual(plan.reopen, [])
+        for claimed in (False, True):
+            with self.subTest(claimed_fixed=claimed):
+                plan = self.plan(report(finding()), [posted(
+                    finding(), resolved=True, replies=[GONE_REPLY, BACK_REPLY],
+                    claimed_fixed=claimed)])
+                self.assertEqual(plan.reopen, [])
 
     def test_WHEN_a_settled_note_is_regraded_back_up_THEN_its_thread_reopens(self):
         plan = self.plan(report(finding()), [posted(finding(), resolved=True, replies=[NOTED_REPLY])])
@@ -374,6 +406,48 @@ def gh_with(pr_comments=(), issue_comments=(), threads=None):
             'reviewThreads': {'pageInfo': {'hasNextPage': False, 'endCursor': None},
                               'nodes': nodes}}}}}),
     })
+
+
+class GivenAThreadTheAuthorResolved(unittest.TestCase):
+    def sync(self, threads):
+        key = core.finding_key('5', 'lib/a.dart', 'bad-name')
+        fake = gh_with(pr_comments=[{'id': 1, 'body': f'x <!-- {key} -->', 'user': LOGIN}],
+                       threads=threads)
+        client = GitHub(run=fake)
+        plan = core.plan_sync(report(finding()), 7, LOGIN, client.mine(7),
+                              anchor(commentable_lines(DIFF)), RULES)
+        return client.apply(gh_pr(), plan), [' '.join(a) for a, _ in fake.writes()]
+
+    def test_WHEN_its_finding_still_reproduces_THEN_it_is_unresolved_with_a_reply(self):
+        done, writes = self.sync({1: ('T1', True)})
+        self.assertTrue(any('unresolveReviewThread' in w and 'id=T1' in w for w in writes))
+        replies = [w for w in writes if 'pulls/7/comments/1/replies' in w]
+        self.assertEqual(len(replies), 1)
+        self.assertIn('Still reproduces as of `abc1234`', replies[0])
+        self.assertIn('reopened qa:5:lib/a.dart:bad-name', done)
+
+    def test_WHEN_resolved_again_after_our_reply_THEN_it_is_left_alone(self):
+        _, writes = self.sync({1: ('T1', True, STILL_REPLY)})
+        self.assertFalse(any('unresolveReviewThread' in w or '/replies' in w for w in writes))
+
+
+class GivenAPassThatGainedATicket(unittest.TestCase):
+    """A PR can gain a ticket between passes; its threads are still the same threads."""
+
+    def test_THEN_a_key_is_matched_without_its_ticket(self):
+        self.assertEqual(core.identity('qa:none:lib/a.dart:bad-name'),
+                         core.identity('qa:5:lib/a.dart:bad-name'))
+        self.assertNotEqual(core.identity('qa:5:lib/a.dart:bad-name'),
+                            core.identity('qa:5:lib/b.dart:bad-name'))
+        self.assertEqual(core.identity('qa:summary:7'), 'qa:summary:7')
+
+    def test_WHEN_the_finding_still_reproduces_THEN_its_thread_is_rewritten_not_duplicated(self):
+        old = posted(finding(), ticket='')
+        plan = core.plan_sync(report(finding()), 7, LOGIN, [old],
+                              anchor(commentable_lines(DIFF)), RULES)
+        self.assertEqual((plan.new, plan.stale), ([], []))
+        self.assertEqual([p.id for p, _ in plan.edits], [old.id])
+        self.assertIn('<!-- qa:5:lib/a.dart:bad-name -->', plan.edits[0][1])
 
 
 class GivenADiff(unittest.TestCase):
@@ -618,6 +692,28 @@ class GivenSync(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('release integration', err)
         self.assertEqual(fake.writes(), [])
+
+    def sync_with(self, **extra):
+        fake = cli_gh()
+        code, out, err = run_cli(['sync', '--pr', '7', '--report',
+                                  self.write({**report(finding()), **extra})], GitHub(run=fake))
+        self.assertEqual(code, 0, err)
+        self.assertIn('summary posted', out)   # a warning, never a refusal
+        return err
+
+    def test_WHEN_the_criteria_are_as_reviewed_THEN_no_warning(self):
+        seen = cli.story(GitHub(run=cli_gh()), 5)['basis_fingerprint']
+        self.assertEqual(self.sync_with(basis_fingerprint=seen), '')
+
+    def test_WHEN_the_criteria_changed_since_the_review_THEN_it_warns(self):
+        err = self.sync_with(basis_fingerprint='000000000000')
+        self.assertIn('#5 acceptance criteria changed since this review was written', err)
+
+    def test_WHEN_the_report_carries_no_fingerprint_THEN_it_says_so(self):
+        self.assertIn('no `basis_fingerprint`', self.sync_with())
+
+    def test_WHEN_the_report_names_no_ticket_THEN_there_is_nothing_to_check(self):
+        self.assertEqual(self.sync_with(ticket=''), '')
 
     def test_WHEN_the_report_passes_THEN_findings_and_summary_are_posted(self):
         fake = cli_gh()

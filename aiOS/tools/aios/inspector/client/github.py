@@ -200,8 +200,11 @@ class GitHub:
             key = core.key_of(c['body'])
             if key and c['user'] == me and c['id'] in threads:
                 thread, resolved, comments = threads[c['id']]
+                # GitHub has one resolved state, so a resolve reads as the author's claim
+                # of a fix. Resolving again after `sync` answers that it still reproduces
+                # is the author's decision, and `plan_sync` leaves it there.
                 out.append(core.Posted(key, str(c['id']), c['body'], True, resolved, thread,
-                                       comments))
+                                       comments, claimed_fixed=resolved))
         for c in self._lines(f'repos/{{owner}}/{{repo}}/issues/{pr}/comments'):
             key = core.key_of(c['body'])
             if key and c['user'] == me:

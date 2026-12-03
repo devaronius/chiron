@@ -71,6 +71,31 @@ def story(client, number: int) -> dict:
     return out
 
 
+def basis_warning(client, report: dict) -> str | None:
+    """Why the report's basis line may no longer quote its ticket, or None.
+
+    The basis quotes the ticket's criteria, and `story` fingerprints them for the report
+    to carry. Edited between the review and the post, the quote is wrong in a way a reader
+    can check, which discredits the whole report. A warning, not a refusal: correcting the
+    ticket and then posting is a normal, deliberate sequence, and a human runs `sync`.
+    """
+    ticket, seen = report.get('ticket'), report.get('basis_fingerprint')
+    if not ticket:
+        return None
+    if not seen:
+        return ('warning: the report carries no `basis_fingerprint`, so a stale basis line '
+                'cannot be detected — record the one `story` returns')
+    try:
+        now = story(client, int(ticket))['basis_fingerprint']
+    except (core.InspectorError, ValueError, OSError, subprocess.CalledProcessError) as e:
+        return f'warning: could not re-read #{ticket} to check the basis ({e})'
+    if now != seen:
+        return (f'WARNING: #{ticket} acceptance criteria changed since this review was written '
+                f'({seen} -> {now}). The basis line may quote wording that no longer exists — '
+                're-read it before posting.')
+    return None
+
+
 def cmd_show(client, config, args) -> dict:
     pr = client.pull_request(args.pr)
     gate = settings(config)
@@ -149,6 +174,8 @@ def cmd_sync(client, config, args) -> str:
             f'PR {args.pr} is release integration ({gate}). Its QA is the release '
             'pipeline, not a per-finding review. Pass --force only if you mean it.')
     report = grading.load_report(args.report, args.pr)
+    if warning := basis_warning(client, report):
+        print(warning, file=sys.stderr)
     plan = core.plan_sync(report, args.pr, client.login(), client.mine(args.pr),
                           client.anchors(args.pr), grading.load_rules())
     done = client.apply(pr, plan)

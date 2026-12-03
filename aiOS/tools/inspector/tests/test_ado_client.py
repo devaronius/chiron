@@ -274,6 +274,26 @@ class GivenAPlanToApply(unittest.TestCase):
         self.assertEqual(writes[0][2], {'status': 'active'})
         self.assertIn('Reproduces again', writes[1][2]['content'])
 
+    def test_WHEN_the_author_marked_it_fixed_and_it_still_reproduces_THEN_reactivated(self):
+        done, writes = self.apply(report(finding()),
+                                  [thread(9, rendered(finding()), status='fixed')])
+        self.assertEqual(writes[0][2], {'status': 'active'})
+        self.assertIn('Still reproduces as of `abc1234`', writes[1][2]['content'])
+        self.assertIn('reopened qa:5:lib/a.dart:bad-name', done)
+
+    def test_WHEN_the_author_declined_it_THEN_the_thread_is_left_alone(self):
+        for status in ('wontFix', 'byDesign', 'closed'):
+            with self.subTest(status=status):
+                _, writes = self.apply(report(finding()),
+                                       [thread(9, rendered(finding()), status=status)])
+                self.assertEqual([w for w in writes if '/threads/9' in w[1]], [])
+
+    def test_WHEN_marked_fixed_again_after_still_reproduces_THEN_left_alone(self):
+        still = f'Still reproduces as of `old`.\n\n{SIGNED}'
+        _, writes = self.apply(report(finding()), [thread(
+            9, rendered(finding()), status='fixed', replies=[still, 'it is fine, really'])])
+        self.assertEqual([w for w in writes if '/threads/9' in w[1]], [])
+
     def test_WHEN_the_finding_changed_THEN_the_lead_comment_is_edited_in_place(self):
         _, writes = self.apply(report({**finding(), 'summary': 'sharper'}),
                                [thread(9, rendered(finding()))])
