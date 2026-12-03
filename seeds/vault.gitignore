@@ -1,0 +1,3 @@
+# The open-items ledger is generated per machine and its dates change daily, so it stays
+# out of git: `open-items.py` writes it, `open-items.md` holds the live Dataview view.
+open-items.local.md

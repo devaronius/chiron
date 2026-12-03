@@ -629,7 +629,9 @@ if git -C "$CHIRON" rev-parse -q --verify "$PRE_AIOS^{commit}" >/dev/null; then
   check "pristine moved script → UPDATE"  "$(sect "$out" UPDATE   'aiOS/tools/vault/vault-lint.py')" "1"
   check "edited vault_lib.py → CONFLICT"  "$(sect "$out" CONFLICT 'aiOS/tools/vault/vault_lib.py')" "1"
   check "the package → ADD"               "$(sect "$out" ADD      'aiOS/tools/aios/vault/open_items/items.py')" "1"
-  check "no old path retired or moved"    "$(sect "$out" RETIRE   'aiOS/tools/')" "0"
+  # The shims stand at every old script path; only the pre-package tests retire (4.0.0).
+  check "no old script retired or moved"  "$(awk '/^[A-Z]+ /{cur=$1} cur=="RETIRE" && /^  /{print}' <<<"$out" | grep 'aiOS/tools/' | grep -vc '/tests/')" "0"
+  check "the pre-package tests retire"    "$(sect "$out" RETIRE '/tests/test_')" "8"
 
   python3 "$NEW/tools/chiron-install.py" --target "$T19" --apply >/dev/null 2>&1
   check "edited moved script byte-identical after apply" \

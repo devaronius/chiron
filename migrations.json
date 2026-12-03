@@ -147,5 +147,19 @@
       ]
     ],
     "note": "The ideaVerse is renamed to the vault: the notes folder <vault>/ideaVerse/ becomes <vault>/vault/, aiOS/tools/ideaVerse/ (local/ included) becomes aiOS/tools/vault/, and the ideaverse-* skills become vault-* (ideaverse-vault-health is now vault-health). Each moves as a whole directory, your own files with it. After the upgrade: in aiOS/aios.config.json set wikiSkillName to vault-wiki-sync if it still names ideaverse-wiki-sync; point any harness config, schedule or local script at the new skill names and aiOS/tools/vault/ paths; and fix any link or path in your own notes that spells out ideaVerse/. A local script that imports vault_lib.IDEAVERSE_DIR still runs — it is an alias of SOURCE_DIR. Merge the REVIEW on .claude/agents/inspector.md: until you do, the inspector still grades blocking/should-fix, which grading.py refuses, and aiOS/tools/inspector/tests/test_adapter_parity.py fails in run-tests.sh. A BLOCKED move refuses the whole --apply; merge the two directories first."
+  },
+  {
+    "version": "4.0.0",
+    "retires": [
+      "aiOS/tools/vault/tests/test_coverage_gap.py",
+      "aiOS/tools/vault/tests/test_note_review.py",
+      "aiOS/tools/vault/tests/test_open_items.py",
+      "aiOS/tools/vault/tests/test_research_capture.py",
+      "aiOS/tools/vault/tests/test_schedule_capabilities.py",
+      "aiOS/tools/vault/tests/test_vault_lint.py",
+      "aiOS/tools/vault/tests/test_verify_claims.py",
+      "aiOS/tools/wiki/tests/test_wiki_sync_update_guard.py"
+    ],
+    "note": "The vault tools' tests moved to aiOS/tools/aios/vault/tests/ with the code they test (#25); their old copies tested the pre-package API and are retired. One you edited is kept and reported: move what it pins into the matching aios/vault/tests/ file, then delete it."
   }
 ]

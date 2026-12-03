@@ -347,6 +347,9 @@ def seed_destinations(vault_prefix: str, briefing: str) -> dict:
     return {
         "project-brief.md": f"{vault_prefix}{briefing}.md",
         "vault-root.CLAUDE.md": f"{vault_prefix}CLAUDE.md",
+        # Keeps the generated open-items ledger out of git. At a repo-root vault this is the
+        # repo's own .gitignore: an existing one is reported for review, never rewritten.
+        "vault.gitignore": f"{vault_prefix}.gitignore",
         "aios.config.json": "aiOS/aios.config.json",
         "claude-agent-librarian.md": f"{AGENTS_DEST}/librarian.md",
         "claude-agent-researcher.md": f"{AGENTS_DEST}/researcher.md",
@@ -511,7 +514,21 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             sha=upstream_sha if pristine else have_sha, note=why))
 
     actions += plan_retires(target, vault_prefix, migrations, files, hashes)
-    return actions, migrations
+    # A migration ahead of this checkout's own VERSION comes up only between releases, on a
+    # checkout of main. Applying it never advances the manifest past VERSION, so it would
+    # be "to apply" on every later run; once nothing on disk is left for it, it is done.
+    # Released migrations are listed as ever — the manifest moving past them retires them.
+    def pending(m: dict) -> bool:
+        if semver(m["version"]) <= semver(version()):
+            return True
+        tag = f"retired in {m['version']}"
+        return (any(a["note"].startswith(tag) for a in actions)
+                or any((target / old.replace("{vault}/", vault_prefix)).exists()
+                       for old, _ in m.get("renames", []))
+                or any(a["action"] in ("move", "blocked") for a in actions
+                       for old, new in m.get("moves", [])
+                       if a["src"] == old.replace("{vault}/", vault_prefix)))
+    return actions, [m for m in migrations if pending(m)]
 
 
 def plan_retires(target: Path, vault_prefix: str, migrations: list[dict],
