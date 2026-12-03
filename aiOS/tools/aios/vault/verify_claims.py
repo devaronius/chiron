@@ -28,11 +28,13 @@ from __future__ import annotations
 import argparse
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 import zlib
 
 from aios.core.config import REPO_ROOT
+from aios.vault.vault_lib import Vault
 
 CLAIM_RE = re.compile(r'<!--\s*verify:\s*(?P<body>.+?)\s*-->', re.S)
 
@@ -81,6 +83,23 @@ def _run(argv: list[str]) -> str:
     return done.stdout
 
 
+def runner_argv(vault: Vault | None = None) -> list[str]:
+    """How this repo runs its tests, for the `tests` and `suites` measurements: the
+    `code.testCommand` key in aios.config.json, e.g. `"testCommand": "aiOS/tools/run-tests.sh"`.
+
+    Unset makes the two measurements unavailable rather than wrong: a framework cannot
+    guess a test runner, and a claim checked against the wrong command is worse than one
+    left unchecked. The runner must end a green run with `all N suites pass` and print
+    one `<suite>  Ran N tests` line per suite, as aiOS/tools/run-tests.sh does.
+    """
+    vault = vault or Vault.default()
+    command = (vault.config.get('code') or {}).get('testCommand', '')
+    if not command:
+        raise ValueError('no `code.testCommand` in aios.config.json — '
+                         'the `tests` and `suites` measurements have no runner to call')
+    return shlex.split(command)
+
+
 def m_tests(_: str) -> str:
     """Summed across suites — and only from a green run.
 
@@ -89,7 +108,7 @@ def m_tests(_: str) -> str:
     count to quote from a red run, so returning nothing is the right answer: the
     caller reports it as a failure rather than as agreement.
     """
-    out = _run(['./.claude/run-tests.sh'])
+    out = _run(runner_argv())
     if not re.search(r'all \d+ suites pass', out):
         return ''
     per_suite = re.findall(r'^\S+\s+Ran (\d+) tests', out, re.M)
@@ -97,7 +116,7 @@ def m_tests(_: str) -> str:
 
 
 def m_suites(_: str) -> str:
-    found = re.search(r'all (\d+) suites pass', _run(['./.claude/run-tests.sh']))
+    found = re.search(r'all (\d+) suites pass', _run(runner_argv()))
     return found.group(1) if found else '0'
 
 

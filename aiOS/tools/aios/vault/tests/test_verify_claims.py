@@ -9,6 +9,8 @@ a program at all. These tests pin that boundary and the parsing around it.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import pathlib
 import sys
 import tempfile
@@ -18,14 +20,20 @@ from unittest import mock
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
 
-from aios.core.config import REPO_ROOT  # noqa: E402
 from aios.vault import verify_claims as vc  # noqa: E402
+from aios.vault.vault_lib import DEFAULT_CONFIG, Vault  # noqa: E402
 
 
 def note(body: str) -> pathlib.Path:
     p = pathlib.Path(tempfile.mkdtemp()) / 'n.md'
     p.write_text(body, encoding='utf-8')
     return p
+
+
+def configured(code: dict):
+    """Patch the vault verify-claims reads its config from to one with this `code`."""
+    vault = Vault({**DEFAULT_CONFIG, 'code': code})
+    return mock.patch.object(vc.Vault, 'default', return_value=vault)
 
 
 class TestNoteTextCannotNameAProgram(unittest.TestCase):
@@ -122,16 +130,21 @@ class TestMeasurements(unittest.TestCase):
             self.assertTrue(callable(func), name)
             self.assertTrue(blurb, f'{name} has no description')
 
-    def test_counting_mermaid_fences_in_a_real_note(self):
+    def test_counting_mermaid_fences_in_a_note(self):
         """Counted line by line here, not with the measurement's regex, so a counter
         stuck on one value, or one that never matches, disagrees with it."""
-        repo = REPO_ROOT
-        target = repo / 'docs/vault/atlas/documents/how_signing_in_works.md'
-        self.assertTrue(target.exists(), f'{target} moved: point this test at a note with mermaid fences')
-        lines = target.read_text(encoding='utf-8').splitlines()
-        expected = sum(1 for line in lines if line.startswith('```mermaid'))
-        self.assertGreater(expected, 0, 'the note must have mermaid fences to count')
-        ok, value = vc.measure(f'mermaid-diagrams {target.relative_to(repo)}')
+        repo = pathlib.Path(tempfile.mkdtemp()).resolve()   # macOS: /var is a symlink
+        target = repo / 'docs' / 'vault' / 'atlas' / 'diagrams.md'
+        target.parent.mkdir(parents=True)
+        target.write_text(
+            '# Flows\n\n```mermaid\nflowchart LR\n  a --> b\n```\n\nprose\n\n'
+            '```mermaid\nsequenceDiagram\n  a->>b: hi\n```\n\n```python\nx = 1\n```\n'
+            'not a fence: ```mermaid mid-line\n', encoding='utf-8')
+        expected = sum(1 for line in target.read_text(encoding='utf-8').splitlines()
+                       if line.startswith('```mermaid'))
+        self.assertEqual(expected, 2)
+        with mock.patch.object(vc, 'REPO_ROOT', repo):
+            ok, value = vc.measure(f'mermaid-diagrams {target.relative_to(repo)}')
         self.assertTrue(ok, value)
         self.assertEqual(value, str(expected))
 
@@ -169,13 +182,48 @@ class TestChecking(unittest.TestCase):
         self.assertIn(' here', rewritten)
 
 
+class TestTestCommand(unittest.TestCase):
+    """`tests` and `suites` run `code.testCommand`. A framework cannot guess a project's
+    test runner, and a claim checked against the wrong command is worse than one left
+    unchecked — so unset is an error that names the key, never a guess."""
+
+    def test_unset_is_a_failure_naming_the_key(self):
+        for name in ('tests', 'suites'):
+            with self.subTest(measurement=name), configured({}), \
+                    mock.patch.object(vc.subprocess, 'run') as run:
+                ok, detail = vc.measure(name)
+                self.assertFalse(ok)
+                self.assertIn('code.testCommand', detail)
+                run.assert_not_called()
+
+    def test_the_configured_command_is_what_runs(self):
+        with configured({'testCommand': 'tools/run tests --quiet "a b"'}), \
+                mock.patch.object(vc.subprocess, 'run') as run:
+            run.return_value.stdout = ('alpha    Ran 3 tests OK\n'
+                                       'beta     Ran 4 tests OK\n'
+                                       'all 2 suites pass\n')
+            self.assertEqual(vc.measure('tests'), (True, '7'))
+            self.assertEqual(vc.measure('suites'), (True, '2'))
+        self.assertEqual(run.call_args.args[0], ['tools/run', 'tests', '--quiet', 'a b'])
+
+    def test_a_red_run_measures_nothing(self):
+        with configured({'testCommand': 'tools/run'}), \
+                mock.patch.object(vc.subprocess, 'run') as run:
+            run.return_value.stdout = 'alpha    Ran 3 tests FAILED\n'
+            ok, detail = vc.measure('tests')
+        self.assertFalse(ok)
+        self.assertIn('measured nothing', detail)
+
+
 class TestTimeout(unittest.TestCase):
-    """The 25s cap fits the Stop hook's 60s budget, and nothing else. By hand, the
-    `suites` measurement runs the whole tooling suite, which outlasts it."""
+    """A short cap fits a hook's budget (the Stop hook's 60s), and nothing else. By hand,
+    the `suites` measurement runs the whole tooling suite, which outlasts it."""
 
     def _timeout_used(self, argv: list[str]) -> float:
-        with mock.patch.object(vc.subprocess, 'run') as run, \
-                mock.patch.object(vc.sys, 'argv', ['verify-claims.py', *argv]):
+        with configured({'testCommand': 'tools/run'}), \
+                mock.patch.object(vc.subprocess, 'run') as run, \
+                mock.patch.object(vc.sys, 'argv', ['verify-claims.py', *argv]), \
+                contextlib.redirect_stdout(io.StringIO()):
             run.return_value.stdout = 'all 8 suites pass'
             vc.main()
         return run.call_args.kwargs['timeout']
