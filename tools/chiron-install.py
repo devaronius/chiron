@@ -214,9 +214,11 @@ def tracker_config(found: dict) -> str:
     return keys
 
 
-def default_base_branch(target: Path) -> str:
-    """The branch work merges into, as the repo already says: what `origin/HEAD` names,
-    else the branch checked out, else `main`. Asked to confirm at install, never silent."""
+def default_base_branch(target: Path) -> tuple[str, str]:
+    """(branch, where it came from) for the branch work merges into, as the repo already
+    says: what `origin/HEAD` names; else a local `main` or `master`; else `main`. Never the
+    branch checked out — an install often runs on a feature branch, and that is the one
+    branch work does not merge into. Shown in the plan, to confirm or correct."""
     def git(*args: str) -> str:
         try:
             return subprocess.run(["git", "-C", str(target), *args], capture_output=True,
@@ -225,9 +227,23 @@ def default_base_branch(target: Path) -> str:
             return ""
     head = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
     if head.startswith("origin/"):
-        return head[len("origin/"):]
-    current = git("symbolic-ref", "--short", "HEAD")
-    return current or "main"
+        return head[len("origin/"):], "origin/HEAD"
+    for name in ("main", "master"):
+        if git("rev-parse", "--verify", "--quiet", f"refs/heads/{name}"):
+            return name, f"the local `{name}` branch"
+    return "main", "the default"
+
+
+# A branch name lands in JSON and in `origin/<it>` refs: reject what breaks either.
+BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+
+
+def clean_branch(name: str) -> str:
+    """`origin/main` → `main`; refuse a name the config or a ref cannot carry."""
+    name = name.strip().removeprefix("origin/")
+    if not BRANCH_RE.match(name) or name.startswith(("-", "/")) or ".." in name:
+        raise ValueError(f"{name!r} is not a branch name the config can hold")
+    return name
 
 
 # What each `aios.config.json` key is for, said where an upgrade lists the keys a vault's
@@ -263,24 +279,52 @@ def missing_config_keys(seed: dict, have: dict, prefix: str = "") -> list[tuple[
     return out
 
 
-def new_config_keys(target: Path, tokens: dict) -> list[dict]:
-    """The config keys this chiron ships that the vault's own aios.config.json lacks.
+def _tool_default(path: str):
+    """What the vault tools use for `path` when the config does not set it (their
+    DEFAULT_CONFIG), or None when they have no default for it."""
+    import importlib
+    tools = str(CHIRON_ROOT / "aiOS" / "tools")
+    added = tools not in sys.path
+    if added:
+        sys.path.insert(0, tools)
+    try:
+        value = importlib.import_module("aios.vault.vault_lib").DEFAULT_CONFIG
+        for part in path.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        return value
+    except ImportError:
+        return None
+    finally:
+        if added:
+            sys.path.remove(tools)
+
+
+def new_config_keys(target: Path, tokens: dict) -> tuple[list[dict], bool]:
+    """(the project-shaped keys the vault's own aios.config.json does not set, whether the
+    config could be read at all).
 
     The config is seeded — yours once installed, never rewritten — so a key added upstream
-    reaches an existing vault only through a person. Listing them is what lets the agent
-    running an upgrade ask; until then each runs on its default.
+    reaches an existing vault only through a person. Only the keys in CONFIG_KEY_HELP are
+    listed: those are the project values worth asking about. A framework key a consumer
+    deliberately removed is not nagged about on every upgrade; setting a listed key, even
+    to its default, clears it. Each entry carries what we recommend for this repo (the
+    seed, rendered) and what the tools use while it stays unset — they can differ, as the
+    base branch does.
     """
+    path = target / "aiOS" / "aios.config.json"
+    if not path.exists():
+        return [], True
     try:
-        have = json.loads((target / "aiOS" / "aios.config.json").read_text(encoding="utf-8"))
+        have = json.loads(path.read_text(encoding="utf-8"))
         seed = json.loads(render((CHIRON_ROOT / "seeds" / "aios.config.json")
                                  .read_text(encoding="utf-8"), tokens))
     except (OSError, ValueError):
-        return []
+        return [], False
     if not isinstance(have, dict):
-        return []
-    return [{"key": path, "default": value,
-             "help": CONFIG_KEY_HELP.get(path) or CONFIG_KEY_HELP.get(path.split(".")[0], "")}
-            for path, value in missing_config_keys(seed, have)]
+        return [], False
+    return [{"key": key, "recommended": value, "default": _tool_default(key),
+             "help": CONFIG_KEY_HELP[key]}
+            for key, value in missing_config_keys(seed, have) if key in CONFIG_KEY_HELP], True
 
 
 def tracker_hint(target: Path) -> dict:
@@ -898,13 +942,20 @@ def detect_mode(target: Path, vault_prefix: str, manifest: dict) -> str:
 
 
 def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool,
-           new_keys: list[dict] = ()) -> int:
+           new_keys: list[dict] = (), base: tuple[str, str] | None = None,
+           config_readable: bool = True) -> int:
     order = ["move", "blocked", "add", "update", "merge", "chmod", "conflict", "review",
              "retire", "keep"]
     groups = {k: [a for a in actions if a["action"] == k] for k in order}
 
     verb = "Applied" if applied else "Plan"
     print(f"chiron {version()} — mode: {mode} — {verb.lower()}\n")
+    if base and mode in ("install", "adopt"):
+        # Written into the seeded config on install; confirm it, or re-run with the flag.
+        print(f"base branch: {base[0]}  (from {base[1]}; --base-branch to change)\n")
+    if not config_readable:
+        print("⚠ aiOS/aios.config.json is not a readable JSON object, so its keys were not "
+              "checked against what this chiron reads.\n")
 
     if migrations:
         print("Migrations to apply:")
@@ -943,14 +994,17 @@ def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool
         print()
 
     if new_keys:
-        print(f"CONFIG    (new upstream — not in your aiOS/aios.config.json; the default "
-              f"applies until you set it) — {len(new_keys)}")
+        print(f"CONFIG    (project values your aiOS/aios.config.json does not set — "
+              f"recommended value shown; unset, the tools use their own default) — "
+              f"{len(new_keys)}")
         for k in new_keys:
-            note = f"  — {k['help']}" if k["help"] else ""
-            print(f"  {k['key']} = {json.dumps(k['default'])}{note}")
-        print("  Ask the user for each, then add it to aiOS/aios.config.json.\n")
+            unset = ("" if k["default"] is None or k["default"] == k["recommended"]
+                     else f" (unset: {json.dumps(k['default'])})")
+            print(f"  {k['key']} = {json.dumps(k['recommended'])}{unset}  — {k['help']}")
+        print("  Ask the user for each, then add it to aiOS/aios.config.json — "
+              "set to the default, it stops being listed.\n")
 
-    if not actions and not migrations and not new_keys:
+    if not actions and not migrations:
         print("Nothing to do — this vault matches chiron " + version() + ".")
 
     needs_human = groups["conflict"] or groups["review"] or groups["keep"] or groups["blocked"]
@@ -1039,11 +1093,26 @@ def main() -> int:
         "VAULT_DIR_NAME": vault_prefix.rstrip("/") or "docs",
         "BRIEFING_NOTE": briefing,
         "WIKI_SKILL": args.wiki_skill or stored.get("WIKI_SKILL", "vault-wiki-sync"),
-        "BASE_BRANCH": (args.base_branch or stored.get("BASE_BRANCH")
-                        or default_base_branch(target)),
         "VAULT_AT_REPO_ROOT": "true" if vault_prefix == "" else "false",
         "date": str(date.today()),
     }
+    # The base branch: the flag, else what this vault was installed with, else what the
+    # repo says. Where it came from is shown in the plan, so a guess is confirmed, not kept.
+    if args.base_branch:
+        try:
+            base, base_from = clean_branch(args.base_branch), "--base-branch"
+        except ValueError as e:
+            print(f"✗ --base-branch: {e}", file=sys.stderr)
+            return 2
+    elif stored.get("BASE_BRANCH"):
+        base, base_from = stored["BASE_BRANCH"], "the manifest"
+    else:
+        base, base_from = default_base_branch(target)
+        try:
+            base = clean_branch(base)
+        except ValueError:
+            base, base_from = "main", "the default (origin/HEAD names no usable branch)"
+    tokens["BASE_BRANCH"] = base
     tracker = args.tracker or stored.get("INSPECTOR_TRACKER", "")
     ado = {key: getattr(args, f"ado_{key}") or stored.get(f"ADO_{key.upper()}", "")
            for key in ("org", "project", "repo")}
@@ -1097,7 +1166,7 @@ def main() -> int:
                    for a in actions]
 
     shown = pending_migrations(target, vault_prefix, migrations, actions)
-    new_keys = new_config_keys(target, tokens)
+    new_keys, config_readable = new_config_keys(target, tokens)
 
     # Not on verify: a current install has already had this choice put to it once.
     found = tracker_hint(target) if not tracker and mode != "verify" else {}
@@ -1125,7 +1194,8 @@ def main() -> int:
                           "trackerHintVia": via,
                           "trackerHintConfig": tracker_config(found) if via == "config" else "",
                           "vaultRoot": vault_prefix.rstrip("/") or ".",
-                          "tokens": tokens, "migrations": shown, "newConfigKeys": new_keys,
+                          "tokens": tokens, "baseBranchFrom": base_from, "migrations": shown,
+                          "newConfigKeys": new_keys, "configReadable": config_readable,
                           "actions": actions}, indent=2))
         return 1 if any(a["action"] in ("conflict", "review", "keep", "blocked")
                         for a in actions) else 0
@@ -1134,7 +1204,8 @@ def main() -> int:
     # seeds into the destination, re-key the manifest and stamp the new version — after
     # which the migration, and its after-upgrade note, never runs again.
     if args.apply and any(a["action"] == "blocked" for a in actions):
-        report(mode, actions, shown, applied=False, new_keys=new_keys)
+        report(mode, actions, shown, applied=False, new_keys=new_keys,
+                    base=(base, base_from), config_readable=config_readable)
         print("✗ nothing written: a directory move is BLOCKED. Merge the two directories "
               "named above, then run --apply again.")
         return 1
@@ -1153,13 +1224,15 @@ def main() -> int:
             legacy = target / cand / MANIFEST_REL           # reads a stale layout as current
             if legacy != mpath:
                 legacy.unlink(missing_ok=True)
-        rc = report(mode, actions, shown, applied=True, new_keys=new_keys)
+        rc = report(mode, actions, shown, applied=True, new_keys=new_keys,
+                    base=(base, base_from), config_readable=config_readable)
         print(f"✓ manifest written: {mpath.relative_to(target)}")
         if hint_text:
             print(hint_text)
         return rc
 
-    rc = report(mode, actions, shown, applied=False, new_keys=new_keys)
+    rc = report(mode, actions, shown, applied=False, new_keys=new_keys,
+                    base=(base, base_from), config_readable=config_readable)
     if hint_text:
         print(hint_text)
     return rc

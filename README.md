@@ -232,7 +232,7 @@ And the vault tools':
 
 | Key | What it does | Default |
 |---|---|---|
-| `baseBranch` | the branch work merges into; research and dispatch read `origin/<it>` (`--base-branch`) | what `origin/HEAD` names, else `main` |
+| `baseBranch` | the branch work merges into; research and dispatch read `origin/<it>` (`--base-branch`) | at install: what `origin/HEAD` names, else a local `main`/`master`, else `main` (never the branch checked out); unset, the tools read `main` |
 | `assignees.self`, `assignees.people` | your handle, and git email → handle for a team: who an open item's lane is | `""`, `{}` |
 | `calendar.cadence` | calendar notes expected every working day; `[]` makes day notes scratch and turns on `[DAY-CITE]` | `["days", "briefings"]` |
 | `calendar.absences` | declared days off, skipped by the cadence checks | `[]` |
@@ -242,8 +242,10 @@ And the vault tools':
 | `agentDocs.commandsRetired` | `.claude/commands/` is retired in favour of skills | `false` |
 | `commits.types`, `commits.scope` | the commit convention `commit_rules` checks | Conventional Commits, any scope |
 
-An upgrade lists any of these a vault's config lacks under **CONFIG** in its plan
-(`newConfigKeys` in `--json`), so the agent running it can ask for each.
+An upgrade lists any of these a vault's config does not set under **CONFIG** in its plan
+(`newConfigKeys` in `--json`) — the value recommended for this repo, and what the tools
+use while it stays unset — so the agent running it can ask for each. Setting a key, even to
+its default, clears it from the list.
 
 `body` checks the PR against the repo's own template: `.github/PULL_REQUEST_TEMPLATE.md`
 on GitHub, and `pull_request_template.md` in `.azuredevops/`, `.vsts/`, `docs/` or the
