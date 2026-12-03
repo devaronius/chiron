@@ -7,6 +7,25 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Changed
+
+- **The tools' code moved into one package, `aiOS/tools/aios/`** (#24), behaviour
+  unchanged: `aios/core` (config, git), `aios/vault` (one module per vault tool, the wiki
+  compiler, `vault_lib`, and `open_items/` split into `items`, `ledger` and `cli`) and
+  `aios/inspector` (`grading`, `pr` and the `client` adapters). Every old path stays: each
+  script is now an entry script over its module, so every command line, flag and output is
+  the same; `vault/vault_lib.py`, `inspector/grading.py` and `inspector/client/` are
+  aliases of their `aios` modules, so a `local/` script that imports them still runs.
+  `aios/tests/test_structure.py` enforces the layering: only entry scripts touch
+  `sys.path`, with one bootstrap line, and a subpackage imports only `core`. The archive
+  module's `archive-lint.py` imports `aios.vault.vault_lib` the same way.
+- **Reconciling a local edit of a moved script:** the upgrade reports it as CONFLICT and
+  leaves it alone. The edited copy keeps running, but it is now a fork of code that lives in
+  `aios/`, and `aios/tests/test_structure.py` fails naming it until you move the edit into
+  the module (or `local/`) and take the shim.
+
 ## [3.1.0] — 2026-12-02
 
 ### Added

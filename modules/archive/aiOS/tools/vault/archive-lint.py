@@ -20,10 +20,11 @@ rows `| <year> | <label> ... | <link> |` must give the same years for the names 
 Exit 1 when anything is reported.
 """
 import os, re, sys
-from pathlib import Path
+import pathlib
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import vault_lib as V  # noqa: E402
+sys.path.insert(0, next(str(p) for p in pathlib.Path(__file__).resolve().parents if (p / 'aios' / '__init__.py').is_file()))
+
+from aios.vault import vault_lib as V  # noqa: E402
 
 COLL, PEOPLE = V.SOURCE_DIR / "atlas/collections", V.SOURCE_DIR / "atlas/people"
 KINDS = {"objects", "photos", "documents"}

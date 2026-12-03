@@ -3,7 +3,7 @@
 Installed into a consumer at aiOS/tools/vault/tests/ (beside the tools), so run-tests.sh finds them.
 Everything happens in a temp directory; the vault is never touched.
 """
-import os, re, subprocess, sys, tempfile, unittest, zipfile
+import os, re, shutil, subprocess, sys, tempfile, unittest, zipfile
 from pathlib import Path
 
 TOOLS = Path(__file__).resolve().parent.parent
@@ -151,6 +151,9 @@ class LintEndToEnd(unittest.TestCase):
         tools.mkdir(parents=True)
         for f in ("archive-lint.py", "vault_lib.py"):
             (tools / f).write_text((TOOLS / f).read_text())
+        # The lint runs on the aios package, which sits beside the tool groups.
+        shutil.copytree(TOOLS.parent / "aios", tools.parent / "aios",
+                        ignore=shutil.ignore_patterns("__pycache__", "tests"))
         (self.root / "aiOS" / "aios.config.json").write_text('{"vaultDir": "docs", "vaultAtRepoRoot": false}')
         self.vault = self.root / "docs" / "vault" / "atlas"
         (self.vault / "people" / "sub").mkdir(parents=True)
