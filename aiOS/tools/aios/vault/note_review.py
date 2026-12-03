@@ -4,7 +4,7 @@ note-review — review a single vault note for quality and completeness.
 Checks:
   - Frontmatter completeness, per note flavour (standard notes need up/related/created;
     atlas/apis clippings need title/source/created)
-  - Wikilink resolution against ALL of docs/ and aiOS — a note linking the briefing or a
+  - Wikilink resolution against the WHOLE vault — a note linking the briefing or a
     compiled wiki note is correct even though neither lives under vault/
   - Structure: body substance, heading presence, single-purpose heading check
   - Source traceability: unsourced prescriptive or quantitative claims. The vault rule is
@@ -164,8 +164,8 @@ def check_process_voice(note: dict) -> list[dict]:
 
 def known_personas(source: Path) -> set[str]:
     """Basenames under `atlas/personas/`. Resolved from disk rather than matched by
-    shape, so a document that merely looks persona-shaped — `driver-device-fleet` is
-    a measurement note, not a persona — is not mistaken for one."""
+    shape, so a document that merely looks persona-shaped — a `<role>-device-fleet`
+    measurement note, say — is not mistaken for one."""
     folder = source / 'atlas' / 'personas'
     return {p.stem for p in folder.glob('*.md')} if folder.is_dir() else set()
 

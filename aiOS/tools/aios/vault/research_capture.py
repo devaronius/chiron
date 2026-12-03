@@ -4,7 +4,7 @@ research-capture — validate and place a new note before it enters the vault.
 Three subcommands:
 
   check <path>    Is this note ready to capture? Frontmatter for its flavour, resolvable
-                  wikilinks (across docs/ and aiOS), unique basename, real body.
+                  wikilinks (across the whole vault), unique basename, real body.
   suggest <text>  Which vault folder does this content belong in? Scores the vault
                   taxonomy (atlas/concepts, atlas/apis, efforts/works, calendar/..., …).
   exists <term>   Is this already documented? Matches basename, first heading and aliases
@@ -47,7 +47,7 @@ TAXONOMY: dict[str, list[str]] = {
         # How our code is designed is behaviour, not a document (vault-map → documents/).
         "architecture", "convention", "structure",
         # kind: behaviour — how the code works
-        "gotcha", "cubit", "state machine", "layering",
+        "gotcha", "state machine", "layering",
     ],
     # The last-resort folder: only its four kinds score here — external, process,
     # stakeholder reference, backend request. Generic words ("guide", "build",
@@ -183,23 +183,46 @@ def suggest_location(text: str, taxonomy: Mapping[str, list[str]] = TAXONOMY) ->
 
 # ── exists ─────────────────────────────────────────────────────
 
+def _normalise(text: str) -> str:
+    """Fold separators so `person identity` and `person_identity` are one term."""
+    return re.sub(r"[\s_-]+", " ", text.strip().lower())
+
+
 def check_existing_term(term: str, vault: Vault) -> list[str]:
-    results = []
+    """Notes already covering `term`, one line each, listing every axis that hit.
+
+    Basenames are compared **after normalising separators**. Vault basenames are
+    snake_case, so exact equality never fired for a term anybody would actually
+    type — only for the literal filename. Title and alias stay substring matches:
+    they are prose, and a caller searching `personRefId` should find
+    `# Person identity — what personRefId is`. That looser reach is why the
+    basename axis can stay exact-after-normalising without costing recall.
+    """
     low = term.lower()
+    wanted = _normalise(term)
+    hits: dict[str, list[str]] = {}
+
+    def record(rel: str, reason: str) -> None:
+        reasons = hits.setdefault(rel, [])
+        if reason not in reasons:
+            reasons.append(reason)
+
     for note in vault.load_notes():
         rel = note["path"]
-        if note["basename"].lower() == low:
-            results.append(f"{rel} (basename match)")
+        if _normalise(note["basename"]) == wanted:
+            record(rel, "basename match")
         m = re.search(r"^#\s+(.+)$", note["body"], re.MULTILINE)
         if m and low in m.group(1).lower():
-            results.append(f"{rel} (title match: '{m.group(1).strip()}')")
+            record(rel, f"title match: '{m.group(1).strip()}'")
         aliases = note["frontmatter"].get("aliases", [])
         if isinstance(aliases, str):
             aliases = [aliases]
         for alias in aliases:
             if alias and low in str(alias).lower():
-                results.append(f"{rel} (alias match: '{alias}')")
-    return results
+                record(rel, f"alias match: '{alias}'")
+
+    # One line per note, not per axis — the count then reads as "notes found".
+    return [f"{rel} ({'; '.join(reasons)})" for rel, reasons in hits.items()]
 
 
 # ── Main ───────────────────────────────────────────────────────

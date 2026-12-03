@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -21,8 +22,6 @@ from aios.vault import note_review as nr  # noqa: E402
 from aios.vault.vault_lib import DEFAULT_CONFIG, Vault  # noqa: E402
 
 LONG = 'x' * (nr.MIN_BODY_CHARS + 50)
-# The persona checks read this checkout's own personas, as they did before the move.
-SOURCE = Vault.default().source
 
 
 def note(path: str, body: str) -> dict:
@@ -84,17 +83,17 @@ class TestWiredIntoReviewNote(unittest.TestCase):
     silently disconnected."""
 
     def review(self, body: str, audience=None) -> list[str]:
-        import tempfile
         with tempfile.TemporaryDirectory() as d:
             # `.resolve()` on macOS turns /tmp into /private/tmp, and `review_note`
             # resolves before computing the vault-relative path — so the fixture root
             # must be resolved too or the note lands outside the vault and is skipped.
-            d = str(pathlib.Path(d).resolve())
-            research = pathlib.Path(d) / 'docs' / 'vault' / 'calendar' / 'research'
+            repo = pathlib.Path(d).resolve()
+            vault = Vault(DEFAULT_CONFIG, repo_root=repo, aios_dir=repo / 'aiOS')
+            research = vault.source / 'calendar' / 'research'
             research.mkdir(parents=True)
-            # `known_personas()` reads the vault being reviewed, which this fixture
-            # redirects — without one here the persona check cannot fire at all.
-            personas = pathlib.Path(d) / 'docs' / 'vault' / 'atlas' / 'personas'
+            # `known_personas()` reads the vault being reviewed — without a persona
+            # here the persona check cannot fire at all.
+            personas = vault.source / 'atlas' / 'personas'
             personas.mkdir(parents=True)
             (personas / 'guest-driver.md').write_text('# p\n', encoding='utf-8')
             note_path = research / 'x.md'
@@ -102,8 +101,6 @@ class TestWiredIntoReviewNote(unittest.TestCase):
             note_path.write_text(
                 '---\nup: []\nrelated: []\ncreated: 2026-09-30\n' + aud + '---\n' + body,
                 encoding='utf-8')
-            repo = pathlib.Path(d)
-            vault = Vault(DEFAULT_CONFIG, repo_root=repo, aios_dir=repo / 'aiOS')
             return [i['message'] for i in nr.review_note(note_path, vault)['issues']]
 
     def test_review_note_runs_every_check_that_was_added(self):
@@ -187,33 +184,46 @@ class TestProcessVoice(unittest.TestCase):
 
 class TestPersonaSources(unittest.TestCase):
     """Every pass done from the persona's own note changed a design decision; every
-    pass done from a summary trusted the summary."""
+    pass done from a summary trusted the summary.
+
+    Over a temp vault holding one persona and one note that only looks persona-shaped,
+    so the checks run in any checkout rather than skipping where no personas exist.
+    """
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.source = pathlib.Path(tmp.name) / 'vault'
+        (self.source / 'atlas' / 'personas').mkdir(parents=True)
+        (self.source / 'atlas' / 'personas' / 'guest-user.md').write_text('# p\n', encoding='utf-8')
+        (self.source / 'atlas' / 'documents').mkdir(parents=True)
+        (self.source / 'atlas' / 'documents' / 'user-device-fleet.md').write_text(
+            '# fleet\n', encoding='utf-8')
 
     def check(self, body: str, sources) -> list[str]:
         n = note('calendar/research/x.md', body)
         n['frontmatter']['sources'] = sources
-        return [i['message'] for i in nr.check_persona_sources(n, SOURCE)]
+        return [i['message'] for i in nr.check_persona_sources(n, self.source)]
 
     def test_naming_a_persona_without_citing_it_is_flagged(self):
-        if not nr.known_personas(SOURCE):
-            self.skipTest('no personas in this checkout')
-        name = sorted(nr.known_personas(SOURCE))[0]
-        self.assertTrue(self.check(f'The {name} persona matters here.', []))
+        self.assertTrue(self.check('The guest-user persona matters here.', []))
 
     def test_citing_the_persona_note_satisfies_it(self):
-        if not nr.known_personas(SOURCE):
-            self.skipTest('no personas in this checkout')
-        name = sorted(nr.known_personas(SOURCE))[0]
         self.assertEqual(
-            self.check(f'The {name} persona matters here.',
-                       [f'atlas/personas/{name}.md']), [])
+            self.check('The guest-user persona matters here.',
+                       ['atlas/personas/guest-user.md']), [])
 
     def test_a_note_naming_no_persona_is_not_flagged(self):
         self.assertEqual(self.check('No personas are discussed here.', []), [])
 
     def test_a_document_that_merely_looks_persona_shaped_is_not_one(self):
-        """`driver-device-fleet` is a measurement note. Matching by shape flagged it."""
-        self.assertNotIn('driver-device-fleet', ' '.join(nr.known_personas(SOURCE)))
+        """Personas are read from `atlas/personas/`; matching by shape flagged a
+        measurement note named like one."""
+        self.assertEqual(nr.known_personas(self.source), {'guest-user'})
+
+    def test_a_vault_without_personas_flags_nothing(self):
+        self.assertEqual(nr.check_persona_sources(note('x.md', 'guest-user'),
+                                                  self.source / 'missing'), [])
 
 
 if __name__ == '__main__':
