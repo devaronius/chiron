@@ -11,6 +11,15 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Changed
 
+- **The inspector's `sync` reopens a finding the author marked fixed** while it still
+  reproduces (#26), with one "Still reproduces" reply — once: resolved again after that
+  reply, it is the author's decision. On Azure DevOps only the `fixed` status counts
+  (`won't fix` and `by design` are left alone); on GitHub, which has one resolved state,
+  any resolve does. A report-only finding is never reopened. Threads are now matched on
+  path and slug without the ticket, so a PR that gains a ticket between passes keeps its
+  threads, and `sync` warns when the ticket's acceptance criteria changed since the review
+  (the report's `basis_fingerprint`, from `story`).
+
 - **The tools' code moved into one package, `aiOS/tools/aios/`** (#24), behaviour
   unchanged: `aios/core` (config, git), `aios/vault` (one module per vault tool, the wiki
   compiler, `vault_lib`, and `open_items/` split into `items`, `ledger` and `cli`) and
