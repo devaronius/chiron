@@ -62,7 +62,9 @@ class GivenTheRepository(unittest.TestCase):
     def test_when_the_default_path_is_read_then_it_is_the_repos_aios_config(self):
         self.assertEqual(CONFIG_PATH.relative_to(CONFIG_PATH.parents[1]).as_posix(),
                          'aiOS/aios.config.json')
-        self.assertIn('agentQueue', Config.load())
+        # Read with defaults: chiron's own source tree carries the config only as a seed,
+        # and an installed vault may run on defaults alone.
+        self.assertEqual(Config.load(defaults={'probe': 1}).path, CONFIG_PATH)
 
 
 if __name__ == '__main__':

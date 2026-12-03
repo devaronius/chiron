@@ -19,7 +19,7 @@ from aios.core import commit_rules  # noqa: E402
 
 class SubjectProblems(unittest.TestCase):
     def test_a_ticketed_subject_passes(self):
-        self.assertEqual(commit_rules.subject_problems('feat(47887): add the claim subcommand'), [])
+        self.assertEqual(commit_rules.subject_problems('feat(123): add the claim subcommand'), [])
 
     def test_a_ticketless_subject_passes(self):
         self.assertEqual(commit_rules.subject_problems('docs: update the onboarding steps'), [])

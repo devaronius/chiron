@@ -1,12 +1,12 @@
 """commit_rules.py — the commit-subject convention and the repo-root guard.
 
-One home for both rules, so `.githooks/commit-msg`, `.githooks/pre-commit` (through
-the `repo/commit_rules.py` entry script) and `aiOS/tools/ado/create_pr.py` cannot
-drift apart. It lives in `core` because the hooks and the `ado` domain both use it.
+One home for both rules, so a repo's `commit-msg` and `pre-commit` git hooks (through an
+entry script) and any tool that writes a PR title cannot drift apart. It lives in `core`
+because hooks and tracker tooling, in different domains, both use it.
 
-Whether a subject *should* carry a ticket is not checkable here: AGENTS.md leaves it
-out for tooling and docs work, and only the author knows which this is. `create_pr.py`
-makes that an explicit choice instead.
+Whether a subject *should* carry a ticket is not checkable here: a convention may leave
+it out for tooling and docs work, and only the author knows which this is. A tool that
+writes the title makes that an explicit choice instead.
 """
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ GIT_GENERATED = ('Merge ', 'Revert "', 'fixup! ', 'squash! ', 'amend! ')
 
 
 def subject_problems(subject: str) -> list[str]:
-    """Why [subject] breaks the AGENTS.md commit convention; empty when it does not."""
+    """Why [subject] breaks the commit convention; empty when it does not."""
     if subject.startswith(GIT_GENERATED):
         return []
     match = SUBJECT_RE.match(subject)
@@ -56,7 +56,7 @@ def main(argv: list[str]) -> int:
             print(f'commit-msg: {subject!r}')
             for reason in found:
                 print(f'  - {reason}')
-            print("  Shape: 'feat(47887): add the claim subcommand' (AGENTS.md → Commit messages).")
+            print("  Shape: 'feat(123): add the claim subcommand'.")
             return 1
         return 0
     if argv == ['root-files']:

@@ -97,10 +97,13 @@ class GivenTheLinkRules(unittest.TestCase):
 
 
 class GivenThisRepository(unittest.TestCase):
-    def test_when_the_default_vault_is_built_then_it_is_this_repos_docs_vault(self):
+    def test_when_the_default_vault_is_built_then_it_is_this_repos_configured_vault(self):
         vault = Vault.default()
-        self.assertEqual(vault.root, REPO_ROOT / 'docs')
-        self.assertIn('mobile-carrier', vault.root_notes)
+        if vault.config['vaultAtRepoRoot']:
+            self.assertEqual(vault.root, REPO_ROOT)
+        else:
+            self.assertEqual(vault.root, REPO_ROOT / vault.config['vaultDir'])
+        self.assertIn(vault.config['briefingNote'], vault.root_notes)
 
 
 class GivenAGitHistory(VaultCase):
