@@ -9,15 +9,13 @@ a program at all. These tests pin that boundary and the parsing around it.
 """
 from __future__ import annotations
 
-import importlib.util
 import pathlib
+import sys
 import tempfile
 import unittest
 
-_PATH = pathlib.Path(__file__).resolve().parent.parent / 'verify-claims.py'
-_spec = importlib.util.spec_from_file_location('verify_claims', _PATH)
-vc = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(vc)
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
+from aios.vault import verify_claims as vc  # noqa: E402
 
 
 def note(body: str) -> pathlib.Path:

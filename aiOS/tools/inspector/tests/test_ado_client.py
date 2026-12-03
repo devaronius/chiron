@@ -15,12 +15,11 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
-HERE = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
 
-import pr as cli  # noqa: E402
-from client import core  # noqa: E402
-from client.ado import Ado, criteria_items, html_text  # noqa: E402
+from aios.inspector import pr as cli  # noqa: E402
+from aios.inspector.client import core  # noqa: E402
+from aios.inspector.client.ado import Ado, criteria_items, html_text  # noqa: E402
 
 ME = 'dev@example.com'
 CONFIG = {'ado': {'org': 'acme', 'project': 'Cargo App', 'repoName': 'mobile'},

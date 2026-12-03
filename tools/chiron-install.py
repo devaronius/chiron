@@ -906,10 +906,16 @@ def main() -> int:
     actions, migrations = build_plan(target, vault_prefix, tokens, briefing,
                                      manifest, hashes, mapping)
 
+    # On verify a missing file the manifest recorded is the user's deletion, and stays a
+    # report. One it never recorded is new upstream and is added: verify still writes
+    # UPDATEs, and a checkout between releases can ship an updated file that needs a new
+    # one, as the aios shims need aiOS/tools/aios/. Withholding only the ADD broke them.
     if mode == "verify":
-        actions = [a for a in actions if a["action"] != "add"] + \
-                  [dict(a, action="conflict", note="present upstream, missing here")
-                   for a in actions if a["action"] == "add"]
+        files = manifest.get("files", {})
+        recorded = set(files) | {r["installedAs"] for r in files.values() if r.get("installedAs")}
+        actions = [a if a["action"] != "add" or a["dest"] not in recorded else
+                   dict(a, action="conflict", note="present upstream, missing here")
+                   for a in actions]
 
     # Not on verify: a current install has already had this choice put to it once.
     found = tracker_hint(target) if not tracker and mode != "verify" else {}

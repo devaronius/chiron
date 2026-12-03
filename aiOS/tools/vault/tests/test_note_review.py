@@ -10,14 +10,12 @@ real vault.
 """
 from __future__ import annotations
 
-import importlib.util
 import pathlib
+import sys
 import unittest
 
-_PATH = pathlib.Path(__file__).resolve().parent.parent / 'note-review.py'
-_spec = importlib.util.spec_from_file_location('note_review', _PATH)
-nr = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(nr)
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
+from aios.vault import note_review as nr  # noqa: E402
 
 LONG = 'x' * (nr.MIN_BODY_CHARS + 50)
 

@@ -6,16 +6,14 @@ kind would pass the turn and only surface on the next full lint.
 """
 from __future__ import annotations
 
-import importlib.util
 import pathlib
+import sys
 import tempfile
 import unittest
 from unittest import mock
 
-_PATH = pathlib.Path(__file__).resolve().parent.parent / 'research-capture.py'
-_spec = importlib.util.spec_from_file_location('research_capture', _PATH)
-capture = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(capture)
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
+from aios.vault import research_capture as capture  # noqa: E402
 
 BODY = 'A body long enough to pass the empty-note check, and then some more.\n'
 

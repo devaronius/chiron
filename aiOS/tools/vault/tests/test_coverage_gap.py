@@ -9,16 +9,14 @@ changed anything.
 """
 from __future__ import annotations
 
-import importlib.util
 import json
 import pathlib
+import sys
 import unittest
 
 _HERE = pathlib.Path(__file__).resolve()
-_PATH = _HERE.parent.parent / 'coverage-gap.py'
-_spec = importlib.util.spec_from_file_location('coverage_gap', _PATH)
-cg = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(cg)
+sys.path.insert(0, str(_HERE.parents[2]))  # aiOS/tools, home of aios
+from aios.vault import coverage_gap as cg  # noqa: E402
 
 #: chiron's own source tree, which carries the config only as a seed. Marked by the
 #: installer, which is never itself installed — a vault running on defaults, with no

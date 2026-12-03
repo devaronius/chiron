@@ -74,7 +74,7 @@ is in, rather than guessing from a directory listing.
 | "set up a vault here" | no vault | interviews you, shows a plan, applies it |
 | "set up a vault here" | a vault, but no chiron manifest | *adopts* it: classifies every file by hash, applies the safe part, reports the rest |
 | "upgrade the vault" | a manifest older than chiron | migrations, then the three-way diff below |
-| "has the vault drifted?" | a current manifest | reports drift; `--apply` makes only repairs that lose nothing (a missing executable bit, a due directory move) |
+| "has the vault drifted?" | a current manifest | reports drift; `--apply` makes only repairs that lose nothing (a missing executable bit, a due directory move, a pristine file upstream changed, a file new upstream) |
 
 You always see the plan — ADD / UPDATE / CONFLICT / REVIEW / RETIRE / KEEP per file — before
 anything is written, and `--apply` never touches a CONFLICT or a REVIEW. Those are the two
@@ -122,7 +122,7 @@ python3 ~/.chiron/tools/chiron-install.py --target . --apply --project-name "Acm
 │   ├── runbooks/                # vendor-neutral agent runbooks (librarian, day note, …)
 │   ├── schedules/               # scheduled routines, one per file
 │   ├── templates/
-│   └── tools/                   # vault/ · wiki/ · inspector/ — vault/local/ is yours, unmanaged
+│   └── tools/                   # aios/ (the code) · vault/ · wiki/ · inspector/ — vault/local/ is yours, unmanaged
 ├── docs/                        # or the repo root, your choice
 │   ├── <briefing>.md            # who this project is, how an agent should work here
 │   ├── CLAUDE.md
@@ -159,6 +159,13 @@ is a compiled layer: short, single-purpose, source-traceable notes with a
 | `vault-report.py` | Rolls the above into one report for the librarian's sweep |
 
 Each has a matching skill in `.claude/skills/`, so an agent routes to it by intent.
+
+The scripts above are thin entry points. The code lives in one stdlib-only package,
+`aiOS/tools/aios/`: `core` (the config loader and git), `vault` (one module per tool, with
+`open_items/` as a subpackage, and `vault_lib`) and `inspector` (the grader and the PR
+client). Each subpackage imports only `core`, and `aios/tests/test_structure.py` holds the
+layering rules. Every path a tool had before still works — `vault/vault_lib.py` and
+`inspector/client/` stay importable as aliases of their `aios` modules.
 
 ### Tests ship with the tooling
 
