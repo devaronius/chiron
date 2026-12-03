@@ -58,6 +58,11 @@ DEFAULT_CONFIG = {
     # `shipped:` date; after that vault-lint reports it as due to be distilled into
     # atlas and replaced by a stub (`vault-modeling` → `retire-effort.md`).
     "efforts": {"stubAfterWorkdays": 14},
+    # vault-report's writing-for-agents checks. `commandsRetired`: the project has moved
+    # every human-triggered recipe from .claude/commands/ to a user-only skill, so any
+    # file there is reported as `[DOC]`. Off by default: a project still using commands
+    # is not told off for them.
+    "agentDocs": {"commandsRetired": False},
     # Declared absences. Each entry is {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD",
     # "why": "..."} with both ends inclusive. The calendar-cadence checks skip these
     # days: a day with nobody working it is not a hole in the record. `why` is

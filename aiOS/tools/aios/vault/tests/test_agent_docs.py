@@ -1,9 +1,9 @@
 """vault-report's writing-for-agents checks — the mechanical rules of that skill.
 
-Three rules a tool can hold: a user-only skill's description is human-facing (the
-`retrospective` skill shipped 2026-10-13 with a model-facing one, written with the
-reference text open); no file sits under `.claude/commands/`; a document past the
-sprawl line is flagged as a signal. And the `[PATH]` walk now covers `.claude/**/*.md`
+Three rules a tool can hold: a user-only skill's description is human-facing (a
+`retrospective` skill once shipped with a model-facing one, written with the reference
+text open); where the project has retired commands (`agentDocs.commandsRetired`), no file
+sits under `.claude/commands/`; a document past the sprawl line is flagged as a signal. And the `[PATH]` walk now covers `.claude/**/*.md`
 and `AGENTS.md`, where seven of the fourteen steering-file-rename strandings sat.
 
 Fixtures are written into a temp directory and a `Vault` is built over it, so nothing
@@ -68,7 +68,21 @@ class TestUserOnlyDescription(AgentDocsCase):
         self.assertEqual(vr.check_agent_docs(self.vault), [])
 
 
+class TestCommandsAreAllowedUnlessRetired(AgentDocsCase):
+    """chiron's skill-map seed still documents `.claude/commands/`: a project that has not
+    retired them must not have every command reported."""
+
+    def test_a_command_passes_by_default(self):
+        (self.commands / 'deploy.md').write_text('# Deploy\n')
+        self.assertEqual(vr.check_agent_docs(self.vault), [])
+
+
 class TestNoNewCommands(AgentDocsCase):
+    def setUp(self):
+        super().setUp()
+        config = {**DEFAULT_CONFIG, 'agentDocs': {'commandsRetired': True}}
+        self.vault = Vault(config, repo_root=self.root, aios_dir=self.aios)
+
     def test_an_empty_commands_directory_passes(self):
         self.assertEqual(vr.check_agent_docs(self.vault), [])
 
@@ -80,12 +94,12 @@ class TestNoNewCommands(AgentDocsCase):
         self.assertIn('user-only skill', issues[0])
 
     def test_the_last_command_is_no_longer_grandfathered(self):
-        # `create-dto` moved to a user-only skill on 2026-10-19; the allowance that
-        # named it died with it, so putting the file back is reported like any other.
-        (self.commands / 'create-dto.md').write_text('# Create DTO\n')
+        # Once the last command became a user-only skill, the allowance that named it
+        # died with it, so putting the file back is reported like any other.
+        (self.commands / 'create-model.md').write_text('# Create model\n')
         issues = vr.check_agent_docs(self.vault)
         self.assertEqual(len(issues), 1, issues)
-        self.assertIn('[DOC] .claude/commands/create-dto.md', issues[0])
+        self.assertIn('[DOC] .claude/commands/create-model.md', issues[0])
 
 
 class TestSprawl(AgentDocsCase):
@@ -120,9 +134,9 @@ class TestPathWalkCoversTheInstructionSurface(AgentDocsCase):
         self.assertIn('[PATH] AGENTS.md', issues[0])
 
     def test_a_feature_folder_named_home_is_not_a_home_dir(self):
-        # First run against the real skills: `test/feats/home/home_banner_test.dart`
-        # read as a dead `/home/` root.
-        self.skill('s', 'S.', body='See `apps/x/test/feats/home/home_banner_test.dart`.\n')
+        # First run against real skills: `test/feats/home/home_banner_test.py` read as
+        # a dead `/home/` root.
+        self.skill('s', 'S.', body='See `apps/x/test/feats/home/home_banner_test.py`.\n')
         self.assertEqual(vr.check_aios_paths(self.vault), [])
 
     def test_a_live_link_from_a_skill_passes(self):

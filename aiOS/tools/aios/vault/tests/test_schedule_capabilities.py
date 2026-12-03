@@ -100,7 +100,11 @@ class TestWithoutSectionIsAHeading(ScheduleCapabilityCase):
 class TestEverySchedulesLockDiscipline(unittest.TestCase):
     """A schedule that writes a locked worktree must take and give back its lock.
 
-    Added after the QA pass on PR 42136. Putting `hold` on `docs-branch.sh`'s writers
+    `docs-branch.sh` and `queue-worktree.sh` are a project's own worktree scripts
+    (`aiOS/tools/vault/local/`); chiron ships neither, so in a vault whose schedules
+    never call them these checks find nothing to hold.
+
+    Added after a QA pass. Putting `hold` on `docs-branch.sh`'s writers
     silently broke `daily-briefing` and `daily-day-note` — both call `ensure`, neither
     called `lock`, and both are `enabled: true`. Nothing failed, because nothing on
     this machine schedules anything yet; it would have surfaced as two dead routines

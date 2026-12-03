@@ -12,8 +12,9 @@ schedules assert about themselves that nothing else verifies:
   * every skill under .claude/skills/ has a row in the skill-map
   * the map's Invoke column matches each skill's `disable-model-invocation`
   * absolute paths written into the agent-read documents actually exist
-  * a user-only skill's description is human-facing, no new command appears, and
-    a document past the sprawl line is flagged (writing-for-agents skill)
+  * a user-only skill's description is human-facing, a document past the sprawl line
+    is flagged, and — where the config retires commands (`agentDocs.commandsRetired`)
+    — no file sits under .claude/commands/ (the writing-for-agents rules)
 
 Section 6 is left empty for the librarian agent to fill with judgment the
 scripts can't supply. Every run rewrites the whole file.
@@ -39,17 +40,17 @@ from pathlib import Path
 
 from aios.vault.vault_lib import Vault, parse_frontmatter
 
-# The writing-for-agents rules a tool can hold (.claude/skills/writing-for-agents/).
-# A user-only skill's description is read by a human, so a trigger list there is the
-# model-facing kind written by reflex. Commands finished retiring by attrition on
-# 2026-10-19, when `create-dto`, the last one, became a user-only skill: the directory
-# is gone and no file may go back. Sprawl is a signal, not a failure — attention thins
-# past this many lines.
+# The writing-for-agents rules a tool can hold. A user-only skill's description is read
+# by a human, so a trigger list there is the model-facing kind written by reflex. A
+# project that has retired commands in favour of user-only skills says so in config
+# (`agentDocs.commandsRetired`), and then no file may go back under .claude/commands/;
+# a project still using commands is not told off for them. Sprawl is a signal, not a
+# failure — attention thins past this many lines.
 USER_ONLY_DESCRIPTION_MAX = 160
 SPRAWL_LINES = 300
 
 # Absolute home-dir paths hardcoded into agent-read prose. Globs and placeholders are
-# not paths — skip anything containing * or <. The lookbehind keeps `feats/home/x.dart`
+# not paths — skip anything containing * or <. The lookbehind keeps `feats/home/x.py`
 # from reading as a `/home/` root.
 ABS_PATH_RE = re.compile(r"(?<![\w./\-])/(?:Users|home)/[A-Za-z0-9._\-/]+")
 
@@ -60,7 +61,7 @@ ABS_PATH_RE = re.compile(r"(?<![\w./\-])/(?:Users|home)/[A-Za-z0-9._\-/]+")
 VAULT_LINK_RE = re.compile(r"\]\((/[A-Za-z0-9._\-/]+)\)")
 
 
-def load_script(stem: str, required: bool = True):
+def load_script(stem: str, vault: Vault, required: bool = True):
     """Import a sibling tool's module from `aios.vault` by its script stem
     (`vault-lint` → `aios.vault.vault_lint`).
 
@@ -68,6 +69,10 @@ def load_script(stem: str, required: bool = True):
     the code-aware ones only make sense where there is code to scan — and a missing
     optional tool must cost its section, not the whole report.
     """
+    # Whether a vault has an optional tool is read off its entry script, which is what a
+    # vault opts out by deleting: the module behind it ships with the package either way.
+    if not required and not any(vault.aios_dir.glob(f"tools/*/{stem}.py")):
+        return None
     name = f"aios.vault.{stem.replace('-', '_')}"
     try:
         return importlib.import_module(name)
@@ -92,10 +97,9 @@ def check_skill_map(vault: Vault) -> list[str]:
 
     for skill_dir in sorted(p for p in SKILLS_DIR.iterdir() if p.is_dir()):
         name = skill_dir.name
-        # A leading underscore marks a shared library imported by sibling skills
-        # (`board.py` lived at `_ado/` until 2026-10-06; it is now in aiOS/tools/ado),
-        # not an invocable skill. It has no SKILL.md by design,
-        # so a skill-map row would misrepresent it — and then trip the next check.
+        # A leading underscore marks a shared library imported by sibling skills, not an
+        # invocable skill. It has no SKILL.md by design, so a skill-map row would
+        # misrepresent it — and then trip the next check.
         if name.startswith("_"):
             continue
         manifest = skill_dir / "SKILL.md"
@@ -195,7 +199,8 @@ def check_agent_docs(vault: Vault) -> list[str]:
                     f"(max {USER_ONLY_DESCRIPTION_MAX})"
                 )
 
-    if COMMANDS_DIR.is_dir():
+    retired = bool((vault.config.get("agentDocs") or {}).get("commandsRetired"))
+    if retired and COMMANDS_DIR.is_dir():
         for cmd in sorted(COMMANDS_DIR.glob("*.md")):
             rel = cmd.relative_to(vault.repo_root).as_posix()
             issues.append(
@@ -373,7 +378,7 @@ def render_invariants(vault: Vault) -> tuple[list[str], int]:
     lines.append("Contracts the maps, schedules and skills assert about themselves. Tier 1 — the "
                  "librarian may write `aiOS/{maps,schedules,templates}/`. It may **not** write "
                  "`aiOS/tools/vault/` or `aiOS/runbooks/`; findings there are proposals only. "
-                 "`[DOC]` and `[INFO] SPRAWL` are the `writing-for-agents` skill's rules.")
+                 "`[DOC]` and `[INFO] SPRAWL` are the writing-for-agents rules.")
     lines.append("")
     lines += bullets(issues, "All aiOS invariants hold.")
     lines.append("")
@@ -381,10 +386,10 @@ def render_invariants(vault: Vault) -> tuple[list[str], int]:
 
 
 def build(vault: Vault) -> tuple[str, str]:
-    lint = load_script("vault-lint")
-    sync = load_script("wiki-sync")
-    cov = load_script("coverage-gap", required=False)
-    con = load_script("contradiction-check")
+    lint = load_script("vault-lint", vault)
+    sync = load_script("wiki-sync", vault)
+    cov = load_script("coverage-gap", vault, required=False)
+    con = load_script("contradiction-check", vault)
 
     notes = vault.load_notes()
     today = datetime.date.today().isoformat()
@@ -460,3 +465,7 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
         REPORT.write_text(body, encoding="utf-8")
         print(f"✓ {REPORT.relative_to(vault.repo_root)} — {summary}")
     return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
