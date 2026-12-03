@@ -626,6 +626,259 @@ class TestWriteScope(unittest.TestCase):
         self.assertRefused('/Users/x/my-scratchpadding/modules/foo.dart')
 
 
+def _git(*args, cwd=None):
+    import os
+    import subprocess
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    env.update(GIT_AUTHOR_NAME='t', GIT_AUTHOR_EMAIL='t@t', GIT_COMMITTER_NAME='t',
+               GIT_COMMITTER_EMAIL='t@t')
+    subprocess.run(['git', *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+
+class TempTree(ScopeCase):
+    """A real tree under a temp dir: `scratchpad/` with links out of it, and `outside/`."""
+
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.base = pathlib.Path(self._tmp.name).resolve()
+        if 'scratchpad' in self.base.parts:
+            # The fallback rule matches the first `scratchpad` segment, so `outside/`
+            # would be inside one too and no link could lead out.
+            self.skipTest(f'the temp dir {self.base} is itself under a scratchpad')
+        self.pad = self.base / 'scratchpad'
+        self.outside = self.base / 'outside'
+        (self.pad / 'own').mkdir(parents=True)
+        (self.outside / 'inner').mkdir(parents=True)
+        (self.pad / 'link').symlink_to(self.outside / 'inner')
+
+
+class TestGitDashCFollowsSymlinks(TempTree):
+    """chiron#23: git changes into `-C` one component at a time, following a link before
+    the `..` after it. Judging `<root>/link/..` by spelling judged `<root>`, while git
+    opened the parent of wherever `link` points — a repository whose config can name a
+    program (`remote.origin.uploadpack`)."""
+
+    def test_dash_c_through_a_link_and_back_is_judged_where_git_lands(self):
+        root = self.base / 'root'
+        root.mkdir()
+        (root / 'link').symlink_to(self.outside / 'inner')
+        with registered(root):
+            self.assertAllowed(f'git -C {root} status')
+            self.assertRefused(f'git -C {root}/link/.. fetch origin')
+            self.assertRefused(f'git -C {root} -C link/.. fetch origin')
+            # A script python opens is judged the same way.
+            self.assertRefused(
+                f'python3 {root}/link/../aiOS/tools/vault/vault-lint.py')
+
+
+class TestSessionScratchpad(unittest.TestCase):
+    """chiron#20: a Write lands only in the session's OWN scratchpad. The PreToolUse
+    payload's `session_id` names the folder above it, under Claude Code's temp root; a
+    subagent's payload carries its parent's. Any other folder named `scratchpad` — in
+    another repository, or another session's — is not it."""
+
+    ROOT = '/private/tmp/claude-1/-Users-x-dev-repo'
+
+    def setUp(self):
+        patch = mock.patch.object(scope, 'SESSION_ID', 's1')
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_another_folder_named_scratchpad_is_refused(self):
+        for path in (f'{self.ROOT}/s2/scratchpad/findings.md',     # another session's
+                     '/Users/x/dev/other-repo/scratchpad/x.py',      # another repository's
+                     '/Users/x/dev/other-repo/s1/scratchpad/x.py',   # outside the temp root
+                     f'{self.ROOT}/scratchpad/x.md'):
+            self.assertIsNotNone(scope.refuse_write(path), path)
+
+    def test_the_sessions_own_scratchpad_and_its_review_worktree_are_allowed(self):
+        for path in (f'{self.ROOT}/s1/scratchpad/findings.md',
+                     f'{self.ROOT}/s1/scratchpad/pr812/lib/x.py',
+                     f'/tmp/claude-1/p/s1/scratchpad/notes.md'):
+            self.assertIsNone(scope.refuse_write(path), path)
+
+    def test_a_worktree_is_added_and_removed_only_in_the_sessions_own(self):
+        self.assertIsNone(scope.refuse_bash(
+            f'git worktree add --detach {self.ROOT}/s1/scratchpad/pr812 origin/x'))
+        self.assertIsNone(scope.refuse_bash(
+            f'git worktree remove {self.ROOT}/s1/scratchpad/pr812'))
+        for command in (f'git worktree add --detach {self.ROOT}/s2/scratchpad/pr812 x',
+                        f'git worktree remove --force {self.ROOT}/s2/scratchpad/pr812'):
+            self.assertIsNotNone(scope.refuse_bash(command), command)
+
+
+class TestTheHookReadsTheSessionFromThePayload(unittest.TestCase):
+    """End to end through `main`, as the harness calls it."""
+
+    def run_hook(self, payload: dict) -> int:
+        import io
+        with mock.patch.object(scope.sys, 'stdin', io.StringIO(json.dumps(payload))), \
+                mock.patch.object(scope.sys, 'stderr', io.StringIO()):
+            return scope.main()
+
+    def write(self, path, **extra):
+        return {'agent_type': 'inspector', 'tool_name': 'Write',
+                'tool_input': {'file_path': path}, **extra}
+
+    def test_a_payload_with_a_session_admits_only_that_sessions_scratchpad(self):
+        own, other = ('/private/tmp/claude-1/p/s1/scratchpad/f.md',
+                      '/private/tmp/claude-1/p/s2/scratchpad/f.md')
+        self.assertEqual(self.run_hook(self.write(own, session_id='s1')), 0)
+        self.assertEqual(self.run_hook(self.write(other, session_id='s1')), 2)
+        self.assertEqual(scope.SESSION_ID, '', 'the session leaked into the next caller')
+
+    def test_a_payload_with_no_session_keeps_the_segment_rule(self):
+        # The harness gave no scratchpad: the documented fallback, not a refusal.
+        self.assertEqual(self.run_hook(self.write('/tmp/x/scratchpad/f.md')), 0)
+        self.assertEqual(self.run_hook(self.write('/tmp/x/elsewhere/f.md')), 2)
+
+    def test_a_crash_refuses_rather_than_allows(self):
+        payload = {'agent_type': 'inspector', 'tool_name': 'Bash',
+                   'tool_input': {'command': 'ls'}}
+        with mock.patch.object(scope, 'refuse_bash', side_effect=RuntimeError('boom')):
+            self.assertEqual(self.run_hook(payload), 2)
+
+
+class TestWritesLandWhereSymlinksLead(TempTree):
+    """A reviewed branch can commit a symlink; the worktree checks it out under the
+    scratchpad. The Write tool, a redirect and `worktree add` are judged where the OS
+    lands them — `link/..` through the link, not cleaned by spelling first."""
+
+    def test_dotdot_after_a_link_is_judged_through_the_link(self):
+        for path in (f'{self.pad}/link/../x.md', f'{self.pad}/link/../../x.md'):
+            self.assertIsNotNone(scope.refuse_write(path), path)
+        self.assertIsNone(scope.refuse_write(f'{self.pad}/own/../findings.md'))
+
+    def test_a_redirect_gets_the_write_rule(self):
+        for command in (f'echo x > {self.pad}/link/out.txt',
+                        f'echo x > {self.pad}/link/../out.txt',
+                        f'git log -1 >> {self.pad}/link/log.txt',
+                        f'ls &> {self.pad}/link/out.txt',
+                        f'cd {self.pad}/own && echo x > ../link/x'):
+            self.assertRefused(command)
+        for command in (f'echo x > {self.pad}/own/out.txt',
+                        f'git diff HEAD~1 > {self.pad}/pr.diff 2>&1',
+                        f'cd {self.pad}/own && echo x > notes.md'):
+            self.assertAllowed(command)
+
+    def test_a_worktree_is_not_added_through_a_link(self):
+        for target in (f'{self.pad}/link/wt', f'{self.pad}/link/../wt'):
+            self.assertRefused(f'git worktree add --detach {target} origin/x')
+
+
+class TestWorktreeRemoveAndPrune(TempTree):
+    """`remove --force` deletes a worktree with whatever is uncommitted in it, and `prune`
+    deletes the record of every worktree whose folder is missing — the author's too."""
+
+    def test_prune_is_refused(self):
+        self.assertRefused('git worktree prune')
+        self.assertRefused('git worktree prune --dry-run')
+
+    def test_remove_takes_one_direct_child_of_the_scratchpad(self):
+        self.assertAllowed(f'git worktree remove {self.pad}/pr812')
+        self.assertAllowed(f'git worktree remove --force {self.pad}/pr812')
+        for command in (f'git worktree remove {self.pad}/own/deeper',
+                        f'git worktree remove {self.pad}/own/../pr812',
+                        f'git worktree remove {self.pad}/a {self.pad}/b',
+                        f'git worktree remove {self.pad}',
+                        f'git worktree remove {self.pad}/link',
+                        'git worktree remove'):
+            self.assertRefused(command)
+
+    def test_a_line_that_adds_a_worktree_writes_nothing_else(self):
+        add = f'git worktree add --detach {self.pad}/wt2 origin/x'
+        with mock.patch.object(scope, 'BUILD_HEADS', {'make'}):
+            for command in (f'{add} && git worktree remove {self.pad}/wt1',
+                            f'{add} && git worktree add --detach {self.pad}/wt3 origin/x',
+                            f'{add} && echo x > {self.pad}/wt2/out.txt',
+                            f'{add} && make'):
+                self.assertIn('own command', self.assertRefused(command))
+            self.assertAllowed(f'{add} >/dev/null 2>&1 && git worktree list')
+
+
+class TestToolchainOutputStaysInTheScratchpad(TempTree):
+    """A configured build command writes where it runs; a branch can commit any of those
+    paths as a link out. In the scratchpad, every committed link of the worktree and every
+    link at its top is judged. In place on the author's tree nothing changes."""
+
+    def setUp(self):
+        super().setUp()
+        self.wt = self.pad / 'wt'
+        self.wt.mkdir()
+        _git('init', '-q', str(self.wt))
+        (self.wt / 'pkg').mkdir()
+        (self.wt / 'pkg' / 'f').write_text('x')
+        _git('add', '-A', cwd=self.wt)
+        _git('commit', '-q', '-m', 'clean', cwd=self.wt)
+        for patch in (mock.patch.object(scope, 'BUILD_HEADS', {'make'}),
+                      registered(self.wt)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_in(self, command, cwd):
+        return scope.refuse_bash(command, cwd)
+
+    def test_a_worktree_with_no_link_out_may_build(self):
+        self.assertIsNone(self.run_in('make test', self.wt / 'pkg'))
+        self.assertIsNone(self.run_in('make test', REPO_ROOT))
+
+    def test_a_committed_link_out_anywhere_in_the_worktree_is_refused(self):
+        (self.wt / 'pkg' / 'build').symlink_to(self.outside)
+        _git('add', '-A', cwd=self.wt)
+        self.assertIn('leads out', self.run_in('make test', self.wt / 'pkg'))
+        self.assertIsNotNone(self.run_in('make test', self.wt))
+
+    def test_an_uncommitted_link_at_the_top_counts_too(self):
+        (self.wt / 'out').symlink_to(self.outside)
+        self.assertIsNotNone(self.run_in('make', self.wt))
+
+    def test_a_cd_through_a_link_out_of_the_scratchpad_is_refused(self):
+        self.assertIsNotNone(self.run_in(f'cd {self.pad}/link && make', self.pad))
+
+    def test_a_folder_that_is_no_worktree_of_ours_is_refused(self):
+        self.assertIsNotNone(self.run_in('make', self.pad / 'own'))
+
+    def test_the_toolchain_is_not_pointed_elsewhere_by_an_option(self):
+        for command in (f'make -C {self.outside}', f'make -C{self.outside}',
+                        f'make --directory={self.outside}', 'make --prefix /x'):
+            self.assertIsNotNone(self.run_in(command, self.wt), command)
+
+
+class TestShellHeadsTakeListedOptionsOnly(ScopeCase):
+    """Ported from MobileCarrier: an allowlist per risky head, on top of chiron's refused
+    options — and `printf -v`, an assignment that never spells `NAME=`."""
+
+    def test_options_that_run_a_program_or_write_are_refused(self):
+        for command in ('rg --hostname-bin=/tmp/x foo', 'rg --search-zip foo',
+                        'grep --filter=sh foo x', 'find . -rm', 'find . -fprint0 x',
+                        'sort --random-source=x f', 'uniq --zero-terminated f',
+                        'printf -v HOME /tmp/x', 'printf -vPATH x'):
+            self.assertRefused(command)
+
+    def test_the_reading_forms_pass(self):
+        for command in ("grep -rn --include='*.py' foo aiOS", "rg -n -g '*.md' foo docs",
+                        "find . -type f -name '*.md' -not -path './x/*'", 'sort -u -k2 f',
+                        'uniq -c f', "printf '%s\\n' a", "grep -n -- '-x' f"):
+            self.assertAllowed(command)
+
+
+class TestContradictionCheck(ScopeCase):
+    """A review of a detector change reproduces its exit code; the script writes nothing."""
+
+    def test_its_read_only_flags_are_allowed(self):
+        self.assertAllowed('python3 aiOS/tools/vault/contradiction-check.py')
+        self.assertAllowed('python3 aiOS/tools/vault/contradiction-check.py --json')
+        self.assertAllowed('python3 aiOS/tools/vault/contradiction-check.py --only status')
+
+    def test_any_other_flag_is_refused(self):
+        for command in ('python3 aiOS/tools/vault/contradiction-check.py --fix',
+                        'python3 aiOS/tools/vault/contradiction-check.py --changed-since=x',
+                        'python3 aiOS/tools/vault/contradiction-check.py --js'):
+            self.assertRefused(command)
+
+
 class TestEdges(unittest.TestCase):
     def test_an_empty_path_is_refused_rather_than_waved_through(self):
         self.assertIsNotNone(scope.refuse_write(''))
