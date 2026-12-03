@@ -10,7 +10,7 @@ line per hit with the note's length, so a long note can be grepped instead of re
 
 Concepts and entities come first, topic hubs last. `-i` is accepted and changes nothing,
 since the search is always case-insensitive. Exits 1 when nothing matches, naming on
-stderr what was searched.
+stderr what was searched; exits naming the path when the wiki has no catalog.
 
 The entry script is aiOS/tools/wiki/wiki-find.py; this module is its logic.
 
@@ -52,6 +52,8 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     pattern = re.compile(args.pattern, re.I)
 
     catalog = vault.wiki / CATALOG_NAME
+    if not catalog.is_file():
+        sys.exit(f"wiki catalog not found at {catalog}")
     rows = [json.loads(line) for line in catalog.read_text(encoding='utf-8').splitlines() if line.strip()]
     hits = [row for row in rows if matches(row, pattern)]
     hits.sort(key=lambda row: TYPE_ORDER.get(row.get('type'), len(TYPE_ORDER)))

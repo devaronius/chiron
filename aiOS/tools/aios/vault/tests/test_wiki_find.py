@@ -1,8 +1,8 @@
 """wiki-find — a catalog search that matches what a row is about, not what it links to.
 
-Grepping the raw catalog matched 21 of 34 rows only through `related` or `sources`
-(docs/vault/calendar/research/wiki_lookup_cost.md), and it could not show how long a
-note was before an agent opened it whole.
+Measured in a consumer vault, grepping the raw catalog matched 21 of 34 rows only through
+`related` or `sources`, and it could not show how long a note was before an agent opened
+it whole.
 """
 from __future__ import annotations
 
@@ -69,9 +69,8 @@ class GivenRowsThatMentionTheTermInDifferentFields(WikiFindCase):
         self.assertEqual([line.split(' · ')[0] for line in out.splitlines()],
                          ['connectivity', 'by-alias', 'by-desc'])
 
-    # Two of five live lookups passed `-i`, were refused, and paid a whole turn to retry
-    # (docs/vault/calendar/research/wiki_lookup_cost.md, rev 4). The search is already
-    # case-insensitive, so `-i` is accepted and changes nothing.
+    # Two of five observed lookups passed `-i`, were refused, and paid a whole turn to
+    # retry. The search is already case-insensitive, so `-i` is accepted and changes nothing.
     def test_when_searched_with_dash_i_then_it_prints_the_same_hits(self):
         self.assertEqual(self.run_cli('-i', 'connectivity'), self.run_cli('connectivity'))
 
@@ -93,12 +92,12 @@ class GivenHitsOfEveryType(WikiFindCase):
 class GivenOneHit(WikiFindCase):
     def setUp(self):
         super().setUp()
-        self.row('onboarding', lines=42, title='Driver onboarding', desc='d' * 200)
+        self.row('onboarding', lines=42, title='User onboarding', desc='d' * 200)
 
     def test_when_searched_then_its_line_shows_type_path_line_count_title_and_a_cut_desc(self):
         _, out = self.run_cli('onboarding')
         self.assertEqual(out, 'onboarding · concept · concepts/onboarding.md · 42 lines · '
-                              'Driver onboarding — ' + 'd' * 140 + '\n')
+                              'User onboarding — ' + 'd' * 140 + '\n')
 
 
 class GivenNoRowMatches(WikiFindCase):
@@ -110,6 +109,15 @@ class GivenNoRowMatches(WikiFindCase):
     def test_when_searched_then_stdout_is_empty_stderr_names_what_was_searched_and_it_exits_1(self):
         self.assertEqual(self.run_cli_with_stderr('pagination'), (
             1, '', "no match for 'pagination' in id, title, aliases or desc (case-insensitive)\n"))
+
+
+class GivenNoCatalog(WikiFindCase):
+    # A traceback named neither the file nor the fix; wiki-sync says the same of a missing vault.
+    def test_when_searched_then_it_exits_naming_the_missing_catalog(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.run_cli('anything')
+        self.assertEqual(caught.exception.code,
+                         f"wiki catalog not found at {self.wiki / 'wiki.catalog.jsonl'}")
 
 
 if __name__ == '__main__':
