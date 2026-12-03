@@ -237,9 +237,14 @@ def write(note: pathlib.Path, block: str) -> str:
     text = note.read_text()
     fenced = f'{GRAPH_OPEN}\n{block}\n{GRAPH_CLOSE}'
 
-    if GRAPH_OPEN in text and GRAPH_CLOSE in text:
-        head, rest = text.split(GRAPH_OPEN, 1)
-        note.write_text(head + fenced + rest.split(GRAPH_CLOSE, 1)[1])
+    # The markers in order, each on its own line: a marker quoted in prose or a code
+    # sample (or a close before the open) is not the block, and splicing it lost text.
+    open_at = re.search(rf'^{re.escape(GRAPH_OPEN)}$', text, re.M)
+    close_at = (re.search(rf'^{re.escape(GRAPH_CLOSE)}$', text[open_at.end():], re.M)
+                if open_at else None)
+    if open_at and close_at:
+        end = open_at.end() + close_at.end()
+        note.write_text(text[:open_at.start()] + fenced + text[end:])
         return 'replaced the graph block'
 
     if GRAPH_HEADING in text:

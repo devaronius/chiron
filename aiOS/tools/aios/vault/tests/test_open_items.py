@@ -555,6 +555,49 @@ class TestClaimingIsTheStartItDisposition(unittest.TestCase):
                          'the claim path must not write the ledger')
 
 
+class TestAClaimIsAFileNamedByItsIdOnly(unittest.TestCase):
+    """The id names a file in the claims folder: a path in its place is refused before it
+    reaches one, and a live claim is not silently taken from another branch (#25 QA)."""
+
+    def setUp(self):
+        self.dir = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__('shutil').rmtree(self.dir, ignore_errors=True))
+        patch = mock.patch.object(oi_claims, 'claims_dir', return_value=self.dir / 'claims')
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.items = [item('overdue thing', assignee='stefan', due='2026-09-27')]
+        self.said = []
+
+    def test_release_refuses_a_path_and_deletes_nothing(self):
+        victim = self.dir / 'victim.json'
+        victim.write_text('{}')
+        self.assertEqual(oi.release('../victim', TODAY, out=self.said.append), 1)
+        self.assertTrue(victim.exists(), '--release deleted a file outside the claims')
+        with self.assertRaises(ValueError):
+            oi.write_claim('../victim', 'x', 'main', TODAY)
+
+    def test_claim_refuses_a_path(self):
+        self.assertEqual(oi.claim(self.items, '../x', TODAY, out=self.said.append,
+                                  self_handle=SELF), 1)
+
+    def test_a_live_claim_on_another_branch_is_not_taken_over(self):
+        with mock.patch.object(oi_claims, '_git', return_value='main'):
+            self.assertEqual(oi.claim(self.items, '06eaf769', TODAY, out=self.said.append,
+                                      self_handle=SELF), 0)
+        with mock.patch.object(oi_claims, '_git', return_value='other'):
+            self.assertEqual(oi.claim(self.items, '06eaf769', TODAY, out=self.said.append,
+                                      self_handle=SELF), 1)
+        self.assertEqual(oi.read_claims(TODAY), {'06eaf769': 'main'})
+        self.assertIn('already claimed today on main', self.said[-1])
+        with mock.patch.object(oi_claims, '_git', return_value='main'):     # the holder may renew
+            self.assertEqual(oi.claim(self.items, '06eaf769', TODAY, out=self.said.append,
+                                      self_handle=SELF), 0)
+
+    def test_a_claim_is_written_whole(self):
+        oi.write_claim('06eaf769', 'x', 'main', TODAY)
+        self.assertEqual([p.name for p in (self.dir / 'claims').iterdir()], ['06eaf769.json'])
+
+
 class TestTheLedgerRunReleasesClaims(unittest.TestCase):
     """Release is not a ritual the author has to remember.
 
@@ -1492,6 +1535,12 @@ class TestCoverageFlag(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('repeated', out)
 
+    def test_a_step_with_no_slug_fails_as_itself(self):
+        code, out = self.run_main('## Backbone\n\n1. A — [#1](u)\n2. B — [#2](u)\n')
+        self.assertEqual(code, 1)
+        self.assertEqual(out.count('no [step::] slug'), 2)
+        self.assertNotIn('repeated', out)
+
     def test_a_note_without_a_backbone_refuses(self):
         code, out = self.run_main('## Decisions\n\nnothing here\n')
         self.assertEqual(code, 1)
@@ -1552,6 +1601,13 @@ class TestFlowModel(unittest.TestCase):
         self.assertEqual(self.model['edges'], [(oi.item_id('pick the PIN length'),
                                                 oi.item_id('design the PIN screen'),
                                                 'blocks')])
+
+    def test_an_after_that_names_no_item_draws_no_edge(self):
+        # A typo or a sentence in `after::` would be a mermaid node id with spaces and
+        # break the diagram the note embeds (#25 QA); the ledger reports the dangling ref.
+        odd = self.fog('wire the screen', after=['not a real id'])
+        model = oi.flow_model([*self.items, odd], 'onboarding', {})
+        self.assertNotIn('not a real id', str(model['edges']))
 
 
 class TestFlowDrawsTickets(unittest.TestCase):
@@ -1825,6 +1881,35 @@ class TestServeExitsWhenIdle(unittest.TestCase):
         self.thread.join(timeout=0.2)
         self.assertFalse(self.thread.is_alive(), 'liveness checks kept it serving')
 
+    def test_a_proxy_in_the_environment_does_not_hide_a_live_server(self):
+        record = pathlib.Path(tempfile.mkdtemp()) / 'panel.json'
+        self.addCleanup(lambda: record.unlink(missing_ok=True))
+        record.write_text(json.dumps({'port': self.server.server_address[1]}))
+        # A child process: urllib caches its proxies with its first opener, so patching the
+        # environment here would test nothing.
+        env = {**os.environ, 'HTTP_PROXY': 'http://127.0.0.1:9', 'http_proxy': 'http://127.0.0.1:9',
+               'NO_PROXY': '', 'no_proxy': ''}
+        code = ('import sys, pathlib; sys.path.insert(0, sys.argv[1]); '
+                'from aios.vault import open_items as oi; '
+                'print(oi.live_port(pathlib.Path(sys.argv[2]), "onboarding"))')
+        done = subprocess.run([sys.executable, '-c', code, str(pathlib.Path(__file__).resolve().parents[3]),
+                               str(record)], env=env, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.stdout.strip(), str(self.server.server_address[1]), done.stderr)
+
+    def test_another_host_name_is_refused(self):
+        import http.client
+        conn = http.client.HTTPConnection('127.0.0.1', self.server.server_address[1], timeout=5)
+        conn.request('GET', '/flow.json', headers={'Host': 'evil.example'})
+        self.assertEqual(conn.getresponse().status, 403)
+
+    def test_a_server_for_another_effort_is_not_this_ones(self):
+        # The panel reuses a live server only if it serves the effort asked for.
+        record = pathlib.Path(tempfile.mkdtemp()) / 'panel.json'
+        self.addCleanup(lambda: record.unlink(missing_ok=True))
+        record.write_text(json.dumps({'port': self.server.server_address[1]}))
+        self.assertIsNone(oi.live_port(record, 'some-other-effort'))
+        self.assertEqual(oi.live_port(record, 'onboarding'), self.server.server_address[1])
+
     def test_a_polling_page_keeps_it_serving(self):
         import time
         import urllib.request
@@ -2017,6 +2102,16 @@ class TestFlowFlag(unittest.TestCase):
     def test_an_unknown_effort_refuses(self):
         code, _ = self.run_main('--flow', 'onbaording', '--write')
         self.assertEqual(code, 1)
+
+    def test_a_claim_never_reaches_the_committed_note(self):
+        # Claims are machine-local and expire tonight: the panel shows them, the note
+        # must not. The mock above returns no claims, so this one returns one.
+        held = {oi.item_id('pick the PIN length'): 'main'}
+        with mock.patch.object(oi_cli, 'scan', return_value=self.items), \
+             mock.patch.object(oi_flow, 'read_claims', return_value=held), \
+             contextlib.redirect_stdout(io.StringIO()):
+            oi.main(['--flow', 'onboarding', '--write'], vault=self.vault)
+        self.assertNotIn('claimed', self.note.read_text(encoding='utf-8').lower())
 
 
 class TestOwnerOf(unittest.TestCase):

@@ -67,8 +67,7 @@ def slug_of(desc: str) -> str:
 
 def thread_prompt(ref: str, it, source_rel: str) -> str:
     """What a new thread is told: the note, the item, and to claim it before anything."""
-    return (f'Work open item {ref} ({it.needs}) in {source_rel}/{it.src} with the wayfinder '
-            'skill. '
+    return (f'Work open item {ref} ({it.needs}) in {source_rel}/{it.src}. '
             f'Claim it first: python3 aiOS/tools/vault/open-items.py --claim {ref}. '
             f'The item: {it.desc}')
 

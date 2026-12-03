@@ -220,6 +220,17 @@ class Write(unittest.TestCase):
         self.assertIn('before', out)
         self.assertIn('only a human can say', out)
 
+    def test_a_close_marker_quoted_before_the_block_is_not_the_block(self):
+        # Prose quoting the markers ahead of the block was spliced as the block (#25 QA).
+        prose = f'The block runs from `{wg.GRAPH_OPEN}` to `{wg.GRAPH_CLOSE}`.'
+        path = self.note(f'# T\n\n{prose}\n\n'
+                         f'{wg.GRAPH_OPEN}\nOLD\n{wg.GRAPH_CLOSE}\n\ntail\n')
+        wg.write(path, 'NEW')
+        out = path.read_text()
+        self.assertIn(prose, out)
+        self.assertNotIn('OLD', out)
+        self.assertIn('tail', out)
+
     def test_repeated_writes_do_not_accumulate_blocks(self):
         path = self.note(f'{wg.GRAPH_OPEN}\nOLD\n{wg.GRAPH_CLOSE}\n')
         wg.write(path, 'A')

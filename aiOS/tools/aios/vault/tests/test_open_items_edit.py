@@ -104,6 +104,12 @@ class TestAnItemThatIsNotThere(unittest.TestCase):
         with self.assertRaises(edit.EditError):
             edit.close(NOTE, 'deadbeef', '2026-11-11', 'findings: x')
 
+    def test_an_item_in_the_note_twice_is_refused_not_guessed(self):
+        twice = NOTE.replace('- [ ] Something unrelated', f'- [ ] {RESEARCH}. [status:: open]\n'
+                                                           '- [ ] Something unrelated')
+        with self.assertRaisesRegex(edit.EditError, 'in it twice'):
+            edit.close(twice, RESEARCH_ID, '2026-11-11', 'findings: x')
+
     def test_an_item_shown_inside_a_code_fence_is_not_the_item(self):
         fenced_only = NOTE.split('## Open items')[0] + NOTE.split('Something unrelated')[1]
         with self.assertRaises(edit.EditError):

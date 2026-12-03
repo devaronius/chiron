@@ -3,15 +3,29 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 
+from aios.core.config import REPO_ROOT
 from aios.core.git import Git
 from aios.vault.open_items.items import item_id, lane_of
 
+# An item id is eight hex digits. It names a file here, so anything else — a path, `..` —
+# is refused before it reaches one: `--release ../../x` deleted `x.json` wherever it was.
+ID_RE = re.compile(r"[0-9a-f]{8}")
+
 
 def _git(args: list[str]) -> str:
-    return Git(None).try_run(*args, timeout=10)
+    # The repository this tool belongs to, not wherever it was run from: from another
+    # directory the claims folder and the branch were that directory's.
+    return Git(REPO_ROOT).try_run(*args, timeout=10)
+
+
+def _check_id(key: str) -> None:
+    if not ID_RE.fullmatch(key):
+        raise ValueError(f"{key!r} is not an item id (eight hex digits)")
 
 
 def claims_dir() -> Path:
@@ -58,13 +72,16 @@ def write_claim(item_key: str, desc: str, branch: str, today: dt.date) -> Path:
     (`t3code-036c4c58`), branch names are legible, and the branch is what the digest
     shows. `desc` rides along so a stray claim can be read by a human.
     """
+    _check_id(item_key)
     directory = claims_dir()
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{item_key}.json"
-    path.write_text(json.dumps({
-        "id": item_key, "desc": desc, "branch": branch,
-        "claimed_on": today.isoformat(),
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    # Whole or not at all: a sweep that reads a half-written claim deletes it as unreadable.
+    fd, tmp = tempfile.mkstemp(dir=directory, suffix=".tmp")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(json.dumps({"id": item_key, "desc": desc, "branch": branch,
+                             "claimed_on": today.isoformat()}, ensure_ascii=False, indent=2))
+    os.replace(tmp, path)
 
     return path
 
@@ -112,6 +129,10 @@ def claim(items, key: str, today: dt.date, out=print, *, self_handle: str,
     suppresses nothing, so the mistake would surface only as the same question being
     asked again tomorrow — by which time nobody connects the two.
     """
+    if not ID_RE.fullmatch(key):
+        out(f"{key!r} is not an item id (eight hex digits). Run --lane to see the ids.")
+
+        return 1
     match = next((i for i in items if item_id(i.desc) == key), None)
     if match is None:
         out(f"No open item has id {key}. Run --lane to see the ids.")
@@ -125,6 +146,15 @@ def claim(items, key: str, today: dt.date, out=print, *, self_handle: str,
         return 1
 
     branch = _git(["rev-parse", "--abbrev-ref", "HEAD"]) or "(detached)"
+    holder = read_claims(today).get(key)
+    if holder is not None and holder != branch:
+        # Two sessions working from the same morning digest must not both take it: that
+        # is the collision a claim exists to prevent. Taking it over is `--release` first,
+        # which names the holder.
+        out(f"{key} is already claimed today on {holder or 'an unknown branch'}. If that "
+            f"session is gone, `--release {key}` first.")
+
+        return 1
     write_claim(key, match.desc, branch, today)
     out(f"claimed {key} on {branch} — held until end of day, or until the next "
         f"ledger run finds the item no longer open.")
@@ -145,6 +175,10 @@ def release(key: str, today: dt.date, out=print) -> int:
     either; the disposition the project's instruction file asks for is still owed
     afterwards.
     """
+    if not ID_RE.fullmatch(key):
+        out(f"{key!r} is not an item id (eight hex digits). Run --lane --all to see the ids.")
+
+        return 1
     path = claims_dir() / f"{key}.json"
     try:
         held = json.loads(path.read_text(encoding="utf-8"))

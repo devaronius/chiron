@@ -139,7 +139,11 @@ def flow_model(items, effort: str, claims: dict[str, str]) -> dict:
         return "frontier"
 
     outside: dict[str, dict] = {}
-    edges = [(ref, item_id(i.desc), "blocks") for i in mine for ref in i.after]
+    # Only a ref that names an item is drawn: a raw `after::` value (a typo, a sentence)
+    # would be a mermaid node id with spaces, and break the diagram the note embeds. The
+    # ledger already reports a dangling ref.
+    known = {item_id(i.desc) for i in items}
+    edges = [(ref, item_id(i.desc), "blocks") for i in mine for ref in i.after if ref in known]
     for i in mine:
         for t in i.blocked_by:
             found = by_ticket.get(t, [])
@@ -268,6 +272,12 @@ def make_server(effort: str, port: int, source: Path, *,
     """
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            # Loopback by bind, and by name too: a page on another origin that rebinds its
+            # DNS to 127.0.0.1 reaches the socket, but sends its own Host.
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+            if host not in ("127.0.0.1", "localhost"):
+                self.send_error(403)
+                return
             if self.path == "/":
                 body, kind = FLOW_PAGE.replace("{{effort}}", effort), "text/html"
             elif self.path == "/alive":
@@ -361,7 +371,9 @@ def live_port(path: Path, effort: str) -> int | None:
     try:
         port = int(json.loads(path.read_text(encoding="utf-8"))["port"])
         url = f"http://127.0.0.1:{port}/alive"
-        with urllib.request.urlopen(url, timeout=2) as r:
+        # No proxy: a loopback check sent through HTTP_PROXY never reaches the server.
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(url, timeout=2) as r:
             answered = json.loads(r.read().decode("utf-8")).get("effort")
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -392,7 +404,9 @@ def render_coverage(items, effort: str, source: Path) -> tuple[int, str]:
     failed = False
     lines = [f"🧭 {effort}: {len(steps)} step(s)"]
     for n, st in enumerate(steps, 1):
-        if st.slug in seen:
+        if not st.slug:
+            state, failed = "no [step::] slug", True
+        elif st.slug in seen:
             state, failed = "repeated slug", True
         elif st.stories:
             state = ", ".join(f"#{s}" for s in st.stories)

@@ -11,6 +11,7 @@ import sys
 
 # Layout comes from the Vault — one definition of where the vault is, so a move like
 # aiOS/ going to the repo root is a one-file change rather than a hunt.
+from aios.core.config import REPO_ROOT
 from aios.core.git import Git, GitError
 from aios.vault.open_items.claims import claim, read_claims, release, release_claims
 from aios.vault.open_items.dispatch import render as render_dispatch
@@ -24,7 +25,8 @@ from aios.vault.vault_lib import Vault
 
 
 def _git_email() -> str:
-    return Git(None).try_run("config", "user.email")
+    # This repository's identity, not the directory's the command was run from.
+    return Git(REPO_ROOT).try_run("config", "user.email")
 
 
 def _me(vault: Vault) -> str | None:
