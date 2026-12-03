@@ -21,6 +21,11 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   vault-lint's research-author and agent-lane checks, and its day-citation check where day
   notes are scratch (`days` not in `calendar.cadence`). `commit_rules` joins
   `aios/core`.
+- **The installer asks for the project's values, and an upgrade lists the ones a vault
+  lacks.** `--base-branch` (default: what `origin/HEAD` names) writes `baseBranch`; the
+  seeded `aios.config.json` carries every key. An upgrade's plan shows a **CONFIG** section
+  — each key the vault's own config lacks, with its default and what it does
+  (`newConfigKeys` in `--json`) — and bootstrap-vault asks the user for each.
 - **`commit_rules`** checks Conventional Commits types with any scope; `commits.types` and
   `commits.scope` narrow it.
 - **New config keys, neutral by default:** `baseBranch` (`main`; read as `origin/<it>`),

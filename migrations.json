@@ -161,6 +161,6 @@
       "aiOS/tools/vault/tests/test_verify_claims.py",
       "aiOS/tools/wiki/tests/test_wiki_sync_update_guard.py"
     ],
-    "note": "The vault tools' tests moved to aiOS/tools/aios/vault/tests/ with the code they test (#25); their old copies tested the pre-package API and are retired. One you edited is kept and reported: move what it pins into the matching aios/vault/tests/ file, then delete it. If the wiki was in sync before the upgrade it still reads as in sync: wiki-sync now leaves a note's frontmatter `updated:` line out of its hash, and accepts the older whole-file hash until the next `--update`."
+    "note": "The vault tools' tests moved to aiOS/tools/aios/vault/tests/ with the code they test (#25); their old copies tested the pre-package API and are retired. One you edited is kept and reported: move what it pins into the matching aios/vault/tests/ file, then delete it. If the wiki was in sync before the upgrade it still reads as in sync: wiki-sync now leaves a note's frontmatter `updated:` line out of its hash, and accepts the older whole-file hash until the next `--update`. New aios.config.json keys (baseBranch, calendar.cadence, pathRoots, commits, …) are listed under CONFIG in the plan with their defaults: set each in aiOS/aios.config.json."
   }
 ]

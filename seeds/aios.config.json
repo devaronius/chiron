@@ -4,13 +4,16 @@
   "wikiSkillName": "{{WIKI_SKILL}}",
   "vaultAtRepoRoot": {{VAULT_AT_REPO_ROOT}},
   "vaultDir": "{{VAULT_DIR_NAME}}",
+  "baseBranch": "{{BASE_BRANCH}}",
   "codeVocabulary": [],
   "captureKeywords": {},
   "assignees": {
-    "self": ""
+    "self": "",
+    "people": {}
   },
   "calendar": {
-    "absences": []
+    "absences": [],
+    "cadence": ["days", "briefings"]
   },
   "efforts": {
     "stubAfterWorkdays": 14
@@ -31,5 +34,14 @@
       "protectedPaths": []
     }
   },
-  "code": {}
+  "code": {},
+  "pathRoots": [],
+  "clientOnlyMarkers": [],
+  "agentDocs": {
+    "commandsRetired": false
+  },
+  "commits": {
+    "types": [],
+    "scope": ""
+  }
 }

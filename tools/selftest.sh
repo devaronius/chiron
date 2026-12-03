@@ -719,5 +719,36 @@ out=$(inst --target "$T26" --apply --at-repo-root --project-name "Linked" 2>&1)
 check "a symlinked .gitignore is a REVIEW" "$(sect "$out" REVIEW '.gitignore')" "1"
 check "and its target is not written"     "$(cat "$WORK/linked.gitignore")" "theirs"
 
+# ── 17. project values: asked at install, listed at upgrade ──
+head1 "17. config — the base branch is asked for, and an upgrade lists what the config lacks"
+T28=$(new_repo config-base)
+( cd "$T28" && git checkout -q -b trunk && git commit -q --allow-empty -m init )
+inst --target "$T28" --apply --project-name "Base" >/dev/null 2>&1
+check "the checked-out branch is the default" \
+  "$(python3 -c "import json;print(json.load(open('$T28/aiOS/aios.config.json'))['baseBranch'])")" "trunk"
+T29=$(new_repo config-flag)
+inst --target "$T29" --apply --project-name "Flag" --base-branch development >/dev/null 2>&1
+check "--base-branch is written" \
+  "$(python3 -c "import json;print(json.load(open('$T29/aiOS/aios.config.json'))['baseBranch'])")" "development"
+out=$(inst --target "$T29" --plan 2>&1)
+grep -q "^CONFIG" <<<"$out" && bad "a fresh config lacks nothing" || ok "a fresh config lacks nothing"
+python3 - "$T29/aiOS/aios.config.json" <<'PY2'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p))
+for k in ("baseBranch", "pathRoots", "commits"):
+    c.pop(k)
+c["calendar"].pop("cadence")
+json.dump(c, open(p, "w"), indent=2)
+PY2
+out=$(inst --target "$T29" --plan 2>&1)
+check "an upgrade lists each missing key" "$(sect "$out" CONFIG '= ')" "4"
+grep -q "  calendar.cadence = " <<<"$out" && ok "a nested key is named by its path" \
+                                        || bad "a nested key is named by its path"
+check "--json carries them" \
+  "$(inst --target "$T29" --plan --json | python3 -c "import json,sys;print(sorted(k['key'] for k in json.load(sys.stdin)['newConfigKeys']))")" \
+  "['baseBranch', 'calendar.cadence', 'commits', 'pathRoots']"
+grep -q "Nothing to do" <<<"$out" && bad "missing keys are not 'nothing to do'" \
+                                 || ok "missing keys are not 'nothing to do'"
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

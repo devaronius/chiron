@@ -214,6 +214,75 @@ def tracker_config(found: dict) -> str:
     return keys
 
 
+def default_base_branch(target: Path) -> str:
+    """The branch work merges into, as the repo already says: what `origin/HEAD` names,
+    else the branch checked out, else `main`. Asked to confirm at install, never silent."""
+    def git(*args: str) -> str:
+        try:
+            return subprocess.run(["git", "-C", str(target), *args], capture_output=True,
+                                  text=True, timeout=10).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    head = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if head.startswith("origin/"):
+        return head[len("origin/"):]
+    current = git("symbolic-ref", "--short", "HEAD")
+    return current or "main"
+
+
+# What each `aios.config.json` key is for, said where an upgrade lists the keys a vault's
+# config lacks — so the agent running it can put each one to the user with its meaning,
+# rather than leaving the default to decide by silence. Keyed by dotted path.
+CONFIG_KEY_HELP = {
+    "baseBranch": "the branch work merges into; research and dispatch read `origin/<it>`",
+    "assignees.people": "git email → handle, so the session digest is the lane of whoever "
+                        "is at the keyboard",
+    "calendar.cadence": "calendar notes expected every working day (`days`, `briefings`); "
+                        "`[]` if day notes are scratch — that also turns on [DAY-CITE]",
+    "pathRoots": "folders whose bare paths in an open item count as deliverables, beyond the "
+                 "vault, aiOS/ and .claude/ (e.g. apps, packages)",
+    "clientOnlyMarkers": "phrases that mark an API field as client-side only, for the "
+                         "contradiction check",
+    "agentDocs": "agent-doc checks; `commandsRetired: true` if .claude/commands/ is retired "
+                 "in favour of skills",
+    "commits": "commit convention for commit_rules: `types` and a `scope` pattern "
+               "(`\\d+` for a ticket number); empty means Conventional Commits, any scope",
+}
+
+
+def missing_config_keys(seed: dict, have: dict, prefix: str = "") -> list[tuple[str, object]]:
+    """(dotted path, upstream default) for every key the seed has and `have` lacks. A
+    missing key is reported whole, not its children; both dicts recurse."""
+    out = []
+    for key, value in seed.items():
+        path = f"{prefix}{key}"
+        if key not in have:
+            out.append((path, value))
+        elif isinstance(value, dict) and isinstance(have[key], dict):
+            out += missing_config_keys(value, have[key], f"{path}.")
+    return out
+
+
+def new_config_keys(target: Path, tokens: dict) -> list[dict]:
+    """The config keys this chiron ships that the vault's own aios.config.json lacks.
+
+    The config is seeded — yours once installed, never rewritten — so a key added upstream
+    reaches an existing vault only through a person. Listing them is what lets the agent
+    running an upgrade ask; until then each runs on its default.
+    """
+    try:
+        have = json.loads((target / "aiOS" / "aios.config.json").read_text(encoding="utf-8"))
+        seed = json.loads(render((CHIRON_ROOT / "seeds" / "aios.config.json")
+                                 .read_text(encoding="utf-8"), tokens))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(have, dict):
+        return []
+    return [{"key": path, "default": value,
+             "help": CONFIG_KEY_HELP.get(path) or CONFIG_KEY_HELP.get(path.split(".")[0], "")}
+            for path, value in missing_config_keys(seed, have)]
+
+
 def tracker_hint(target: Path) -> dict:
     """What the repo's `origin` suggests for `--tracker`, or {} when it suggests nothing.
 
@@ -828,7 +897,8 @@ def detect_mode(target: Path, vault_prefix: str, manifest: dict) -> str:
     return "verify"
 
 
-def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool) -> int:
+def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool,
+           new_keys: list[dict] = ()) -> int:
     order = ["move", "blocked", "add", "update", "merge", "chmod", "conflict", "review",
              "retire", "keep"]
     groups = {k: [a for a in actions if a["action"] == k] for k in order}
@@ -872,7 +942,15 @@ def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool
             print(f"  {a['dest']}{note}")
         print()
 
-    if not actions and not migrations:
+    if new_keys:
+        print(f"CONFIG    (new upstream — not in your aiOS/aios.config.json; the default "
+              f"applies until you set it) — {len(new_keys)}")
+        for k in new_keys:
+            note = f"  — {k['help']}" if k["help"] else ""
+            print(f"  {k['key']} = {json.dumps(k['default'])}{note}")
+        print("  Ask the user for each, then add it to aiOS/aios.config.json.\n")
+
+    if not actions and not migrations and not new_keys:
         print("Nothing to do — this vault matches chiron " + version() + ".")
 
     needs_human = groups["conflict"] or groups["review"] or groups["keep"] or groups["blocked"]
@@ -892,6 +970,8 @@ def main() -> int:
     ap.add_argument("--roles", default="", help="comma-separated; empty means solo")
     ap.add_argument("--briefing-note", default=None, help="basename of the briefing note")
     ap.add_argument("--wiki-skill", default="vault-wiki-sync")
+    ap.add_argument("--base-branch", default=None,
+                    help="the branch work merges into (default: what origin/HEAD names)")
     ap.add_argument("--module", action="append", default=[], metavar="NAME",
                     help="opt into an optional module (repeatable); kept on upgrade. "
                          "Available: " + ", ".join(available_modules()))
@@ -959,6 +1039,8 @@ def main() -> int:
         "VAULT_DIR_NAME": vault_prefix.rstrip("/") or "docs",
         "BRIEFING_NOTE": briefing,
         "WIKI_SKILL": args.wiki_skill or stored.get("WIKI_SKILL", "vault-wiki-sync"),
+        "BASE_BRANCH": (args.base_branch or stored.get("BASE_BRANCH")
+                        or default_base_branch(target)),
         "VAULT_AT_REPO_ROOT": "true" if vault_prefix == "" else "false",
         "date": str(date.today()),
     }
@@ -1015,6 +1097,7 @@ def main() -> int:
                    for a in actions]
 
     shown = pending_migrations(target, vault_prefix, migrations, actions)
+    new_keys = new_config_keys(target, tokens)
 
     # Not on verify: a current install has already had this choice put to it once.
     found = tracker_hint(target) if not tracker and mode != "verify" else {}
@@ -1042,7 +1125,7 @@ def main() -> int:
                           "trackerHintVia": via,
                           "trackerHintConfig": tracker_config(found) if via == "config" else "",
                           "vaultRoot": vault_prefix.rstrip("/") or ".",
-                          "tokens": tokens, "migrations": shown,
+                          "tokens": tokens, "migrations": shown, "newConfigKeys": new_keys,
                           "actions": actions}, indent=2))
         return 1 if any(a["action"] in ("conflict", "review", "keep", "blocked")
                         for a in actions) else 0
@@ -1051,7 +1134,7 @@ def main() -> int:
     # seeds into the destination, re-key the manifest and stamp the new version — after
     # which the migration, and its after-upgrade note, never runs again.
     if args.apply and any(a["action"] == "blocked" for a in actions):
-        report(mode, actions, shown, applied=False)
+        report(mode, actions, shown, applied=False, new_keys=new_keys)
         print("✗ nothing written: a directory move is BLOCKED. Merge the two directories "
               "named above, then run --apply again.")
         return 1
@@ -1070,13 +1153,13 @@ def main() -> int:
             legacy = target / cand / MANIFEST_REL           # reads a stale layout as current
             if legacy != mpath:
                 legacy.unlink(missing_ok=True)
-        rc = report(mode, actions, shown, applied=True)
+        rc = report(mode, actions, shown, applied=True, new_keys=new_keys)
         print(f"✓ manifest written: {mpath.relative_to(target)}")
         if hint_text:
             print(hint_text)
         return rc
 
-    rc = report(mode, actions, shown, applied=False)
+    rc = report(mode, actions, shown, applied=False, new_keys=new_keys)
     if hint_text:
         print(hint_text)
     return rc
