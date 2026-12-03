@@ -41,6 +41,10 @@ import re
 GRAPH_OPEN = '<!-- wayfinder:graph -->'
 GRAPH_CLOSE = '<!-- /wayfinder:graph -->'
 GRAPH_HEADING = '## Task flow'
+
+
+class GraphError(ValueError):
+    """A note whose graph block cannot be found safely; nothing was written."""
 ANCHOR = '## Decisions so far'
 
 # glyph, legend wording — iteration order is the legend's order
@@ -228,7 +232,13 @@ def render(model: dict) -> str:
 
 
 def _markers(text: str) -> tuple[int, int] | None:
-    """(start of the open marker's line, end of the close marker's line), or None."""
+    """(start of the open marker's line, end of the close marker's line, before its
+    newline), or None when there is no open marker.
+
+    An open marker with no close after it raises: appending a block there would pair the
+    stray marker with the new close, and the next run would replace — delete — every line
+    between them.
+    """
     def alone(marker: str, line: str) -> bool:
         return line.lstrip(' \t>').rstrip() == marker
     pos, in_fence, start = 0, False, None
@@ -240,6 +250,10 @@ def _markers(text: str) -> tuple[int, int] | None:
         elif not in_fence and start is not None and alone(GRAPH_CLOSE, line):
             return start, pos + len(line.rstrip('\r\n'))
         pos += len(line)
+    if start is not None:
+        line_no = text.count('\n', 0, start) + 1
+        raise GraphError(f'line {line_no} opens a graph block ({GRAPH_OPEN}) that never closes '
+                         f'— add {GRAPH_CLOSE} after it, or remove it, and run again')
     return None
 
 

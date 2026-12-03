@@ -231,6 +231,26 @@ class Write(unittest.TestCase):
         self.assertNotIn('OLD', out)
         self.assertIn('tail', out)
 
+    def test_a_close_marker_alone_before_the_block_changes_nothing_twice(self):
+        # Ordering and the end offset: a close on its own line ahead of the block is not
+        # the block's close, and the text right after the block stays byte for byte. A
+        # second run with the same graph must leave the file unchanged (#25 QA).
+        text = (f'# T\n\n{wg.GRAPH_CLOSE}\n\nprose\n\n'
+                f'{wg.GRAPH_OPEN}\nOLD\n{wg.GRAPH_CLOSE}\ntail right after\n')
+        path = self.note(text)
+        wg.write(path, 'NEW')
+        once = path.read_text()
+        self.assertEqual(once, text.replace('OLD', 'NEW'))
+        wg.write(path, 'NEW')
+        self.assertEqual(path.read_text(), once)
+
+    def test_an_open_marker_that_never_closes_is_refused_and_nothing_written(self):
+        text = f'{wg.GRAPH_OPEN}\nprose A\n\n## Task flow\n\nprose B\n\n## Next\n'
+        path = self.note(text)
+        with self.assertRaisesRegex(wg.GraphError, 'line 1 opens a graph block'):
+            wg.write(path, 'NEW')
+        self.assertEqual(path.read_text(), text)
+
     def test_markers_indented_or_with_trailing_space_are_still_the_block(self):
         for open_, close in ((f'  {wg.GRAPH_OPEN}', f'  {wg.GRAPH_CLOSE}'),
                              (f'{wg.GRAPH_OPEN} ', f'{wg.GRAPH_CLOSE}\t')):

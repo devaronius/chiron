@@ -435,7 +435,11 @@ def render_flow(items, effort: str, write: bool, source: Path) -> tuple[int, str
     block = graph.render(flow_model(items, effort, {}))
     if not write:
         return 0, block
-    return 0, f"{note.relative_to(source).as_posix()}: {graph.write(note, block)}"
+    try:
+        done = graph.write(note, block)
+    except graph.GraphError as exc:
+        return 1, f"{note.relative_to(source).as_posix()}: nothing written — {exc}"
+    return 0, f"{note.relative_to(source).as_posix()}: {done}"
 
 
 def render_frontier(items, effort: str, today: dt.date, as_json: bool, *,

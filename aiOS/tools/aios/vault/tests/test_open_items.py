@@ -2136,6 +2136,14 @@ class TestFlowFlag(unittest.TestCase):
         code, _ = self.run_main('--flow', 'onbaording', '--write')
         self.assertEqual(code, 1)
 
+    def test_a_block_that_never_closes_is_refused_not_spliced(self):
+        broken = self.NOTE.replace('## Task flow', '<!-- wayfinder:graph -->\n## Task flow')
+        self.note.write_text(broken, encoding='utf-8')
+        code, out = self.run_main('--flow', 'onboarding', '--write')
+        self.assertEqual(code, 1)
+        self.assertIn('nothing written', out)
+        self.assertEqual(self.note.read_text(encoding='utf-8'), broken)
+
     def test_a_claim_never_reaches_the_committed_note(self):
         # Claims are machine-local and expire tonight: the panel shows them, the note
         # must not. The mock above returns no claims, so this one returns one.
