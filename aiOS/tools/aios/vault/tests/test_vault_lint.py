@@ -1,12 +1,15 @@
-"""vault-lint's folder rules: [INBOX-LINK] (filed notes must not depend on `+/` inbox
-notes) and [DOC-KIND] (atlas/documents/ notes must declare one of four kinds).
+"""vault-lint's checks: the folder rules ([INBOX-LINK], [DOC-KIND], [CONCEPT-KIND],
+[RESEARCH-AUTHOR], [DAY-CITE]), the shipped-effort window (RETIRE), the agent lane
+([AGENT-LANE]) and how the report lists and counts what they find.
 
 Notes are built as plain dicts in the shape `vault_lib.load_notes` returns, so nothing
 here reads the real vault — the check is a pure function over the note list.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
+import io
 import pathlib
 import sys
 import tempfile
@@ -38,8 +41,8 @@ def empty_vault(case: unittest.TestCase) -> Vault:
 
 
 class TestAgentLane(unittest.TestCase):
-    """49960: an agent-assigned item the queue can never work fails the lint, at raise or
-    merge time, instead of skipping silently every weekday at 08:30."""
+    """An agent-assigned item the queue can never work fails the lint, at raise or merge
+    time, instead of being skipped silently at every scheduled run of the queue."""
 
     def skip(self, reason, fix='person', src='atlas/x.md', desc='Do the thing'):
         return {'desc': desc, 'src': src, 'reason': reason, 'fix': fix}
@@ -60,8 +63,16 @@ class TestAgentLane(unittest.TestCase):
         issues = lint._agent_lane_issues([self.skip('x', desc='word ' * 100)])
         self.assertLess(len(issues[0]), 250)
 
-    def test_a_lane_that_cannot_be_read_fails_instead_of_passing_silently(self):
-        issues = lint.check_agent_lane(empty_vault(self).aios_dir)
+    def test_without_a_queue_selector_there_is_no_lane_to_check(self):
+        # chiron ships no agent queue: no selector installed is no issue and no error line.
+        self.assertEqual(lint.check_agent_lane(empty_vault(self).aios_dir), [])
+
+    def test_with_a_selector_a_lane_that_cannot_be_read_fails_instead_of_passing_silently(self):
+        aios = empty_vault(self).aios_dir
+        local = aios / 'tools' / 'vault' / 'local'
+        local.mkdir(parents=True)
+        (local / 'queue-select.py').write_text('print("{}")')  # no open-items.py beside it
+        issues = lint.check_agent_lane(aios)
         self.assertEqual(len(issues), 1)
         self.assertTrue(issues[0].startswith('[AGENT-LANE] cannot check'))
 
@@ -93,11 +104,17 @@ class TestAgentLaneRunner(unittest.TestCase):
 
 
 class TestAgentLaneAgainstTheRealSelection(unittest.TestCase):
-    """QA on !44945: the lint reads no board, so a `blocked-by::` ticket never reads as done
-    and the queue skips the item at "waits on" before it reaches the ticket gate. The real
-    queue-select.py is run here, because a stub cannot have that defect."""
+    """The lint reads no board, so a `blocked-by::` ticket never reads as done and the
+    queue would skip the item at "waits on" before it reaches the ticket gate. The
+    project's real queue-select.py is run here, because a stub cannot have that defect —
+    so these run only where a project has installed one; chiron ships none."""
 
     LOCAL = pathlib.Path(__file__).resolve().parents[3] / 'vault' / 'local'
+
+    def setUp(self):
+        if not (self.LOCAL / 'queue-select.py').is_file():
+            self.skipTest('no queue selector installed at aiOS/tools/vault/local/queue-select.py'
+                          ' (chiron ships no agent queue)')
 
     def aios_with_lane(self, items):
         aios = empty_vault(self).aios_dir
@@ -124,7 +141,7 @@ class TestAgentLaneAgainstTheRealSelection(unittest.TestCase):
         self.assertEqual(len(lint.check_agent_lane(aios)), 1)
 
     def test_a_blocked_by_ticket_does_not_hide_a_missing_ticket(self):
-        aios = self.aios_with_lane([self.item(blocked_by=['49999'])])
+        aios = self.aios_with_lane([self.item(blocked_by=['999'])])
         issues = lint.check_agent_lane(aios)
         self.assertEqual(len(issues), 1)
         self.assertIn('needs a ticket first', issues[0])
@@ -135,7 +152,7 @@ class TestAgentLaneAgainstTheRealSelection(unittest.TestCase):
 
 
 class TestAgentLaneIsWiredIntoRunChecks(unittest.TestCase):
-    """Deleting the call from `run_checks` left the suite green (QA on !44945)."""
+    """Deleting the call from `run_checks` once left the suite green."""
 
     def test_run_checks_includes_the_agent_lane_when_subprocess_checks_are_on(self):
         vault = empty_vault(self)
@@ -213,13 +230,13 @@ class TestInboxLinks(unittest.TestCase):
 class TestDayCitations(unittest.TestCase):
     """[DAY-CITE]: day notes are optional scratch, so nothing durable may cite one.
 
-    In MobileApp, concept notes cited day notes by bare date and every sprint merge that
-    deleted those days broke the citations across the vault. See [[sprint_note]].
+    Where concept notes cited day notes by bare date, every sprint merge that deleted
+    those days broke the citations across the vault. See [[sprint_note]].
     """
 
     def test_a_bare_date_in_sources_is_flagged(self):
         issues = lint.check_day_citations([
-            note('atlas/concepts/dock.md', sources=['dock_cubit.dart', '2026-07-24']),
+            note('atlas/concepts/dock.md', sources=['dock_controller.py', '2026-07-24']),
         ])
         self.assertEqual(len(issues), 1)
         self.assertIn('[DAY-CITE]', issues[0])
@@ -259,10 +276,19 @@ class TestDayCitations(unittest.TestCase):
             note('atlas/concepts/dock.md', sources=['docs/vault/calendar/meetings/2026-07-24.md']),
         ]), [])
 
-    def test_mobileapp_history_is_exempt(self):
-        self.assertEqual(lint.check_day_citations([
-            note('atlas/concepts/dock.md', sources=['MobileApp: calendar/days/2026-07-24.md']),
-        ]), [])
+    def test_another_vaults_history_is_exempt(self):
+        for source in ('Legacy: calendar/days/2026-07-24.md', 'Legacy:calendar/days/2026-07-24.md'):
+            with self.subTest(source=source):
+                self.assertEqual(lint.check_day_citations([
+                    note('atlas/concepts/dock.md', sources=[source]),
+                ]), [])
+
+    def test_a_url_is_not_another_vault(self):
+        issues = lint.check_day_citations([
+            note('atlas/concepts/dock.md',
+                 sources=['https://git.example.test/notes/calendar/days/2026-07-24.md']),
+        ])
+        self.assertEqual(len(issues), 1)
 
     def test_a_dated_session_is_not_a_day_citation(self):
         self.assertEqual(lint.check_day_citations([
@@ -360,6 +386,33 @@ class TestConceptKinds(unittest.TestCase):
     def test_open_item_is_exempt_as_a_framework_root_note(self):
         self.assertEqual(lint.check_note_kinds([note('atlas/concepts/open_item.md')]), [])
 
+
+
+class TestEveryBlockingTagIsListedAndCounted(unittest.TestCase):
+    """A [RESEARCH-AUTHOR] issue once failed the run (exit 1) while the report listed
+    nothing and the summary said `clean`: the tag was missing from both lists."""
+
+    def run_main(self, issues):
+        out = io.StringIO()
+        vault = empty_vault(self)
+        with mock.patch.object(Vault, 'load_notes', return_value=[note('a.md')]), \
+                mock.patch.object(lint, 'run_checks', return_value=issues), \
+                contextlib.redirect_stdout(out):
+            code = lint.main([], vault=vault)
+        return code, out.getvalue()
+
+    def test_each_blocking_tag_is_printed_and_summarised(self):
+        for tag in lint.BLOCKING:
+            with self.subTest(tag=tag):
+                code, out = self.run_main([f'[{tag}] x.md: something'])
+                self.assertEqual(code, 1)
+                self.assertIn(f'[{tag}] x.md: something', out)
+                self.assertIn('ISSUES FOUND', out)
+
+    def test_every_check_in_the_default_run_has_a_blocking_tag(self):
+        import re
+        tags = set(re.findall(r"\[([A-Z-]+)\]", pathlib.Path(lint.__file__).read_text()))
+        self.assertLessEqual(tags - {'INFO'} - set(lint.BLOCKING), set())
 
 
 class TestRetireDue(unittest.TestCase):

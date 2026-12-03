@@ -13,14 +13,18 @@ Runs structural checks over vault/ and reports issues:
   [RESEARCH-AUTHOR] — a calendar/research/ note has no `author:`, or an empty one
   [DAY-CITE] — a note outside calendar/days/ cites a day note (see vault-map)
   [STALE]   — wiki is out of sync with the vault (delegates to wiki-sync)
+  [AGENT-LANE] — an agent-lane open item the project's queue selector would skip for a
+              reason only a person clears. Runs only where a selector is installed at
+              aiOS/tools/vault/local/queue-select.py; chiron ships none, so without one
+              there is nothing to check and the check reports nothing.
   [INFO]    — informational: notes with no sources cited; shipped efforts due for a
               stub (RETIRE)
 
 Two things this checks that a naive linter gets wrong:
 
-  * Wikilinks resolve across ALL of docs/ and aiOS, not just vault/. The briefing
-    note sits at the docs/ root; a compiled note lives in wiki/; `[[vault-map]]` is an aiOS
-    map. Resolving against vault alone reported 61 broken links of which only ~14
+  * Wikilinks resolve across the WHOLE vault root and aiOS, not just vault/. The
+    briefing note sits at the vault root; a compiled note lives in wiki/; `[[vault-map]]`
+    is an aiOS map. Resolving against vault alone reported 61 broken links of which only ~14
     were real.
   * Required frontmatter is per note flavour. Raw API clippings under atlas/apis/
     carry title/source/created, not up/related/created.
@@ -146,9 +150,8 @@ def check_inbox_links(notes: list[dict]) -> list[str]:
 
     The inbox holds unfiled capture that moves out when processed, so a filed note
     depending on one depends on something about to move. Grouped by target like
-    [BROKEN]: filing one inbox note fixes every link to it. Found 2026-09-29, when 13
-    notes imported from MobileApp's atlas/documents/ had landed in `+/` and six were
-    still linked from filed notes.
+    [BROKEN]: filing one inbox note fixes every link to it. Found when a bulk import
+    left thirteen notes in `+/` and six of them were already linked from filed notes.
     """
     inbox = {n["basename"]: n["path"] for n in notes if n["path"].startswith(INBOX_PREFIX)}
     by_target: dict[str, list[str]] = {}
@@ -196,15 +199,20 @@ def check_note_kinds(notes: list[dict]) -> list[str]:
 # Any prefix may lead to `calendar/days/` (sources are often repo-relative), but a dated
 # note in another folder, such as `calendar/meetings/`, is not a day note.
 DAY_NAME_RE = re.compile(r"^(?:(?:.*/)?calendar/days/|days/)?(\d{4}-\d{2}-\d{2})(?:\.md)?$")
+# `Other: calendar/days/…` cites a note in another vault by that vault's name: history
+# from where the note came from, not a link into this vault's days. A URL scheme
+# (`https://`) is not a vault name.
+OTHER_VAULT_RE = re.compile(r"^[A-Za-z][\w.-]*:(?!//)")
 
 
 def check_day_citations(notes: list[dict]) -> list[str]:
     """Notes outside `calendar/days/` that cite a day note — by wikilink, or a bare date or path in `sources:` or `related:`.
 
-    Day notes are optional scratch since 2026-10-22: the sprint note is built from durable
-    records, so a missing or deleted day must cost nothing. In MobileApp, concept notes
-    cited days by bare date and every sprint merge that deleted them broke the citations.
-    `MobileApp:`-prefixed sources point into the other vault and are history, not links.
+    Day notes are optional scratch: the sprint note is built from durable records, so a
+    missing or deleted day must cost nothing. Where concept notes cited days by bare date,
+    every sprint merge that deleted those days broke the citations. A source prefixed with
+    another vault's name (`Other: calendar/days/…`) points into that vault and is history,
+    not a link.
     """
     issues = []
     for n in notes:
@@ -218,7 +226,7 @@ def check_day_citations(notes: list[dict]) -> list[str]:
         cited = [n["frontmatter"].get(key) or [] for key in ("sources", "related")]
         for item in [x for c in cited for x in ([c] if isinstance(c, str) else c)]:
             text = str(item).strip()
-            if text.startswith("MobileApp:"):
+            if OTHER_VAULT_RE.match(text):
                 continue
             link = WIKILINK_RE.fullmatch(text)
             m = DAY_NAME_RE.match(link.group(1).strip() if link else text)
@@ -227,7 +235,7 @@ def check_day_citations(notes: list[dict]) -> list[str]:
         if dates:
             issues.append(
                 f"[DAY-CITE] {n['path']}: cites day note(s) {', '.join(sorted(dates))} — "
-                "cite the commit, PR, work item, effort or sprint note instead"
+                "cite the commit, PR, ticket, effort or sprint note instead"
             )
     return issues
 
@@ -286,31 +294,43 @@ def check_wiki_sync(aios_dir: Path) -> list[str]:
     return issues
 
 
+QUEUE_SELECT = Path("tools") / "vault" / "local" / "queue-select.py"
+
+
 def _agent_lane_issues(skipped: list[dict]) -> list[str]:
     """One issue per agent-lane item the queue skips for a reason only a person clears
-    (queue-select marks them `fix: "person"`)."""
+    (the selector marks them `fix: "person"`)."""
     return [f"[AGENT-LANE] {i['desc'][:80].rstrip()} [{i['src']}] — {i['reason']}"
             for i in skipped if i.get("fix") == "person"]
 
 
 def check_agent_lane(aios_dir: Path) -> list[str]:
     """Run the queue's own selection over the agent lane, so an item it can never work
-    fails here, at raise or merge time, not at 08:30 the next weekday (49960). Board facts
-    are not read: only skips that need no board are a person's to fix."""
+    fails here, at raise or merge time, not silently at the queue's next scheduled run.
+    Board facts are not read: only skips that need no board are a person's to fix.
+
+    The selection is the project's own: this uses a queue selector when one is installed
+    at `aiOS/tools/vault/local/queue-select.py` (it reads the lane as JSON on stdin and
+    prints `{"skipped": [...]}`). chiron ships no agent queue, so where no selector is
+    installed there is no lane to check: no issue, and no error line. Once one is
+    installed, a lane that cannot be read fails rather than passing silently.
+    """
     tools = aios_dir / "tools" / "vault"
     config = aios_dir / "aios.config.json"
+    if not (aios_dir / QUEUE_SELECT).is_file():
+        return []
     try:
         lane = subprocess.run(
             [sys.executable, str(tools / "open-items.py"), "--lane", "agent", "--all", "--json"],
             capture_output=True, text=True, timeout=60, check=True)
         # The lint reads no board, so a `blocked-by::` ticket would read as "state unknown"
         # and the queue would skip the item at "waits on" before its ticket gate: a
-        # ticketless item with a blocker would pass the lint for ever (QA on !44945).
+        # ticketless item with a blocker would pass the lint for ever.
         payload = json.loads(lane.stdout)
         for item in payload["items"]:
             item["blocked_by"] = []
         picked = subprocess.run(
-            [sys.executable, str(tools / "local" / "queue-select.py"), str(config)],
+            [sys.executable, str(aios_dir / QUEUE_SELECT), str(config)],
             input=json.dumps(payload), capture_output=True, text=True, timeout=60, check=True)
         skipped = json.loads(picked.stdout)["skipped"]
     except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
@@ -400,6 +420,12 @@ def run_checks(notes: list[dict], vault: Vault, with_wiki: bool = True) -> list[
     return issues
 
 
+# The blocking tags, in report order. One list, so a new check cannot be counted in the
+# exit code yet missing from the listing and the summary (as RESEARCH-AUTHOR once was).
+BLOCKING = ("FATAL", "BROKEN", "ORPHAN", "INBOX-LINK", "DOC-KIND", "CONCEPT-KIND",
+            "RESEARCH-AUTHOR", "DAY-CITE", "EMPTY", "DUPE", "STALE", "AGENT-LANE")
+
+
 # ── Coverage stats ─────────────────────────────────────────────
 
 def print_categories(notes: list[dict]):
@@ -420,14 +446,15 @@ def print_categories(notes: list[dict]):
 def print_summary(issues: list[str], notes: list[dict]):
     counts = {
         p: sum(1 for i in issues if i.startswith(f"[{p}]"))
-        for p in ("FATAL", "BROKEN", "ORPHAN", "INBOX-LINK", "DOC-KIND", "CONCEPT-KIND", "DAY-CITE", "EMPTY", "DUPE", "STALE", "AGENT-LANE", "INFO")
+        for p in (*BLOCKING, "INFO")
     }
     parts = [
         f"{counts[k]} {label}"
         for k, label in (
             ("FATAL", "fatal"), ("BROKEN", "broken links"), ("ORPHAN", "orphans"),
             ("INBOX-LINK", "inbox links"), ("DOC-KIND", "document kinds"),
-            ("CONCEPT-KIND", "concept kinds"), ("DAY-CITE", "day citations"),
+            ("CONCEPT-KIND", "concept kinds"), ("RESEARCH-AUTHOR", "research authors"),
+            ("DAY-CITE", "day citations"),
             ("EMPTY", "empty"), ("DUPE", "duplicates"), ("STALE", "stale wiki"),
             ("AGENT-LANE", "agent-lane items"),
         )
@@ -498,7 +525,7 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     has_issues = any(not i.startswith("[INFO]") for i in issues)
 
     if not args.quiet:
-        for prefix in ("FATAL", "BROKEN", "ORPHAN", "INBOX-LINK", "DOC-KIND", "CONCEPT-KIND", "DAY-CITE", "EMPTY", "DUPE", "STALE", "AGENT-LANE"):
+        for prefix in BLOCKING:
             items = [i for i in issues if i.startswith(f"[{prefix}]")]
             if items:
                 print(f"  {prefix} ({len(items)})")
@@ -521,3 +548,6 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
 
     return 1 if has_issues else 0
 
+
+if __name__ == "__main__":
+    raise SystemExit(main())
