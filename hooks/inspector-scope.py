@@ -47,10 +47,16 @@ record of every worktree whose folder is missing, the author's included. A line 
 adds a worktree does nothing else that writes: the checkout can plant a committed
 symlink where a later write on the same line lands, after the hook judged it.
 
-On the toolchain (`agents.inspector.buildCommands`): it writes where it runs. In the
-scratchpad it runs only in a worktree git registered whose committed links, and the
-links at its top, all stay in the scratchpad; `-C`, `--directory`, `--prefix` and the
-like are refused so it runs where the hook looked. Temp files: `mktemp` and every
+On the toolchain (`agents.inspector.buildCommands`): a build tool runs code — the
+branch's build scripts, `npm install`'s lifecycle hooks, a Makefile — so listing one
+there grants the inspector that execution, as running a test suite always has. What the
+hook adds is *where* it starts: in this repository or a worktree git registered, never
+another folder; in the scratchpad only in such a worktree whose committed links, and the
+links at its top, all stay in the scratchpad. It refuses the common options that point a
+tool elsewhere (`-C`, `--directory`, `--prefix`, … abbreviated or in a short-flag
+cluster), but it cannot know every tool's options (`make -f`, `go build -o`, `npm exec`),
+so this is a guard on the obvious routes, not a sandbox: list only tools you would let
+the inspector run. Temp files: `mktemp` and every
 `NAME=value` (`TMPDIR=` included) stay refused outright, so nothing is created in the
 system temp dir by a command the hook allowed.
 
@@ -94,7 +100,20 @@ def _config() -> dict:
         return {}
 
 
-_AGENTS = (_config().get('agents') or {}).get(AGENT) or {}
+def _section(config) -> dict:
+    """`agents.inspector`, or {} when any level of it is not an object. Read at import,
+    before `main` can refuse on a crash — a malformed config must not exit 1, which lets
+    the call run."""
+    agents = config.get('agents') if isinstance(config, dict) else None
+    section = agents.get(AGENT) if isinstance(agents, dict) else None
+    return section if isinstance(section, dict) else {}
+
+
+def _names(value) -> tuple[str, ...]:
+    return tuple(v for v in value if isinstance(v, str)) if isinstance(value, list) else ()
+
+
+_AGENTS = _section(_config())
 
 # Read-only shell. Nothing here writes to the repo, the remote, or the board — and
 # the heads that *can* run a program or write a file through some flag (`sort`, `uniq`,
@@ -123,7 +142,7 @@ SED_PRINT = re.compile(r'^(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?p$')
 #: default: a framework cannot know a project's build tool, and guessing one grants a
 #: shell head nobody asked for. With none configured the Inspector can still read the
 #: diff and run the aiOS suites; it reports that it could not run the project's own.
-BUILD_HEADS = set(_AGENTS.get('buildCommands') or ())
+BUILD_HEADS = set(_names(_AGENTS.get('buildCommands')))
 
 # git subcommands that only read, plus `worktree` — which is how a PR branch gets
 # reviewed without touching the checkout a human is working in. `checkout` and
@@ -166,7 +185,7 @@ GIT_WORKTREE_OK = {'add', 'list', 'remove'}
 # `aiOS/tools/inspector/pr.py`, or one the project wrote. Its verb list is what keeps the
 # sign-off with the human. With none configured, mode 2 (review a pull request) is
 # simply unavailable and the runbook says so.
-SCRIPTS = tuple(_AGENTS.get('scripts') or ())
+SCRIPTS = _names(_AGENTS.get('scripts'))
 # The vault reporters. Without these a review of a docs change cannot reproduce the
 # one class of evidence such a PR actually carries — lint state, wiki drift, whether
 # a note is capture-ready — so the Inspector is left restating the author's own
@@ -511,14 +530,33 @@ def _abbreviates(word: str, refused: tuple[str, ...]) -> str | None:
     return None
 
 
+def _git_globals(words: list[str]) -> list[str]:
+    """The words before git's subcommand: its global options and their values."""
+    out, skip = [], False
+    for word in words[1:]:
+        if skip:
+            skip = False
+        elif word in GIT_VALUE_OPTIONS:
+            skip = True
+        elif not word.startswith('-'):
+            break
+        out.append(word)
+    return out
+
+
 def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
     # The repository git opens must be one git registered — never a directory the
     # agent could have filled with a `config` of its own (a bare repository needs no
     # `.git`), so this checks identity rather than looking for `.git` in a path.
     # git changes into each `-C` in turn the way the OS does, following a symlink before
     # the `..` after it — so `<root>/link/..` is judged where git really opens (#23).
+    #
+    # Only a `-C` *before* the subcommand moves git. After it, `-C` is the verb's own flag
+    # (`diff -C`, `log -C`, `blame -C`: find copies) and the next word is a path or a ref.
+    # Reading it as a directory judged a folder git never opened, and skipped that word's
+    # option check, so `diff -C --output=<file>` wrote outside the scratchpad (#26 QA).
     where, previous = cwd, None
-    for word in words[1:]:
+    for word in _git_globals(words):
         if previous == '-C':
             where = _land(word, where)
         previous = word
@@ -531,7 +569,7 @@ def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
     for word in words[1:]:
         if skip:
             skip = False
-        elif word in GIT_VALUE_OPTIONS:
+        elif word in GIT_VALUE_OPTIONS and not subs:
             skip = True
         elif _abbreviates(word, GIT_REFUSED_OPTIONS):
             return (f'`{word.split("=", 1)[0]}` makes git run a program or write a file '
@@ -814,9 +852,17 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
     the worktree is judged, plus every link at the top of the folder and of the worktree.
     In place on the author's tree the toolchain was always allowed to write; that holds.
     """
+    if not in_review_tree('.', where):
+        return (f'Run `{words[0]}` in this repository or a worktree git registered for it '
+                '(`git worktree list`) — anywhere else it builds and runs code the hook '
+                'never looked at.')
+    longs = tuple(o for o in BUILD_ELSEWHERE if o.startswith('--'))
     for word in words[1:]:
         name = word.split('=', 1)[0]
-        if name in BUILD_ELSEWHERE or (word.startswith('-C') and not word.startswith('--')):
+        # `-C`, `-Cdir`, and a short-flag cluster carrying it (`-sC dir`).
+        clustered = (word.startswith('-') and not word.startswith('--')
+                     and 'C' in word.split('=', 1)[0][1:])
+        if name in BUILD_ELSEWHERE or clustered or _abbreviates(word, longs):
             return (f'`{word}` points `{words[0]}` at a folder other than the one the hook '
                     f'checked. Run it as `cd <folder> && {words[0]} …`.')
     return refuse_linked_output(where)

@@ -79,7 +79,7 @@ def basis_warning(client, report: dict) -> str | None:
     can check, which discredits the whole report. A warning, not a refusal: correcting the
     ticket and then posting is a normal, deliberate sequence, and a human runs `sync`.
     """
-    ticket, seen = report.get('ticket'), report.get('basis_fingerprint')
+    ticket, seen = str(report.get('ticket') or '').lstrip('#'), report.get('basis_fingerprint')
     if not ticket:
         return None
     if not seen:

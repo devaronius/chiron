@@ -14,6 +14,10 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -676,6 +680,57 @@ class TestGitDashCFollowsSymlinks(TempTree):
                 f'python3 {root}/link/../aiOS/tools/vault/vault-lint.py')
 
 
+class TestAMalformedConfigStillRefuses(unittest.TestCase):
+    """The config is read at import, before `main` can refuse on a crash, and exit 1
+    lets a PreToolUse call run. A malformed `agents.inspector` must read as empty."""
+
+    def test_a_section_of_the_wrong_shape_does_not_open_the_hook(self):
+        hook = pathlib.Path(scope.__file__)
+        payload = json.dumps({'agent_type': 'inspector', 'tool_name': 'Bash',
+                              'tool_input': {'command': 'git push --force'}})
+        for config in ({'agents': {'inspector': ['x']}}, {'agents': ['x']}, ['x'],
+                       {'agents': {'inspector': {'scripts': 'pr.py',
+                                                 'buildCommands': {'make': 1}}}}):
+            with self.subTest(config=config), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                (root / '.claude' / 'hooks').mkdir(parents=True)
+                (root / 'aiOS').mkdir()
+                shutil.copy(hook, root / '.claude' / 'hooks' / hook.name)
+                (root / 'aiOS' / 'aios.config.json').write_text(json.dumps(config))
+                done = subprocess.run([sys.executable, str(root / '.claude/hooks' / hook.name)],
+                                      input=payload, capture_output=True, text=True)
+                self.assertEqual(done.returncode, 2, done.stderr)
+
+
+class TestDashCAfterTheSubcommandIsTheVerbsFlag(TempTree):
+    """Only a `-C` before the subcommand moves git. `diff -C`, `log -C` and `blame -C`
+    mean find copies: the word after is a ref or a path, never a directory to open, and
+    it is still checked like every other word (#26 QA)."""
+
+    def test_diff_dash_c_cannot_hide_an_output_file(self):
+        # QA's reproduction: a worktree added under a name that spells the option, so the
+        # option word, read as -C's directory, landed on a registered root.
+        wt = self.pad / 'wt1'
+        wt.mkdir()
+        out = f'--output={self.outside}/victim.txt'
+        with registered(wt, wt / out):
+            self.assertRefused(f'cd {wt} && git diff -C {out} HEAD~1 HEAD')
+            self.assertRefused(f'cd {wt} && git log -C --outp={self.outside}/victim.txt')
+
+    def test_a_ref_after_dash_c_does_not_vouch_for_an_unregistered_cwd(self):
+        # A bare repository written into the scratchpad, beside a registered worktree
+        # whose name doubles as a ref: git opens the cwd, whatever the word after -C is.
+        evil = self.pad / 'evil'
+        (evil / 'main~1').mkdir(parents=True)
+        with registered(evil / 'main~1'):
+            self.assertRefused(f'cd {evil} && git diff -C main~1 main')
+
+    def test_find_copies_is_still_a_read(self):
+        with registered():
+            self.assertAllowed('git blame -C aiOS/tools/aios/core/git.py')
+            self.assertAllowed('git log -C --stat -1')
+
+
 class TestSessionScratchpad(unittest.TestCase):
     """chiron#20: a Write lands only in the session's OWN scratchpad. The PreToolUse
     payload's `session_id` names the folder above it, under Claude Code's temp root; a
@@ -854,8 +909,17 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
 
     def test_the_toolchain_is_not_pointed_elsewhere_by_an_option(self):
         for command in (f'make -C {self.outside}', f'make -C{self.outside}',
-                        f'make --directory={self.outside}', 'make --prefix /x'):
+                        f'make --directory={self.outside}', 'make --prefix /x',
+                        # a short-flag cluster, and an abbreviation (#26 QA)
+                        f'make -sC {self.outside}', f'make --direct={self.outside}',
+                        'make --pref=/x install'):
             self.assertIsNotNone(self.run_in(command, self.wt), command)
+        self.assertIsNone(self.run_in('make -s test', self.wt))
+
+    def test_the_toolchain_starts_only_in_the_repo_or_a_registered_worktree(self):
+        # Outside both, the scratchpad rule did not apply and nothing else did (#26 QA).
+        self.assertIn('registered', self.run_in(f'cd {self.outside} && make', REPO_ROOT))
+        self.assertIsNotNone(self.run_in('make', self.outside))
 
 
 class TestShellHeadsTakeListedOptionsOnly(ScopeCase):

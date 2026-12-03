@@ -16,10 +16,13 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   allowed there — lands only in the session's own scratchpad, found from the payload's
   `session_id` (with none, the old "any `scratchpad` folder" rule stays). Write targets,
   `git -C` and `worktree add/remove` are judged where symlinks land, not by spelling.
-  `git worktree prune` is refused and `remove` takes one scratchpad worktree. The
-  `buildCommands` toolchain runs only in a registered scratchpad worktree whose links stay
-  there. find, grep, rg, sort and uniq take only their reading options, `printf -v` is
-  refused, and a hook crash refuses the inspector's call instead of letting it run.
+  `git worktree prune` is refused and `remove` takes one scratchpad worktree. A
+  `buildCommands` tool starts only in the repository or a registered worktree — in the
+  scratchpad, one whose links stay there — and the common options that point it
+  elsewhere are refused; it still runs the branch's code, so list only tools you would
+  let the inspector run. A `-C` after git's subcommand (`diff -C`) is the verb's flag,
+  not a directory. find, grep, rg, sort and uniq take only their reading options, `printf -v` is
+  refused, and a hook crash, or a malformed `agents.inspector` config, refuses the inspector's call instead of letting it run.
   `contradiction-check.py` (`--json`, `--only`) joins the reporters, and `unittest
   discover` reaches the nested `aiOS/tools/aios/*/tests` suites.
 - **The inspector's `sync` reopens a finding the author marked fixed** while it still

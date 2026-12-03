@@ -441,6 +441,24 @@ class GivenAPassThatGainedATicket(unittest.TestCase):
                             core.identity('qa:5:lib/b.dart:bad-name'))
         self.assertEqual(core.identity('qa:summary:7'), 'qa:summary:7')
 
+    def test_WHEN_an_earlier_run_left_both_threads_THEN_one_is_the_thread_and_one_closes(self):
+        old = posted(finding(), ticket='', id='10')
+        new = posted(finding(), id='11')
+        for mine in ([old, new], [new, old]):
+            with self.subTest(order=[p.id for p in mine]):
+                plan = core.plan_sync(report(finding()), 7, LOGIN, mine,
+                                      anchor(commentable_lines(DIFF)), RULES)
+                self.assertEqual((plan.new, plan.edits, plan.reopen), ([], [], []))
+                self.assertEqual([(p.id, r.split(' `')[0]) for p, r in plan.stale],
+                                 [('10', core.SUPERSEDED)])
+
+    def test_WHEN_a_human_reopened_the_superseded_thread_THEN_it_is_not_closed_again(self):
+        reply = f'{core.SUPERSEDED} `old`.\n\n{core.signature(LOGIN)}'
+        old = posted(finding(), ticket='', id='10', replies=[reply])
+        plan = core.plan_sync(report(finding()), 7, LOGIN, [old, posted(finding())],
+                              anchor(commentable_lines(DIFF)), RULES)
+        self.assertEqual(plan.stale, [])
+
     def test_WHEN_the_finding_still_reproduces_THEN_its_thread_is_rewritten_not_duplicated(self):
         old = posted(finding(), ticket='')
         plan = core.plan_sync(report(finding()), 7, LOGIN, [old],
@@ -711,6 +729,10 @@ class GivenSync(unittest.TestCase):
 
     def test_WHEN_the_report_carries_no_fingerprint_THEN_it_says_so(self):
         self.assertIn('no `basis_fingerprint`', self.sync_with())
+
+    def test_WHEN_the_ticket_is_written_with_a_hash_THEN_it_is_still_read(self):
+        seen = cli.story(GitHub(run=cli_gh()), 5)['basis_fingerprint']
+        self.assertEqual(self.sync_with(ticket='#5', basis_fingerprint=seen), '')
 
     def test_WHEN_the_report_names_no_ticket_THEN_there_is_nothing_to_check(self):
         self.assertEqual(self.sync_with(ticket=''), '')

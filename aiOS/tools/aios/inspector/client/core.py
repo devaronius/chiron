@@ -147,6 +147,7 @@ GONE = 'No longer reproduces as of'
 NOTED = 'Now a note as of'
 BACK = 'Reproduces again as of'
 STILL = 'Still reproduces as of'
+SUPERSEDED = 'Superseded by the thread for the same finding as of'
 
 
 def last_action(post: 'Posted', login: str) -> str | None:
@@ -159,7 +160,7 @@ def last_action(post: 'Posted', login: str) -> str | None:
     for body in reversed(post.comments or []):
         if signature(login) not in body:
             continue
-        if body.startswith((GONE, NOTED)):
+        if body.startswith((GONE, NOTED, SUPERSEDED)):
             return 'closed'
         if body.startswith(BACK):
             return 'back'
@@ -206,8 +207,17 @@ def plan_sync(report: dict, pr: int | str, login: str, mine: list[Posted],
     rule's comment is resolved as it is posted.
     """
     plan = Plan()
-    existing = {identity(p.key): p for p in mine}
     ticket = str(report.get('ticket') or '')
+    # One post per identity. An earlier run may already have left two — one under the
+    # old ticket, one under the new — and the one under this run's key is the thread;
+    # any other is answered as superseded below, never left open with stale text.
+    groups: dict[str, list[Posted]] = {}
+    for p in mine:
+        groups.setdefault(identity(p.key), []).append(p)
+    existing = {
+        ident: next((p for p in group if p.key == f'qa:{ticket or "none"}:{ident[3:]}'),
+                    group[0])
+        for ident, group in groups.items()}
     live, unanchored = set(), []
     commit = report.get('commit') or 'the latest push'
     back = f'{BACK} `{commit}`.\n\n{signature(login)}'
@@ -253,9 +263,13 @@ def plan_sync(report: dict, pr: int | str, login: str, mine: list[Posted],
         else:
             unanchored.append(finding)
     gone = f'{GONE} `{commit}`.\n\n{signature(login)}'
+    superseded = f'{SUPERSEDED} `{commit}`.\n\n{signature(login)}'
     for post in mine:
-        if (post.anchored and identity(post.key) not in live and not post.resolved
-                and last_action(post, login) != 'closed'):
+        if not post.anchored or post.resolved or last_action(post, login) == 'closed':
+            continue
+        if existing[identity(post.key)] is not post:
+            plan.stale.append((post, superseded))
+        elif identity(post.key) not in live:
             plan.stale.append((post, gone))
     key = summary_key(pr)
     plan.summary = (existing.get(identity(key)), render_summary(report, key, login, unanchored))
