@@ -20,6 +20,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   wiki notes, the wiki's `updated:` check, the API METHOD-vs-clipping contradiction, and
   vault-lint's research-author, day-citation and agent-lane checks. `commit_rules` joins
   `aios/core`.
+- **`commit_rules`** checks Conventional Commits types with any scope; `commits.types` and
+  `commits.scope` narrow it.
 - **New config keys, neutral by default:** `baseBranch` (`main`; read as `origin/<it>`),
   `pathRoots` (`[]`), `calendar.cadence` (`["days", "briefings"]`), `clientOnlyMarkers`
   (`[]`), `agentDocs.commandsRetired` (`false`). `code.*` keys keep chiron's rule: unset
@@ -29,12 +31,14 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 - **The open-items ledger is `open-items.local.md`, gitignored**, without the Dataview
   block; the hand-written `open-items.md` holds the live view (seeded with #27). A new seed
-  adds `open-items.local.md` to the vault's `.gitignore`. `open-items.py --check` is gone.
+  adds `open-items.local.md` to the vault's `.gitignore` — merged by line into one that
+  exists, the repo's own lines kept. `open-items.py --check` is gone.
 - **A blocked open item goes to its assignee**, or to `assignees.self` when the agent or
   nobody holds it — no longer always to the human. With no `assignees.people`, the lane is
   the owner's.
 - `verify-claims` waits up to 180 s by default (was 25 s; `--timeout`), and wiki-sync
-  ignores a frontmatter `updated:` bump when hashing sources.
+  ignores a frontmatter `updated:` bump when hashing sources (a 3.x baseline still reads as
+  in sync until the next `--update`).
 - **The pre-package tests retire** (migration 4.0.0): their cases moved to
   `aiOS/tools/aios/vault/tests/`. `vault_lib`'s module-level names (`SOURCE_DIR`, `CONFIG`,
   …) still resolve, so `local/` scripts and `archive-lint.py` run unchanged.
