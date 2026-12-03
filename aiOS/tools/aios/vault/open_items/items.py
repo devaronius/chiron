@@ -463,7 +463,15 @@ def sort_key(it: Item, today: dt.date, *, self_handle: str, me: str | None = Non
 def why_ripe(it: Item, today: dt.date, *, self_handle: str, me: str | None = None) -> str:
     """The one-line reason a disposition is owed — what you answer against."""
     if lane_of(it, self_handle=self_handle, me=me) == "unrouted":
-        return "unrouted — needs an assignee"
+        if it.status != "blocked":
+            return "unrouted — needs an assignee"
+        # Blocked with nobody to hand it to: say so, and keep the date it is late against.
+        when = _due_text(it, today)
+        return "blocked, no owner configured" + (f" — {when}" if when else "")
+    return _due_text(it, today)
+
+
+def _due_text(it: Item, today: dt.date) -> str:
     if it.due_malformed():
         return f"unreadable due date (`{it.due}`) — fix it"
     due = it.due_date()

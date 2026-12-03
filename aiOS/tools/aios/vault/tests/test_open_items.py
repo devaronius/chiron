@@ -114,6 +114,13 @@ class TestLaneOf(unittest.TestCase):
                 self.assertEqual(oi.lane_of(blocked, self_handle=''), 'unrouted')
                 self.assertTrue(oi.is_ripe(blocked, TODAY, self_handle=''))
 
+    def test_an_unowned_blocked_item_says_why_and_keeps_its_date(self):
+        late = item(assignee='agent', status='blocked', due='2026-09-28')
+        self.assertEqual(oi.why_ripe(late, TODAY, self_handle=''),
+                         'blocked, no owner configured — overdue 2d (due 2026-09-28)')
+        self.assertEqual(oi.why_ripe(item(status='blocked'), TODAY, self_handle=''),
+                         'blocked, no owner configured')
+
 
 class TestLaneOfFollowsThePerson(unittest.TestCase):
     """The digest is the lane of whoever is at the keyboard, not of the vault's owner."""

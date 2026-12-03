@@ -700,6 +700,19 @@ T23=$(new_repo gitignore-covered)
 printf '*.local.md\n' > "$T23/.gitignore"
 inst --target "$T23" --apply --at-repo-root --project-name "Covered" >/dev/null 2>&1
 check "a rule that already covers it adds nothing" "$(cat "$T23/.gitignore")" "*.local.md"
+T24=$(new_repo gitignore-negated)
+printf '*.md\n!open-items.local.md\n' > "$T24/.gitignore"
+inst --target "$T24" --apply --at-repo-root --project-name "Negated" >/dev/null 2>&1
+check "a rule you negated is left alone" "$(cat "$T24/.gitignore")" "$(printf '*.md\n!open-items.local.md')"
+T25=$(new_repo gitignore-local-only)
+printf '*.local.md\n' >> "$T25/.git/info/exclude"
+inst --target "$T25" --apply --at-repo-root --project-name "Local" >/dev/null 2>&1
+check "a machine-local exclude does not count" "$(grep -c '^open-items.local.md$' "$T25/.gitignore")" "1"
+T26=$(new_repo gitignore-symlink)
+printf 'theirs\n' > "$WORK/linked.gitignore"; ln -s "$WORK/linked.gitignore" "$T26/.gitignore"
+out=$(inst --target "$T26" --apply --at-repo-root --project-name "Linked" 2>&1)
+check "a symlinked .gitignore is a REVIEW" "$(sect "$out" REVIEW '.gitignore')" "1"
+check "and its target is not written"     "$(cat "$WORK/linked.gitignore")" "theirs"
 
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

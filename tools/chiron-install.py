@@ -367,15 +367,32 @@ def missing_rules(dest: Path, rules: list[str], target: Path) -> list[str]:
     for rule in rules:
         if rule in have or f"!{rule}" in have or f"!/{rule}" in have:
             continue
-        path = (dest.parent / rule).relative_to(target).as_posix()
-        try:
-            ignored = subprocess.run(["git", "-C", str(target), "check-ignore", "-q", path],
-                                     capture_output=True, timeout=10).returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            ignored = False
-        if not ignored:
+        if not _ignored_by_a_committed_rule(target, (dest.parent / rule).relative_to(target)):
             out.append(rule)
     return out
+
+
+def _ignored_by_a_committed_rule(target: Path, path: Path) -> bool:
+    """Whether a `.gitignore` inside `target` ignores `path` — the rules every clone has.
+
+    `.git/info/exclude` and a global `core.excludesFile` live on this machine only: a rule
+    there would leave the committed .gitignore without the line, and the file would show
+    up untracked in every other clone and in CI.
+    """
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(target), "-c", "core.excludesFile=", "check-ignore", "-v",
+             path.as_posix()], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    if done.returncode != 0 or ":" not in done.stdout:
+        return False
+    # `<source>:<line>:<pattern>\t<path>`, the source relative to the target.
+    source, _, rest = done.stdout.partition(":")
+    pattern = rest.split(":", 1)[-1].split("\t", 1)[0]
+    src = Path(source)
+    return (src.name == ".gitignore" and not src.is_absolute() and ".git" not in src.parts
+            and not pattern.startswith("!"))
 
 
 def seed_destinations(vault_prefix: str, briefing: str) -> dict:
