@@ -242,7 +242,9 @@ def clean_branch(name: str) -> str:
     """`origin/main` → `main`; refuse a name the config or a ref cannot carry."""
     name = name.strip().removeprefix("origin/")
     if not BRANCH_RE.match(name) or name.startswith(("-", "/")) or ".." in name:
-        raise ValueError(f"{name!r} is not a branch name the config can hold")
+        raise ValueError(f"{name!r} is not a branch name chiron accepts (letters, digits and "
+                         f"`._/-`, no `..`) — git may allow it, but the config and refs here "
+                         f"must hold it plainly")
     return name
 
 
@@ -292,7 +294,7 @@ def _tool_default(path: str):
         for part in path.split("."):
             value = value.get(part) if isinstance(value, dict) else None
         return value
-    except ImportError:
+    except Exception:              # a broken tools tree must not stop the installer
         return None
     finally:
         if added:
@@ -316,12 +318,13 @@ def new_config_keys(target: Path, tokens: dict) -> tuple[list[dict], bool]:
         return [], True
     try:
         have = json.loads(path.read_text(encoding="utf-8"))
-        seed = json.loads(render((CHIRON_ROOT / "seeds" / "aios.config.json")
-                                 .read_text(encoding="utf-8"), tokens))
     except (OSError, ValueError):
         return [], False
     if not isinstance(have, dict):
         return [], False
+    # The seed is ours: a render that does not parse is a chiron bug, not the vault's.
+    seed = json.loads(render((CHIRON_ROOT / "seeds" / "aios.config.json")
+                             .read_text(encoding="utf-8"), tokens))
     return [{"key": key, "recommended": value, "default": _tool_default(key),
              "help": CONFIG_KEY_HELP[key]}
             for key, value in missing_config_keys(seed, have) if key in CONFIG_KEY_HELP], True
@@ -1104,14 +1107,28 @@ def main() -> int:
         except ValueError as e:
             print(f"✗ --base-branch: {e}", file=sys.stderr)
             return 2
-    elif stored.get("BASE_BRANCH"):
-        base, base_from = stored["BASE_BRANCH"], "the manifest"
     else:
-        base, base_from = default_base_branch(target)
+        # A config that already names it (adopt, upgrade) is the truth: it is seeded and
+        # never rewritten, so proposing anything else would name a branch that never
+        # applies. Then what the manifest recorded, then what the repo says — each checked,
+        # since a manifest can be hand-edited and an origin/HEAD can name anything.
         try:
-            base = clean_branch(base)
-        except ValueError:
-            base, base_from = "main", "the default (origin/HEAD names no usable branch)"
+            have = json.loads((target / "aiOS" / "aios.config.json").read_text(encoding="utf-8"))
+            configured = have.get("baseBranch") if isinstance(have, dict) else None
+        except (OSError, ValueError):
+            configured = None
+        candidates = [(configured, "aiOS/aios.config.json"),
+                      (stored.get("BASE_BRANCH"), "the manifest"),
+                      default_base_branch(target)]
+        base, base_from = "main", "the default"
+        for name, source in candidates:
+            if not isinstance(name, str) or not name:
+                continue
+            try:
+                base, base_from = clean_branch(name), source
+                break
+            except ValueError:
+                continue
     tokens["BASE_BRANCH"] = base
     tracker = args.tracker or stored.get("INSPECTOR_TRACKER", "")
     ado = {key: getattr(args, f"ado_{key}") or stored.get(f"ADO_{key.upper()}", "")

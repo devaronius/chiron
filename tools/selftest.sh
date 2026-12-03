@@ -734,6 +734,36 @@ out=$(inst --target "$WORK/config-clone" --plan --project-name "Clone" 2>&1)
 grep -q "base branch: development  (from origin/HEAD" <<<"$out" \
   && ok "origin/HEAD names the base, and the plan says so" \
   || bad "origin/HEAD names the base, and the plan says so"
+# What the plan shows vs what applies while unset: the clone's base is `development`, the
+# tools' own default `main` — both are said, and --json keeps them apart.
+inst --target "$WORK/config-clone" --apply --project-name "Clone" >/dev/null 2>&1
+python3 - "$WORK/config-clone/aiOS/aios.config.json" <<'PY2'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p)); c.pop("baseBranch"); json.dump(c, open(p, "w"))
+PY2
+out=$(inst --target "$WORK/config-clone" --plan 2>&1)
+grep -qF 'baseBranch = "development" (unset: "main")' <<<"$out" \
+  && ok "CONFIG shows the recommendation and what applies while unset" \
+  || bad "CONFIG shows the recommendation and what applies while unset"
+check "--json keeps the two apart" \
+  "$(inst --target "$WORK/config-clone" --plan --json | python3 -c "import json,sys;k=[k for k in json.load(sys.stdin)['newConfigKeys'] if k['key']=='baseBranch'][0];print(k['recommended'], k['default'])")" \
+  "development main"
+python3 - "$WORK/config-clone/aiOS/.chiron-install.json" <<'PY2'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p)); m["tokens"]["BASE_BRANCH"] = 'a"b'; json.dump(m, open(p, "w"))
+PY2
+out=$(inst --target "$WORK/config-clone" --plan 2>&1)
+grep -q "is not a readable JSON object" <<<"$out" && bad "a bad stored base branch falls back" \
+  || { grep -qF 'baseBranch = "development"' <<<"$out" && ok "a bad stored base branch falls back" \
+                                                        || bad "a bad stored base branch falls back"; }
+T30=$(new_repo config-adopt)
+( cd "$T30" && git commit -q --allow-empty -m init )
+inst --target "$T30" --apply --project-name "Adopt" --base-branch development >/dev/null 2>&1
+rm -f "$T30/aiOS/.chiron-install.json"
+out=$(inst --target "$T30" --plan 2>&1)
+grep -q "base branch: development  (from aiOS/aios.config.json" <<<"$out" \
+  && ok "adopt names the branch the config already sets" \
+  || bad "adopt names the branch the config already sets"
 check "a branch name the config cannot hold is refused" \
   "$(inst --target "$WORK/config-clone" --plan --project-name C --base-branch 'a"b' >/dev/null 2>&1; echo $?)" "2"
 T29=$(new_repo config-flag)
