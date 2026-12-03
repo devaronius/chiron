@@ -150,7 +150,15 @@ def semver(v: str) -> tuple:
     return tuple(int(x) for x in (parts + ["0", "0", "0"])[:3])
 
 
-def render(text: str, tokens: dict) -> str:
+def render(text: str, tokens: dict, as_json: bool = False) -> str:
+    """Fill `{{TOKEN}}`s. In a JSON seed, a token standing as a whole string value —
+    `"{{TOKEN}}"` — is written as a JSON string, escaped, so a `"` in a briefing-note or
+    skill name cannot break the file; tokens that carry JSON themselves (a list, `true`)
+    stand unquoted and are pasted as they are."""
+    if as_json:
+        text = re.sub(r'"\{\{(\w+)\}\}"',
+                      lambda m: json.dumps(str(tokens[m.group(1)]), ensure_ascii=False)
+                      if m.group(1) in tokens else m.group(0), text)
     for k, v in tokens.items():
         text = text.replace("{{%s}}" % k, str(v))
     return text
@@ -322,9 +330,16 @@ def new_config_keys(target: Path, tokens: dict) -> tuple[list[dict], bool]:
         return [], False
     if not isinstance(have, dict):
         return [], False
-    # The seed is ours: a render that does not parse is a chiron bug, not the vault's.
-    seed = json.loads(render((CHIRON_ROOT / "seeds" / "aios.config.json")
-                             .read_text(encoding="utf-8"), tokens))
+    # The seed is ours, rendered with every string token escaped: if it still does not
+    # parse that is a chiron bug, said as one rather than as the vault's config, and the
+    # plan goes on.
+    try:
+        seed = json.loads(render((CHIRON_ROOT / "seeds" / "aios.config.json")
+                                 .read_text(encoding="utf-8"), tokens, as_json=True))
+    except ValueError as exc:
+        print(f"⚠ chiron's seeded aios.config.json does not render to JSON ({exc}); the "
+              "config keys were not checked. Report it.", file=sys.stderr)
+        return [], True
     return [{"key": key, "recommended": value, "default": _tool_default(key),
              "help": CONFIG_KEY_HELP[key]}
             for key, value in missing_config_keys(seed, have) if key in CONFIG_KEY_HELP], True
@@ -562,7 +577,7 @@ def content_for(item: Item, tokens: dict) -> bytes:
     raw = item.abs_src.read_bytes()
     if item.cls == "seeded":
         text = strip_modules(raw.decode("utf-8"), modules_of(tokens))
-        return render(text, tokens).encode("utf-8")
+        return render(text, tokens, as_json=item.src.endswith(".json")).encode("utf-8")
     return raw
 
 
@@ -1026,7 +1041,7 @@ def main() -> int:
     ap.add_argument("--project-domain", default="")
     ap.add_argument("--roles", default="", help="comma-separated; empty means solo")
     ap.add_argument("--briefing-note", default=None, help="basename of the briefing note")
-    ap.add_argument("--wiki-skill", default="vault-wiki-sync")
+    ap.add_argument("--wiki-skill", default=None, help="the wiki skill's name (default: vault-wiki-sync)")
     ap.add_argument("--base-branch", default=None,
                     help="the branch work merges into (default: what origin/HEAD names)")
     ap.add_argument("--module", action="append", default=[], metavar="NAME",
@@ -1117,6 +1132,13 @@ def main() -> int:
             configured = have.get("baseBranch") if isinstance(have, dict) else None
         except (OSError, ValueError):
             configured = None
+        if configured is not None:
+            try:
+                clean_branch(str(configured)) if isinstance(configured, str) else int("x")
+            except ValueError:
+                print(f"⚠ aiOS/aios.config.json sets baseBranch to {json.dumps(configured)}, "
+                      "which chiron cannot use; the tools still read it. Proposing another "
+                      "below.", file=sys.stderr)
         candidates = [(configured, "aiOS/aios.config.json"),
                       (stored.get("BASE_BRANCH"), "the manifest"),
                       default_base_branch(target)]

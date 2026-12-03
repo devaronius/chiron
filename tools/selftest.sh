@@ -756,6 +756,13 @@ out=$(inst --target "$WORK/config-clone" --plan 2>&1)
 grep -q "is not a readable JSON object" <<<"$out" && bad "a bad stored base branch falls back" \
   || { grep -qF 'baseBranch = "development"' <<<"$out" && ok "a bad stored base branch falls back" \
                                                         || bad "a bad stored base branch falls back"; }
+T31=$(new_repo config-quotes)
+inst --target "$T31" --apply --project-name "Q" --briefing-note 'a"b' --wiki-skill 'w"x' >/dev/null 2>&1
+check "a quote in a name still makes valid JSON" \
+  "$(python3 -c "import json;c=json.load(open('$T31/aiOS/aios.config.json'));print(c['briefingNote'], c['wikiSkillName'])")" 'a"b w"x'
+grep -q "Nothing to do" <<<"$(inst --target "$T31" --plan 2>&1)" \
+  && ok "and a re-run keeps the names it was installed with" \
+  || bad "and a re-run keeps the names it was installed with"
 T30=$(new_repo config-adopt)
 ( cd "$T30" && git commit -q --allow-empty -m init )
 inst --target "$T30" --apply --project-name "Adopt" --base-branch development >/dev/null 2>&1
