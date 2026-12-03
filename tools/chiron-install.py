@@ -357,42 +357,40 @@ def seed_lines(data: bytes) -> list[str]:
 def missing_rules(dest: Path, rules: list[str], target: Path) -> list[str]:
     """The seed rules an existing .gitignore still lacks.
 
-    A rule is not missing when the file already holds it, when the consumer negated it
-    (`!rule` — a deliberate choice to track the file), or when git already ignores the
-    path it names through some other rule (`*.local.md`, `/rule`). Without the last two,
-    every upgrade would append a redundant line or override the consumer's own.
+    A rule is not missing when the file already holds it, or when a committed .gitignore
+    already decides its path — ignoring it through another rule (`*.local.md`, `/rule`),
+    or tracking it on purpose through a negation (`!rule`, `!*.local.md`). Without that,
+    every upgrade would append a redundant line or override the consumer's own choice.
     """
     have = {l.strip() for l in dest.read_bytes().decode("utf-8", "replace").splitlines()}
-    out = []
-    for rule in rules:
-        if rule in have or f"!{rule}" in have or f"!/{rule}" in have:
-            continue
-        if not _ignored_by_a_committed_rule(target, (dest.parent / rule).relative_to(target)):
-            out.append(rule)
-    return out
+    return [rule for rule in rules if rule not in have
+            and _committed_rule_for(target, (dest.parent / rule).relative_to(target)) is None]
 
 
-def _ignored_by_a_committed_rule(target: Path, path: Path) -> bool:
-    """Whether a `.gitignore` inside `target` ignores `path` — the rules every clone has.
+def _committed_rule_for(target: Path, path: Path) -> str | None:
+    """The pattern of the committed .gitignore rule that decides `path`, negations included,
+    or None.
 
     `.git/info/exclude` and a global `core.excludesFile` live on this machine only: a rule
     there would leave the committed .gitignore without the line, and the file would show
-    up untracked in every other clone and in CI.
+    up untracked in every other clone and in CI. So the global file is switched off and a
+    match from anywhere but a .gitignore in the repo does not count.
     """
     try:
         done = subprocess.run(
             ["git", "-C", str(target), "-c", "core.excludesFile=", "check-ignore", "-v",
-             path.as_posix()], capture_output=True, text=True, timeout=10)
+             "-z", "--non-matching", "--stdin"],
+            input=path.as_posix().encode("utf-8") + b"\0", capture_output=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
-        return False
-    if done.returncode != 0 or ":" not in done.stdout:
-        return False
-    # `<source>:<line>:<pattern>\t<path>`, the source relative to the target.
-    source, _, rest = done.stdout.partition(":")
-    pattern = rest.split(":", 1)[-1].split("\t", 1)[0]
-    src = Path(source)
-    return (src.name == ".gitignore" and not src.is_absolute() and ".git" not in src.parts
-            and not pattern.startswith("!"))
+        return None
+    # -z: <source> NUL <line> NUL <pattern> NUL <path> NUL; empty fields when nothing matches.
+    fields = done.stdout.decode("utf-8", "replace").split("\0")
+    if len(fields) < 4 or not fields[0] or not fields[2]:
+        return None
+    src = Path(fields[0])
+    if src.name != ".gitignore" or src.is_absolute() or ".git" in src.parts:
+        return None
+    return fields[2]
 
 
 def seed_destinations(vault_prefix: str, briefing: str) -> dict:

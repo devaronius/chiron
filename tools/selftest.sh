@@ -704,7 +704,12 @@ T24=$(new_repo gitignore-negated)
 printf '*.md\n!open-items.local.md\n' > "$T24/.gitignore"
 inst --target "$T24" --apply --at-repo-root --project-name "Negated" >/dev/null 2>&1
 check "a rule you negated is left alone" "$(cat "$T24/.gitignore")" "$(printf '*.md\n!open-items.local.md')"
+T27=$(new_repo gitignore-negated-glob)
+printf '*.md\n!*.local.md\n' > "$T27/.gitignore"
+inst --target "$T27" --apply --at-repo-root --project-name "NegGlob" >/dev/null 2>&1
+check "a negation in another form too"  "$(cat "$T27/.gitignore")" "$(printf '*.md\n!*.local.md')"
 T25=$(new_repo gitignore-local-only)
+printf 'tmp/\n' > "$T25/.gitignore"                 # an existing file, so the merge decides
 printf '*.local.md\n' >> "$T25/.git/info/exclude"
 inst --target "$T25" --apply --at-repo-root --project-name "Local" >/dev/null 2>&1
 check "a machine-local exclude does not count" "$(grep -c '^open-items.local.md$' "$T25/.gitignore")" "1"
