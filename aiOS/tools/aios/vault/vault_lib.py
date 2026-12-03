@@ -74,7 +74,12 @@ DEFAULT_CONFIG = {
     # days: a day with nobody working it is not a hole in the record. `why` is
     # required by convention, not by the parser — a future reader seeing weeks of
     # skipped days needs to know it was declared, not a checker quietly weakened.
-    "calendar": {"absences": []},
+    # `cadence` names the calendar notes coverage-gap expects for every working day,
+    # by folder under calendar/: "days", "briefings". A project whose day notes are
+    # optional scratch, or which has retired the briefing, drops that kind — a note
+    # nobody means to write is not a gap. A vault's own `calendar` block that leaves
+    # a key out keeps the default for it.
+    "calendar": {"absences": [], "cadence": ["days", "briefings"]},
     # Who an open item's [assignee::] routes to. `self` is the human this vault belongs
     # to: blocked items no person holds go to them. `people` maps a git email to a
     # handle, so the session digest is the lane of whoever is at the keyboard; someone
