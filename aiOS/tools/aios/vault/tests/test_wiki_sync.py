@@ -54,8 +54,13 @@ class WikiSyncCase(unittest.TestCase):
         return code, out.getvalue().replace(str(self.vault_dir), '<VAULT>')
 
     def baseline(self) -> None:
+        # --force: these fixtures re-baseline on purpose, uncited sources and all. The
+        # refusal it bypasses is pinned in GivenAnUpdateOverUncompiledSources.
         with contextlib.redirect_stdout(io.StringIO()):
-            ws.main(['--update'], vault=self.vault)
+            ws.main(['--update', '--force'], vault=self.vault)
+
+    def manifest_files(self) -> list[str]:
+        return sorted(json.loads((self.wiki / '.wiki-sync.json').read_text())['files'])
 
 
 class GivenNoManifestYet(WikiSyncCase):
@@ -75,6 +80,8 @@ class GivenNoManifestYet(WikiSyncCase):
             '\nSummary: 1 new, 0 changed, 0 deleted, 1 uncovered.'
             '  Run with --update after reconciling the wiki.\n'))
 
+    # The first run is exempt from the --update guard: atlas/a.md is cited by no note,
+    # and there is nothing yet to baseline against.
     def test_when_updated_then_the_manifest_holds_every_source(self):
         code, out = self.run_cli('--update')
         self.assertEqual(code, 0)
@@ -157,8 +164,8 @@ class GivenEveryKindOfDrift(WikiSyncCase):
 
 
 class GivenAWikiNoteOverTheSizeLimit(WikiSyncCase):
-    # A note read whole to answer one question is the cost: 12.507 characters read for a
-    # 1.224-character answer (docs/vault/calendar/research/wiki_lookup_cost.md).
+    # A note read whole to answer one question is the cost: measured in a consumer vault,
+    # 12.507 characters read for a 1.224-character answer.
     def setUp(self):
         super().setUp()
         self.source('atlas/a.md')
@@ -237,6 +244,62 @@ class GivenASourceWhoseUpdatedDateMoves(WikiSyncCase):
         self.assertEqual(code, 1)
         self.assertEqual(out, '\nSummary: 0 new, 1 changed, 0 deleted, 1 uncovered.'
                               '  Run with --update after reconciling the wiki.\n')
+
+
+class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
+    """--update refuses to baseline sources the wiki does not reflect, unless --force.
+
+    The baseline means "this is compiled". A NEW source that no wiki note cites, or a
+    NOT RECONCILED one, would be hidden from every later run once baselined.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md', updated='2026-10-01')
+        self.note('a-note', ['a'], updated='2026-10-01')
+        self.baseline()
+
+    def test_when_a_new_source_no_note_cites_then_it_refuses_and_keeps_the_baseline(self):
+        self.source('atlas/b.md')
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith('✗ Refusing --update: the wiki does not reflect these sources yet.\n'))
+        self.assertIn('  NEW, no wiki note cites it: atlas/b.md\n', out)
+        self.assertIn('or pass --force if leaving them uncovered is deliberate.', out)
+        self.assertEqual(self.manifest_files(), ['atlas/a.md'])
+
+    def test_when_a_source_is_not_reconciled_then_it_refuses(self):
+        self.source('atlas/a.md', updated='2026-10-05', body='edited')
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 1)
+        self.assertIn('  NOT RECONCILED: atlas/a.md → a-note (updated 2026-10-01 < source 2026-10-05)\n',
+                      out)
+
+    def test_when_the_new_source_is_compiled_then_it_baselines(self):
+        self.source('atlas/b.md')
+        self.note('b-note', ['b'])
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith('✓ Snapshotted 2 source files → '))
+        self.assertEqual(self.manifest_files(), ['atlas/a.md', 'atlas/b.md'])
+
+    def test_when_the_changed_source_is_reconciled_then_it_baselines(self):
+        self.source('atlas/a.md', updated='2026-10-05', body='edited')
+        (self.wiki / 'concepts' / 'a-note.md').write_text('---\nupdated: 2026-10-05\n---\n',
+                                                          encoding='utf-8')
+        self.assertEqual(self.run_cli('--update')[0], 0)
+
+    def test_when_forced_then_it_baselines_the_uncited_source(self):
+        self.source('atlas/b.md')
+        code, _ = self.run_cli('--update', '--force')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.manifest_files(), ['atlas/a.md', 'atlas/b.md'])
+
+    def test_when_force_is_abbreviated_then_argparse_refuses_it(self):
+        with self.assertRaises(SystemExit) as caught, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.run_cli('--update', '--for')
+        self.assertEqual(caught.exception.code, 2)
 
 
 class GivenNoVaultDirectory(WikiSyncCase):
