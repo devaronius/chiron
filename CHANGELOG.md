@@ -18,7 +18,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   (`open-items.py --dispatch`), closing an item from the PR that finishes it,
   `finish-research.py` and `research.py show`, `wiki-find.py` with a warning for over-long
   wiki notes, the wiki's `updated:` check, the API METHOD-vs-clipping contradiction, and
-  vault-lint's research-author, day-citation and agent-lane checks. `commit_rules` joins
+  vault-lint's research-author and agent-lane checks, and its day-citation check where day
+  notes are scratch (`days` not in `calendar.cadence`). `commit_rules` joins
   `aios/core`.
 - **`commit_rules`** checks Conventional Commits types with any scope; `commits.types` and
   `commits.scope` narrow it.
@@ -34,7 +35,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   adds `open-items.local.md` to the vault's `.gitignore` — merged by line into one that
   exists, the repo's own lines kept. `open-items.py --check` is gone.
 - **A blocked open item goes to its assignee**, or to `assignees.self` when the agent or
-  nobody holds it — no longer always to the human. With no `assignees.people`, the lane is
+  nobody holds it — no longer always to the human. With no `self` configured it is
+  unrouted, so the human digest still shows it. With no `assignees.people`, the lane is
   the owner's.
 - `verify-claims` waits up to 180 s by default (was 25 s; `--timeout`), and wiki-sync
   ignores a frontmatter `updated:` bump when hashing sources (a 3.x baseline still reads as
