@@ -281,6 +281,9 @@ class TestReportersAndSuites(ScopeCase):
             'python3 -m unittest discover -s .claude/hooks/tests',
             'python3 -m unittest discover -s .claude/skills/pdf-builder/tests -v',
             'python3 -m unittest discover -s /tmp/scratchpad/wt/aiOS/tools/inspector/tests 2>&1',
+            # the aios package's suites nest a level deeper
+            'python3 -m unittest discover -s aiOS/tools/aios/core/tests',
+            'python3 -m unittest discover -s aiOS/tools/aios/tests',
         ):
             self.assertAllowed(command)
 
@@ -739,6 +742,15 @@ class TestTheHookReadsTheSessionFromThePayload(unittest.TestCase):
                    'tool_input': {'command': 'ls'}}
         with mock.patch.object(scope, 'refuse_bash', side_effect=RuntimeError('boom')):
             self.assertEqual(self.run_hook(payload), 2)
+
+    def test_a_crash_never_blocks_anyone_but_the_inspector(self):
+        # Fail-closed is the inspector's scope; a human at the keyboard is not in it.
+        with mock.patch.object(scope, 'refuse_bash', side_effect=RuntimeError('boom')):
+            self.assertEqual(self.run_hook({'tool_name': 'Bash',
+                                            'tool_input': {'command': 'ls'}}), 0)
+        for odd in ([], 'text', 7, None):
+            with self.subTest(payload=odd):
+                self.assertEqual(self.run_hook(odd), 0)
 
 
 class TestWritesLandWhereSymlinksLead(TempTree):

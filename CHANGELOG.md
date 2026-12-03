@@ -11,6 +11,17 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Changed
 
+- **One inspector scope hook** (#26, closes #20 and #23): chiron's strict command reader
+  with MobileCarrier's confinements on top. A Write — the tool or a `>` redirect, now
+  allowed there — lands only in the session's own scratchpad, found from the payload's
+  `session_id` (with none, the old "any `scratchpad` folder" rule stays). Write targets,
+  `git -C` and `worktree add/remove` are judged where symlinks land, not by spelling.
+  `git worktree prune` is refused and `remove` takes one scratchpad worktree. The
+  `buildCommands` toolchain runs only in a registered scratchpad worktree whose links stay
+  there. find, grep, rg, sort and uniq take only their reading options, `printf -v` is
+  refused, and a hook crash refuses the inspector's call instead of letting it run.
+  `contradiction-check.py` (`--json`, `--only`) joins the reporters, and `unittest
+  discover` reaches the nested `aiOS/tools/aios/*/tests` suites.
 - **The inspector's `sync` reopens a finding the author marked fixed** while it still
   reproduces (#26), with one "Still reproduces" reply — once: resolved again after that
   reply, it is the author's decision. On Azure DevOps only the `fixed` status counts

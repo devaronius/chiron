@@ -215,10 +215,11 @@ REQUIRED_FLAGS = {'aiOS/tools/vault/vault-report.py': '--stdout'}
 # thing `aiOS/tools/run-tests.sh` does per suite, which is already allowed. Running one
 # suite is what lets a reviewer re-run the test a PR body names, or a guard check,
 # without waiting on all of them. `-I` isolates the interpreter from the cwd and is
-# harmless; `-t` would move the import root and is refused by not being matched.
+# harmless; `-t` would move the import root and is refused by not being matched. The
+# package's suites nest (`aiOS/tools/aios/core/tests`), so a tools path may be deep.
 UNITTEST_RE = re.compile(
     r'^python3?\s+(?:-I\s+)?-m\s+unittest\s+discover\s+-s\s+'
-    r'(\S*(?:\.claude/hooks/tests|\.claude/skills/[\w-]+/tests|aiOS/tools/[\w-]+/tests))/?'
+    r'(\S*(?:\.claude/hooks/tests|\.claude/skills/[\w-]+/tests|aiOS/tools/(?:[\w-]+/)+tests))/?'
     r'(?:\s+-p\s+[\w*.]+)?(?:\s+-v)?(?:\s+2>(?:&1|/dev/null))?\s*$')
 
 # The repo's own test runner. A PR body's test counts are among the most-quoted and
@@ -1040,23 +1041,23 @@ def refuse_write(path: str, cwd: pathlib.Path | None = None) -> str | None:
 
 
 def main() -> int:
-    """Fail closed: only exit 2 blocks a PreToolUse call, so a crash would let it run."""
+    """Fail closed for the inspector: only exit 2 blocks a PreToolUse call, so a crash would
+    let its call run. Anyone else's call is not ours to block, crash or no crash."""
     try:
-        return check()
+        payload = json.load(sys.stdin)
+    except (json.JSONDecodeError, ValueError):
+        return 0
+    if not isinstance(payload, dict) or payload.get('agent_type') != AGENT:
+        return 0
+    try:
+        return check(payload)
     except Exception as error:                   # noqa: BLE001 — any crash must refuse
         print(f'Refused by the Inspector scope: the hook failed ({error!r}).',
               file=sys.stderr)
         return 2
 
 
-def check() -> int:
-    try:
-        payload = json.load(sys.stdin)
-    except (json.JSONDecodeError, ValueError):
-        return 0
-
-    if payload.get('agent_type') != AGENT:
-        return 0
+def check(payload: dict) -> int:
     global SESSION_ID
     SESSION_ID = str(payload.get('session_id') or '')
     try:
