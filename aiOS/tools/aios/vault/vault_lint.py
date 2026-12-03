@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 vault-lint — vault structural health check & lint.
 
@@ -11,14 +10,16 @@ Runs structural checks over vault/ and reports issues:
   [INBOX-LINK] — a filed note links to a note still in the `+/` inbox
   [DOC-KIND] — an atlas/documents/ note has no allowed `kind:` (see vault-map)
   [CONCEPT-KIND] — an atlas/concepts/ note is not `kind: domain` or `kind: behaviour`
+  [RESEARCH-AUTHOR] — a calendar/research/ note has no `author:`, or an empty one
+  [DAY-CITE] — a note outside calendar/days/ cites a day note (see vault-map)
   [STALE]   — wiki is out of sync with the vault (delegates to wiki-sync)
   [INFO]    — informational: notes with no sources cited; shipped efforts due for a
               stub (RETIRE)
 
 Two things this checks that a naive linter gets wrong:
 
-  * Wikilinks resolve across the WHOLE vault, not just vault. The briefing note
-    sits at the vault root; a compiled note lives in wiki/; `[[vault-map]]` is an aiOS
+  * Wikilinks resolve across ALL of docs/ and aiOS, not just vault/. The briefing
+    note sits at the docs/ root; a compiled note lives in wiki/; `[[vault-map]]` is an aiOS
     map. Resolving against vault alone reported 61 broken links of which only ~14
     were real.
   * Required frontmatter is per note flavour. Raw API clippings under atlas/apis/
@@ -41,12 +42,24 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import json
 import re
 import subprocess
 import sys
 from collections import Counter
+from collections.abc import Mapping
+from pathlib import Path
 
-from aios.vault import vault_lib as V
+from aios.vault.vault_lib import (
+    MIN_BODY_CHARS,
+    WIKILINK_RE,
+    Vault,
+    is_clipping,
+    kind_issue,
+    link_targets,
+    required_fields_for,
+    research_author_issue,
+)
 
 
 # ── Checks ─────────────────────────────────────────────────────
@@ -55,25 +68,25 @@ def check_required_fields(notes: list[dict]) -> list[str]:
     """Notes missing the frontmatter fields their flavour requires."""
     issues = []
     for n in notes:
-        missing = V.required_fields_for(n) - set(n["frontmatter"].keys())
+        missing = required_fields_for(n) - set(n["frontmatter"].keys())
         if missing:
-            kind = "clipping" if V.is_clipping(n) else "note"
+            kind = "clipping" if is_clipping(n) else "note"
             issues.append(
                 f"[FATAL] {n['path']}: {kind} missing required fields: {', '.join(sorted(missing))}"
             )
     return issues
 
 
-def check_broken_wikilinks(notes: list[dict]) -> list[str]:
+def check_broken_wikilinks(notes: list[dict], vault: Vault) -> list[str]:
     """Wikilinks resolving to nothing, grouped by TARGET rather than by source note.
 
     One absent note is one problem, not N. Reporting per-source turned four missing week
     notes into 19 lines and buried the fact that the fix is "write four notes".
     """
-    known = V.resolvable_basenames()
+    known = vault.resolvable_basenames()
     by_target: dict[str, list[str]] = {}
     for n in notes:
-        for t in V.unresolved_targets(n, known):
+        for t in vault.unresolved_targets(n, known):
             by_target.setdefault(t, []).append(n["path"])
 
     issues = []
@@ -86,11 +99,11 @@ def check_broken_wikilinks(notes: list[dict]) -> list[str]:
     return issues
 
 
-def check_orphans(notes: list[dict]) -> list[str]:
+def check_orphans(notes: list[dict], root_notes: set[str]) -> list[str]:
     """Notes no other note points at (excluding declared entry points)."""
     referenced: set[str] = set()
     for n in notes:
-        referenced |= {t.split("/")[-1] for t in V.link_targets(n)}
+        referenced |= {t.split("/")[-1] for t in link_targets(n)}
         # Plain (non-wikilink) string references in up/related still count.
         for field in ("up", "related"):
             val = n["frontmatter"].get(field, [])
@@ -104,7 +117,7 @@ def check_orphans(notes: list[dict]) -> list[str]:
     issues = []
     for n in notes:
         bn = n["basename"]
-        if bn in V.ROOT_NOTES:
+        if bn in root_notes:
             continue
         # Chronological records are reached by DATE, not by inbound link — a day note or
         # briefing nobody links to is normal. Their real index is the sprint note they
@@ -116,7 +129,7 @@ def check_orphans(notes: list[dict]) -> list[str]:
         # that cites it, not an inbound vault wikilink — every clipping in this vault is
         # cited by a wiki note while none is linked from another vault note. Whether
         # a clipping was ever compiled is wiki-sync's UNCOVERED bucket, not ours.
-        if V.is_clipping(n):
+        if is_clipping(n):
             continue
         # A note referenced only by itself is still an orphan.
         others = referenced - {bn} if bn not in referenced else referenced
@@ -133,15 +146,16 @@ def check_inbox_links(notes: list[dict]) -> list[str]:
 
     The inbox holds unfiled capture that moves out when processed, so a filed note
     depending on one depends on something about to move. Grouped by target like
-    [BROKEN]: filing one inbox note fixes every link to it. Found when a bulk import
-    left thirteen notes in `+/` and six of them were already linked from filed notes.
+    [BROKEN]: filing one inbox note fixes every link to it. Found 2026-09-29, when 13
+    notes imported from MobileApp's atlas/documents/ had landed in `+/` and six were
+    still linked from filed notes.
     """
     inbox = {n["basename"]: n["path"] for n in notes if n["path"].startswith(INBOX_PREFIX)}
     by_target: dict[str, list[str]] = {}
     for n in notes:
         if n["path"].startswith(INBOX_PREFIX):
             continue
-        for t in V.link_targets(n):
+        for t in link_targets(n):
             tail = t.split("|")[0].split("#")[0].split("/")[-1].strip()
             if tail in inbox:
                 by_target.setdefault(tail, []).append(n["path"])
@@ -158,14 +172,63 @@ def check_inbox_links(notes: list[dict]) -> list[str]:
     return issues
 
 
+def check_research_authors(notes: list[dict]) -> list[str]:
+    """Research notes with no `author:`, or an empty one."""
+    issues = []
+    for n in notes:
+        problem = research_author_issue(n, n["path"])
+        if problem:
+            tag, reason = problem
+            issues.append(f"[{tag}] {n['path']}: {reason}")
+    return issues
+
 def check_note_kinds(notes: list[dict]) -> list[str]:
     """Notes in a kinded folder (documents, concepts) whose `kind:` is missing or unknown."""
     issues = []
     for n in notes:
-        problem = V.kind_issue(n, n["path"])
+        problem = kind_issue(n, n["path"])
         if problem:
             tag, reason = problem
             issues.append(f"[{tag}] {n['path']}: {reason}")
+    return issues
+
+
+# Any prefix may lead to `calendar/days/` (sources are often repo-relative), but a dated
+# note in another folder, such as `calendar/meetings/`, is not a day note.
+DAY_NAME_RE = re.compile(r"^(?:(?:.*/)?calendar/days/|days/)?(\d{4}-\d{2}-\d{2})(?:\.md)?$")
+
+
+def check_day_citations(notes: list[dict]) -> list[str]:
+    """Notes outside `calendar/days/` that cite a day note — by wikilink, or a bare date or path in `sources:` or `related:`.
+
+    Day notes are optional scratch since 2026-10-22: the sprint note is built from durable
+    records, so a missing or deleted day must cost nothing. In MobileApp, concept notes
+    cited days by bare date and every sprint merge that deleted them broke the citations.
+    `MobileApp:`-prefixed sources point into the other vault and are history, not links.
+    """
+    issues = []
+    for n in notes:
+        if n["path"].startswith("calendar/days/"):
+            continue
+        dates: set[str] = set()
+        for t in link_targets(n):
+            m = DAY_NAME_RE.match(t.split("|")[0].split("#")[0].strip())
+            if m:
+                dates.add(m.group(1))
+        cited = [n["frontmatter"].get(key) or [] for key in ("sources", "related")]
+        for item in [x for c in cited for x in ([c] if isinstance(c, str) else c)]:
+            text = str(item).strip()
+            if text.startswith("MobileApp:"):
+                continue
+            link = WIKILINK_RE.fullmatch(text)
+            m = DAY_NAME_RE.match(link.group(1).strip() if link else text)
+            if m:
+                dates.add(m.group(1))
+        if dates:
+            issues.append(
+                f"[DAY-CITE] {n['path']}: cites day note(s) {', '.join(sorted(dates))} — "
+                "cite the commit, PR, work item, effort or sprint note instead"
+            )
     return issues
 
 
@@ -173,7 +236,7 @@ def check_empty_notes(notes: list[dict]) -> list[str]:
     return [
         f"[EMPTY] {n['path']}: only {len(n['body'])} chars of body content"
         for n in notes
-        if len(n["body"]) < V.MIN_BODY_CHARS
+        if len(n["body"]) < MIN_BODY_CHARS
     ]
 
 
@@ -203,10 +266,10 @@ def check_duplicate_basenames(notes: list[dict]) -> list[str]:
     return issues
 
 
-def check_wiki_sync() -> list[str]:
+def check_wiki_sync(aios_dir: Path) -> list[str]:
     """Delegate wiki drift detection to wiki-sync.py."""
     issues = []
-    script = V.AIOS_DIR / "tools" / "wiki" / "wiki-sync.py"
+    script = aios_dir / "tools" / "wiki" / "wiki-sync.py"
     try:
         result = subprocess.run(
             [sys.executable, str(script), "--quiet"],
@@ -223,6 +286,38 @@ def check_wiki_sync() -> list[str]:
     return issues
 
 
+def _agent_lane_issues(skipped: list[dict]) -> list[str]:
+    """One issue per agent-lane item the queue skips for a reason only a person clears
+    (queue-select marks them `fix: "person"`)."""
+    return [f"[AGENT-LANE] {i['desc'][:80].rstrip()} [{i['src']}] — {i['reason']}"
+            for i in skipped if i.get("fix") == "person"]
+
+
+def check_agent_lane(aios_dir: Path) -> list[str]:
+    """Run the queue's own selection over the agent lane, so an item it can never work
+    fails here, at raise or merge time, not at 08:30 the next weekday (49960). Board facts
+    are not read: only skips that need no board are a person's to fix."""
+    tools = aios_dir / "tools" / "vault"
+    config = aios_dir / "aios.config.json"
+    try:
+        lane = subprocess.run(
+            [sys.executable, str(tools / "open-items.py"), "--lane", "agent", "--all", "--json"],
+            capture_output=True, text=True, timeout=60, check=True)
+        # The lint reads no board, so a `blocked-by::` ticket would read as "state unknown"
+        # and the queue would skip the item at "waits on" before its ticket gate: a
+        # ticketless item with a blocker would pass the lint for ever (QA on !44945).
+        payload = json.loads(lane.stdout)
+        for item in payload["items"]:
+            item["blocked_by"] = []
+        picked = subprocess.run(
+            [sys.executable, str(tools / "local" / "queue-select.py"), str(config)],
+            input=json.dumps(payload), capture_output=True, text=True, timeout=60, check=True)
+        skipped = json.loads(picked.stdout)["skipped"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+        return [f"[AGENT-LANE] cannot check the agent lane: {type(exc).__name__}"]
+    return _agent_lane_issues(skipped)
+
+
 def check_missing_sources(notes: list[dict]) -> list[str]:
     """Notes citing nothing.
 
@@ -235,7 +330,7 @@ def check_missing_sources(notes: list[dict]) -> list[str]:
         if not n["body"]:
             continue
         fm = n["frontmatter"]
-        if fm.get("sources") or (V.is_clipping(n) and fm.get("source")):
+        if fm.get("sources") or (is_clipping(n) and fm.get("source")):
             continue
         issues.append(f"[INFO] {n['path']}: no sources cited")
     return issues
@@ -251,7 +346,8 @@ def workdays_between(start: datetime.date, end: datetime.date) -> int:
     return days
 
 
-def check_retire_due(notes: list[dict], today: datetime.date | None = None) -> list[str]:
+def check_retire_due(notes: list[dict], config: Mapping,
+                     today: datetime.date | None = None) -> list[str]:
     """Shipped efforts past their whole-note window that are not yet a stub.
 
     Informational, not blocking: the stub is written in a session with a human present
@@ -259,7 +355,7 @@ def check_retire_due(notes: list[dict], today: datetime.date | None = None) -> l
     which notes are due. A note with `stub:` set is already retired.
     """
     today = today or datetime.date.today()
-    threshold = int((V.CONFIG.get("efforts") or {}).get("stubAfterWorkdays", 14))
+    threshold = int((config.get("efforts") or {}).get("stubAfterWorkdays", 14))
     issues = []
     for n in notes:
         fm = n["frontmatter"]
@@ -285,19 +381,22 @@ def check_retire_due(notes: list[dict], today: datetime.date | None = None) -> l
     return issues
 
 
-def run_checks(notes: list[dict], with_wiki: bool = True) -> list[str]:
+def run_checks(notes: list[dict], vault: Vault, with_wiki: bool = True) -> list[str]:
     issues: list[str] = []
     issues += check_required_fields(notes)
-    issues += check_broken_wikilinks(notes)
-    issues += check_orphans(notes)
+    issues += check_broken_wikilinks(notes, vault)
+    issues += check_orphans(notes, vault.root_notes)
     issues += check_inbox_links(notes)
     issues += check_note_kinds(notes)
+    issues += check_research_authors(notes)
+    issues += check_day_citations(notes)
     issues += check_empty_notes(notes)
     issues += check_duplicate_basenames(notes)
-    if with_wiki:
-        issues += check_wiki_sync()
+    if with_wiki:  # the checks that run another script, as a subprocess
+        issues += check_wiki_sync(vault.aios_dir)
+        issues += check_agent_lane(vault.aios_dir)
     issues += check_missing_sources(notes)
-    issues += check_retire_due(notes)
+    issues += check_retire_due(notes, vault.config)
     return issues
 
 
@@ -321,15 +420,16 @@ def print_categories(notes: list[dict]):
 def print_summary(issues: list[str], notes: list[dict]):
     counts = {
         p: sum(1 for i in issues if i.startswith(f"[{p}]"))
-        for p in ("FATAL", "BROKEN", "ORPHAN", "INBOX-LINK", "DOC-KIND", "CONCEPT-KIND", "EMPTY", "DUPE", "STALE", "INFO")
+        for p in ("FATAL", "BROKEN", "ORPHAN", "INBOX-LINK", "DOC-KIND", "CONCEPT-KIND", "DAY-CITE", "EMPTY", "DUPE", "STALE", "AGENT-LANE", "INFO")
     }
     parts = [
         f"{counts[k]} {label}"
         for k, label in (
             ("FATAL", "fatal"), ("BROKEN", "broken links"), ("ORPHAN", "orphans"),
             ("INBOX-LINK", "inbox links"), ("DOC-KIND", "document kinds"),
-            ("CONCEPT-KIND", "concept kinds"),
+            ("CONCEPT-KIND", "concept kinds"), ("DAY-CITE", "day citations"),
             ("EMPTY", "empty"), ("DUPE", "duplicates"), ("STALE", "stale wiki"),
+            ("AGENT-LANE", "agent-lane items"),
         )
         if counts[k]
     ]
@@ -368,7 +468,8 @@ def apply_fixes(notes: list[dict]) -> int:
 
 # ── Main ───────────────────────────────────────────────────────
 
-def main() -> int:
+def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
+    vault = vault or Vault.default()
     ap = argparse.ArgumentParser(
         # No abbreviations: `--fi` must not silently become `--fix`.
         # inspector-scope.py allowlists the flags a reviewer may pass, and argparse
@@ -377,27 +478,27 @@ def main() -> int:
     ap.add_argument("-q", "--quiet", action="store_true", help="Print only the summary line.")
     ap.add_argument("-f", "--fix", action="store_true", help="Auto-fix missing 'created' fields.")
     ap.add_argument("-c", "--categories", action="store_true", help="Print category coverage table.")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
-    notes = V.load_notes()
+    notes = vault.load_notes()
     if not notes:
-        print(f"[FATAL] no notes found at {V.SOURCE_DIR}", file=sys.stderr)
+        print(f"[FATAL] no notes found at {vault.source}", file=sys.stderr)
         return 1
 
     if not args.quiet:
-        print(f"vault-lint   ({V.SOURCE_DIR}) — {len(notes)} notes scanned\n")
+        print(f"vault-lint   ({vault.source}) — {len(notes)} notes scanned\n")
 
     if args.fix:
         fixed = apply_fixes(notes)
         if fixed:
             print(f"✓ Fixed {fixed} note(s): added missing 'created' field.\n")
-        notes = V.load_notes()
+        notes = vault.load_notes()
 
-    issues = run_checks(notes)
+    issues = run_checks(notes, vault)
     has_issues = any(not i.startswith("[INFO]") for i in issues)
 
     if not args.quiet:
-        for prefix in ("FATAL", "BROKEN", "ORPHAN", "INBOX-LINK", "DOC-KIND", "CONCEPT-KIND", "EMPTY", "DUPE", "STALE"):
+        for prefix in ("FATAL", "BROKEN", "ORPHAN", "INBOX-LINK", "DOC-KIND", "CONCEPT-KIND", "DAY-CITE", "EMPTY", "DUPE", "STALE", "AGENT-LANE"):
             items = [i for i in issues if i.startswith(f"[{prefix}]")]
             if items:
                 print(f"  {prefix} ({len(items)})")
@@ -420,6 +521,3 @@ def main() -> int:
 
     return 1 if has_issues else 0
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())

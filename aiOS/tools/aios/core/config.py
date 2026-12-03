@@ -1,9 +1,8 @@
 """Config — `aiOS/aios.config.json`, read through one loader.
 
-Readers disagree on purpose about a missing file: the vault tools merge defaults and
-run unconfigured, while a guard must not pass on an absent config. Both behaviours are
-legitimate and both stay — the choice is the caller's, made explicit by passing
-`defaults` or not.
+Four scripts used to read it four ways: one merged defaults and swallowed a missing
+file, the others raised. Both behaviours are legitimate and both stay — the choice
+is the caller's, made explicit by passing `defaults` or not.
 """
 from __future__ import annotations
 

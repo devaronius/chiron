@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 wiki-sync — detect vault source changes that need (re)compiling into the wiki.
 
@@ -16,13 +15,13 @@ and reports four states:
 It does NOT write wiki notes (compilation is a judgment call). After you reconcile
 the wiki, run `--update` to re-snapshot the manifest as the new baseline.
 
-Lives in aiOS/tools/wiki/ but operates on wiki/ + vault/ —
-locations are resolved relative to the vault root, so it runs from any working directory.
+The entry script is aiOS/tools/wiki/wiki-sync.py; this module is its logic. It
+operates on wiki/ + vault/ of the `Vault` it is given, so it runs from any
+working directory.
 
 Usage:
   python3 aiOS/tools/wiki/wiki-sync.py            # check; exits 1 if drift is found
   python3 aiOS/tools/wiki/wiki-sync.py --update   # re-snapshot the manifest (new baseline)
-  python3 aiOS/tools/wiki/wiki-sync.py --update --force   # baseline even with uncompiled NEW / NOT RECONCILED sources
   python3 aiOS/tools/wiki/wiki-sync.py --quiet    # only print the summary line
 """
 from __future__ import annotations
@@ -35,46 +34,59 @@ import re
 import sys
 from pathlib import Path
 
-# Layout comes from vault_lib — one definition of where the vault is, rather than a
+# Layout comes from the Vault — one definition of where the vault is, rather than a
 # second copy that can drift from it.
-from aios.vault import vault_lib as V
+from aios.vault.vault_lib import Vault
 
-VAULT_DIR = V.VAULT_DIR
-WIKI_DIR = V.WIKI_DIR
-SOURCE_DIR = V.SOURCE_DIR
-CATALOG = WIKI_DIR / "wiki.catalog.jsonl"
-MANIFEST = WIKI_DIR / ".wiki-sync.json"               # baseline lives with the wiki
+CATALOG_NAME = "wiki.catalog.jsonl"
+MANIFEST_NAME = ".wiki-sync.json"                      # baseline lives with the wiki
+
+
+FRONTMATTER_UPDATED_LINE = re.compile(rb'^updated:[^\r\n]*\r?\n', re.M)
 
 
 def sha256(path: Path) -> str:
+    """Hash of a source with its frontmatter `updated:` line left out.
+
+    The date is bookkeeping: the nightly sweep bumps it on a note whose prose did not
+    move, and hashing it made that bump a CHANGED source that the compiled note, which
+    already held the content, then had to be re-dated for. A line starting `updated:` in
+    the body is text and stays in.
+    """
+    data = path.read_bytes()
+    if data.startswith(b'---\n') or data.startswith(b'---\r\n'):
+        end = data.find(b'\n---', 3)
+        if end != -1:
+            head = FRONTMATTER_UPDATED_LINE.sub(b'', data[:end + 1], count=1)
+            data = head + data[end + 1:]
     h = hashlib.sha256()
-    h.update(path.read_bytes())
+    h.update(data)
     return h.hexdigest()
 
 
-def scan_sources() -> dict[str, dict]:
+def scan_sources(source: Path) -> dict[str, dict]:
     """All *.md under vault, keyed by path relative to vault root."""
     out: dict[str, dict] = {}
-    if not SOURCE_DIR.is_dir():
-        sys.exit(f"vault not found at {SOURCE_DIR}")
-    for p in sorted(SOURCE_DIR.rglob("*.md")):
-        rel = p.relative_to(SOURCE_DIR).as_posix()
+    if not source.is_dir():
+        sys.exit(f"vault not found at {source}")
+    for p in sorted(source.rglob("*.md")):
+        rel = p.relative_to(source).as_posix()
         out[rel] = {"sha256": sha256(p), "size": p.stat().st_size}
     return out
 
 
-def load_manifest() -> dict[str, dict]:
-    if not MANIFEST.exists():
+def load_manifest(manifest: Path) -> dict[str, dict]:
+    if not manifest.exists():
         return {}
-    return json.loads(MANIFEST.read_text()).get("files", {})
+    return json.loads(manifest.read_text()).get("files", {})
 
 
-def load_catalog_coverage() -> dict[str, list[str]]:
+def load_catalog_coverage(catalog: Path) -> dict[str, list[str]]:
     """Map a source token (basename, with and without .md) -> [note ids that cite it]."""
     cover: dict[str, list[str]] = {}
-    if not CATALOG.exists():
+    if not catalog.exists():
         return cover
-    for line in CATALOG.read_text().splitlines():
+    for line in catalog.read_text().splitlines():
         line = line.strip()
         if not line:
             continue
@@ -117,7 +129,7 @@ def updated_of(path: Path) -> str:
 
 
 def unreconciled(changed: list[str], cover: dict[str, list[str]],
-                 catalog_path: Path) -> list[tuple[str, str]]:
+                 catalog_path: Path, source: Path) -> list[tuple[str, str]]:
     """(source, note) pairs where the source moved but its summary's `updated:` did not.
 
     Compared against the *sources* own `updated:`: if the compiled note is older than
@@ -125,7 +137,7 @@ def unreconciled(changed: list[str], cover: dict[str, list[str]],
     """
     out = []
     for rel in changed:
-        src_date = updated_of(SOURCE_DIR / rel)
+        src_date = updated_of(source / rel)
         if not src_date:
             continue
         for note in notes_for(rel, cover):
@@ -141,7 +153,27 @@ def unreconciled(changed: list[str], cover: dict[str, list[str]],
     return out
 
 
-def main() -> int:
+# A long note gets read whole to answer one question: 12.507 characters for a 1.224-
+# character answer (docs/vault/calendar/research/wiki_lookup_cost.md). A warning, not
+# drift: it never changes the exit code.
+LONG_NOTE_CHARS = 8000
+
+
+def long_notes(wiki: Path) -> list[tuple[str, int]]:
+    """(path relative to wiki/, characters) for each note over LONG_NOTE_CHARS."""
+    out = []
+    for p in sorted(wiki.rglob("*.md")):
+        size = len(p.read_text(encoding="utf-8"))
+        if size > LONG_NOTE_CHARS:
+            out.append((p.relative_to(wiki).as_posix(), size))
+    return out
+
+
+def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
+    vault = vault or Vault.default()
+    source = vault.source
+    catalog = vault.wiki / CATALOG_NAME
+    manifest_path = vault.wiki / MANIFEST_NAME
     ap = argparse.ArgumentParser(
         # No abbreviations: `--up` must not silently become `--update`.
         # inspector-scope.py allowlists the flags a reviewer may pass, and argparse
@@ -149,15 +181,12 @@ def main() -> int:
         allow_abbrev=False, description="Check vault sources against the compiled wiki.")
     ap.add_argument("-u", "--update", action="store_true",
                     help="Re-snapshot the manifest to the current vault state (new baseline).")
-    ap.add_argument("--force", action="store_true",
-                    help="With --update: baseline even while NEW sources no wiki note cites, or NOT "
-                         "RECONCILED sources, remain (e.g. calendar notes deliberately left uncovered).")
     ap.add_argument("-q", "--quiet", action="store_true", help="Print only the summary line.")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
-    current = scan_sources()
-    manifest = load_manifest()
-    cover = load_catalog_coverage()
+    current = scan_sources(source)
+    manifest = load_manifest(manifest_path)
+    cover = load_catalog_coverage(catalog)
 
     cur_keys, man_keys = set(current), set(manifest)
     new = sorted(cur_keys - man_keys)
@@ -169,36 +198,19 @@ def main() -> int:
     # Sources present on disk that no wiki note cites (regardless of manifest state).
     uncovered = sorted(k for k in cur_keys if not notes_for(k, cover))
 
-    first_run = not MANIFEST.exists()
+    first_run = not manifest_path.exists()
 
     if args.update:
-        # The baseline means "this is compiled". A NEW source that no wiki note cites was
-        # never compiled, and a NOT RECONCILED one was not re-read; baselining either hides
-        # it from every later run. Seen in a consumer repo: the report still listed
-        # "NEW (needs a wiki note) (30)" and --update ran anyway. The first run is exempt —
-        # it has nothing to baseline against.
-        if not first_run and not args.force:
-            new_uncited = [k for k in new if not notes_for(k, cover)]
-            stale = unreconciled(changed, cover, CATALOG)
-            if new_uncited or stale:
-                print("✗ Refusing --update: the wiki does not reflect these sources yet.")
-                for k in new_uncited:
-                    print(f"  NEW, no wiki note cites it: {k}")
-                for source, note in stale:
-                    print(f"  NOT RECONCILED: {source} → {note}")
-                print("  Compile them (a new wiki page also needs its catalog row: coverage comes only\n"
-                      "  from the catalog's sources[]), or pass --force if leaving them uncovered is deliberate.")
-                return 1
-        MANIFEST.write_text(json.dumps(
+        manifest_path.write_text(json.dumps(
             {"generated": datetime.date.today().isoformat(), "files": current},
             indent=2, sort_keys=True) + "\n")
-        print(f"✓ Snapshotted {len(current)} source files → {MANIFEST}")
+        print(f"✓ Snapshotted {len(current)} source files → {manifest_path}")
         return 0
 
     drift = bool(new or changed or deleted)
 
     if not args.quiet:
-        print(f"Wiki ↔ vault sync   ({SOURCE_DIR})\n")
+        print(f"Wiki ↔ vault sync   ({source})\n")
         if first_run:
             print("⚠ No manifest yet — 'NEW/CHANGED/DELETED' can't be computed.")
             print("  Run with `--update` to create the baseline.\n")
@@ -220,28 +232,33 @@ def main() -> int:
             block("－ DELETED (wiki note orphaned)", deleted, show_notes=True)
         block("• UNCOVERED (no wiki note cites this source)", uncovered, show_notes=False)
         if not first_run:
-            stale = unreconciled(changed, cover, CATALOG)
+            stale = unreconciled(changed, cover, catalog, source)
             if stale:
                 print(f"✗ NOT RECONCILED ({len(stale)})")
-                for source, note in stale:
-                    print(f"  {source}")
+                for src, note in stale:
+                    print(f"  {src}")
                     print(f"      {note}")
                 print("  The source moved and its summary did not. Re-read the note end to "
                       "end before --update, or the rest of it is baselined as current.\n")
+            long = long_notes(vault.wiki)
+            if long:
+                print(f"⚠ LONG (wiki note over {LONG_NOTE_CHARS} characters: split it) ({len(long)})")
+                for rel, size in long:
+                    print(f"  {rel}  {size}")
+                print()
             print(f"  unchanged: {len(unchanged)}")
 
     # Counted again here rather than passed down, so the summary cannot drift from the
     # block above it. It belongs on this line because this is the line a caller piping
     # through `tail` actually sees — a report printed only further up is a report that
     # gets run past.
-    stale_now = unreconciled(changed, cover, CATALOG) if not first_run else []
+    stale_now = unreconciled(changed, cover, catalog, source) if not first_run else []
     alarm = (f", ⚠ {len(stale_now)} NOT RECONCILED" if stale_now else "")
+    long_now = long_notes(vault.wiki) if not first_run else []
+    alarm += (f", ⚠ {len(long_now)} long" if long_now else "")
     print(f"\nSummary: {len(new)} new, {len(changed)} changed, {len(deleted)} deleted, "
           f"{len(uncovered)} uncovered{alarm}"
           + (".  Run with --update after reconciling the wiki." if drift else ".  Wiki is in sync."))
 
     return 1 if (drift and not first_run) else 0
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())

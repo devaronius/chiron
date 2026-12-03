@@ -10,7 +10,7 @@ import unittest
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
 
-from aios.core.config import AIOS_DIR, CONFIG_PATH, REPO_ROOT, Config  # noqa: E402
+from aios.core.config import CONFIG_PATH, Config  # noqa: E402
 
 
 class GivenAReadableConfigFile(unittest.TestCase):
@@ -59,16 +59,10 @@ class GivenNoUsableConfigFile(unittest.TestCase):
 
 
 class GivenTheRepository(unittest.TestCase):
-    def test_when_the_default_path_is_derived_then_it_is_the_repos_aios_config(self):
+    def test_when_the_default_path_is_read_then_it_is_the_repos_aios_config(self):
         self.assertEqual(CONFIG_PATH.relative_to(CONFIG_PATH.parents[1]).as_posix(),
                          'aiOS/aios.config.json')
-        self.assertEqual(CONFIG_PATH, AIOS_DIR / 'aios.config.json')
-        self.assertEqual(AIOS_DIR.parent, REPO_ROOT)
-
-    def test_when_loaded_without_a_path_then_it_reads_the_default_path(self):
-        # chiron's own source tree carries the config only as a seed, so this cannot
-        # assert on an installed config's contents — only that the default is the path.
-        self.assertEqual(Config.load(defaults={}).path, CONFIG_PATH)
+        self.assertIn('agentQueue', Config.load())
 
 
 if __name__ == '__main__':

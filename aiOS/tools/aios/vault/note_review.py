@@ -1,11 +1,10 @@
-#!/usr/bin/env python3
 """
 note-review — review a single vault note for quality and completeness.
 
 Checks:
   - Frontmatter completeness, per note flavour (standard notes need up/related/created;
     atlas/apis clippings need title/source/created)
-  - Wikilink resolution against the WHOLE vault — a note linking the briefing or a
+  - Wikilink resolution against ALL of docs/ and aiOS — a note linking the briefing or a
     compiled wiki note is correct even though neither lives under vault/
   - Structure: body substance, heading presence, single-purpose heading check
   - Source traceability: unsourced prescriptive or quantitative claims. The vault rule is
@@ -27,7 +26,7 @@ import json
 import re
 from pathlib import Path
 
-from aios.vault import vault_lib as V
+from aios.vault.vault_lib import Vault, is_clipping, parse_frontmatter, required_fields_for
 
 MIN_BODY_CHARS = 100
 
@@ -45,9 +44,9 @@ CLAIM_PATTERNS = {
 def check_frontmatter(note: dict) -> list[dict]:
     issues = []
     fm = note["frontmatter"]
-    missing = V.required_fields_for(note) - set(fm.keys())
+    missing = required_fields_for(note) - set(fm.keys())
     if missing:
-        kind = "clipping" if V.is_clipping(note) else "note"
+        kind = "clipping" if is_clipping(note) else "note"
         issues.append({
             "severity": "fatal",
             "message": f"{kind} missing required fields: {', '.join(sorted(missing))}",
@@ -57,11 +56,11 @@ def check_frontmatter(note: dict) -> list[dict]:
     return issues
 
 
-def check_wikilinks(note: dict) -> list[dict]:
-    known = V.resolvable_basenames()
+def check_wikilinks(note: dict, vault: Vault) -> list[dict]:
+    known = vault.resolvable_basenames()
     return [
         {"severity": "broken", "message": f"[[{t}]] not found anywhere in the vault"}
-        for t in V.unresolved_targets(note, known)
+        for t in vault.unresolved_targets(note, known)
     ]
 
 
@@ -86,7 +85,7 @@ def check_content_quality(note: dict) -> list[dict]:
             })
 
     # A raw clipping is one fenced dump by design — headings would be noise.
-    if not headings and len(body) > MIN_BODY_CHARS and not V.is_clipping(note):
+    if not headings and len(body) > MIN_BODY_CHARS and not is_clipping(note):
         issues.append({"severity": "suggestion", "message": "No headings — add structure"})
     return issues
 
@@ -163,17 +162,17 @@ def check_process_voice(note: dict) -> list[dict]:
     }]
 
 
-def known_personas() -> set[str]:
+def known_personas(source: Path) -> set[str]:
     """Basenames under `atlas/personas/`. Resolved from disk rather than matched by
     shape, so a document that merely looks persona-shaped — `driver-device-fleet` is
     a measurement note, not a persona — is not mistaken for one."""
-    folder = V.SOURCE_DIR / 'atlas' / 'personas'
+    folder = source / 'atlas' / 'personas'
     return {p.stem for p in folder.glob('*.md')} if folder.is_dir() else set()
 
 
-def check_persona_sources(note: dict) -> list[dict]:
+def check_persona_sources(note: dict, source: Path) -> list[dict]:
     """A note that names personas should cite their source notes, not a summary of them."""
-    personas = known_personas()
+    personas = known_personas(source)
     if not personas:
         return []
     # A persona note naming its siblings, and the hub that indexes them, are not
@@ -238,7 +237,7 @@ def check_sources(note: dict) -> list[dict]:
     """
     fm = note["frontmatter"]
     # Clippings cite their origin in `source:` (singular) — that IS their traceability.
-    if fm.get("sources") or (V.is_clipping(note) and fm.get("source")):
+    if fm.get("sources") or (is_clipping(note) and fm.get("source")):
         return []
     body = note["body"]
     kinds = sorted(k for k, rx in CLAIM_PATTERNS.items() if rx.search(body))
@@ -253,15 +252,15 @@ def check_sources(note: dict) -> list[dict]:
     }]
 
 
-def review_note(path: Path) -> dict:
+def review_note(path: Path, vault: Vault) -> dict:
     if not path.exists():
         return {"error": f"File not found: {path}"}
 
     abs_path = path.resolve()
     text = abs_path.read_text(encoding="utf-8")
-    fm, body = V.parse_frontmatter(text)
+    fm, body = parse_frontmatter(text)
     try:
-        rel = abs_path.relative_to(V.SOURCE_DIR).as_posix()
+        rel = abs_path.relative_to(vault.source).as_posix()
     except ValueError:
         rel = abs_path.name
     note = {
@@ -271,11 +270,11 @@ def review_note(path: Path) -> dict:
 
     issues: list[dict] = []
     issues += check_frontmatter(note)
-    issues += check_wikilinks(note)
+    issues += check_wikilinks(note, vault)
     issues += check_content_quality(note)
     issues += check_research_structure(note)
     issues += check_process_voice(note)
-    issues += check_persona_sources(note)
+    issues += check_persona_sources(note, vault.source)
     issues += check_sources(note)
 
     weights = {"fatal": 10, "broken": 8, "empty": 6, "suggestion": 1, "info": 0}
@@ -303,19 +302,17 @@ def format_review(r: dict) -> str:
     return "\n".join(lines)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
+    vault = vault or Vault.default()
     ap = argparse.ArgumentParser(description="Review a vault note for quality.")
     ap.add_argument("path", type=Path, help="Path to the .md file to review")
     ap.add_argument("--json", action="store_true", help="Output as JSON")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
-    result = review_note(args.path)
+    result = review_note(args.path, vault)
     print(json.dumps(result, indent=2) if args.json else format_review(result))
 
     if "error" in result:
         return 1
     return 0 if result["health"] in ("excellent", "good") else 1
 
-
-if __name__ == "__main__":
-    raise SystemExit(main())

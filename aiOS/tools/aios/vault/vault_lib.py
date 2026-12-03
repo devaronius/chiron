@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 vault_lib — shared loading/resolution helpers for the aiOS vault scripts.
 
@@ -11,15 +10,19 @@ Key facts this module encodes about the vault:
 
   * A wikilink may resolve OUTSIDE vault/ — the briefing note sits at the vault
     root, compiled notes live in wiki/, and the maps live in aiOS/maps/. Resolving
-    against vault/ alone reports ~69% false "broken link" positives, so resolution
+    against vault alone reports ~69% false "broken link" positives, so resolution
     scans every markdown root in the vault.
   * Notes come in two frontmatter flavours: standard vault notes (up/related/created)
     and raw API clippings under atlas/apis/ (title/source/created, tagged `clippings`).
     A single REQUIRED_FIELDS set wrongly fails every clipping.
 
 Project-specific values are never hardcoded here — they come from
-`aiOS/aios.config.json`, so this file stays identical across every vault and can be
-upgraded in place. An unconfigured vault runs on the defaults below.
+`aiOS/aios.config.json`. An unconfigured vault runs on the defaults below.
+
+Where the vault is, and what its config says, is a `Vault`: built once by the entry
+script (`Vault.default()`) and passed to whatever needs it, so a test builds one over
+a temp dir instead of patching module globals. Everything that needs no vault — the
+frontmatter parser, the link and open-item rules — stays a plain function.
 
 Not a CLI — import it.
 """
@@ -27,74 +30,38 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 
-from aios.core.config import AIOS_DIR, CONFIG_PATH, REPO_ROOT, Config
-from aios.core.git import Git
+from aios.core.config import AIOS_DIR, REPO_ROOT, Config
 
 # ── Layout ─────────────────────────────────────────────────────
 
-# aiOS is project-owned and lives at the repo root, beside the vault rather than inside
-# it. It is the one fixed point, so `aios.core.config` derives the operating layer and the
-# repo from its own location (AIOS_DIR, REPO_ROOT, CONFIG_PATH, imported above). The vault
-# is derived from config below, because it cannot be known before the config is read.
+# Vault directory name used when the vault is not the repo root itself.
+VAULT_DIR_NAME = "docs"
 
 DEFAULT_CONFIG = {
     "briefingNote": "project-brief",
     "rootNotes": [],
-    "wikiSkillName": "vault-wiki-sync",
+    "wikiSkillName": "wiki-sync",
     "vaultAtRepoRoot": False,
-    # Directory holding the notes when the vault is not the repo root itself. `docs/` by
-    # convention; a repo that already means something else by that name says so here
-    # rather than forking the scripts to find its own vault.
-    "vaultDir": "docs",
     "codeVocabulary": [],
     "captureKeywords": {},
     "code": {},
-    # Declared absences. Each entry is {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD",
-    # "why": "..."} with both ends inclusive. The calendar-cadence checks skip these
-    # days: a day with nobody working it is not a hole in the record. `why` is
-    # required by convention, not by the parser — a future reader seeing weeks of
-    # skipped days needs to know it was declared, not a checker quietly weakened.
-    "calendar": {"absences": []},
     # A shipped effort note stays whole this many workdays (Mon–Fri) after its
     # `shipped:` date; after that vault-lint reports it as due to be distilled into
-    # atlas and replaced by a stub (vault-map → "Retiring a shipped effort").
+    # atlas and replaced by a stub (`vault-modeling` → `retire-effort.md`).
     "efforts": {"stubAfterWorkdays": 14},
     # Who an open item's [assignee::] routes to. `self` is the human this vault belongs
-    # to; `agent` is a reserved literal, not configurable. Anything else is someone else
-    # and is never surfaced unless asked for. Empty `self` means nothing routes to the
-    # human lane, so an unconfigured vault shows every item as unrouted rather than
-    # silently claiming them.
-    "assignees": {"self": ""},
+    # to: blocked items no person holds go to them. `people` maps a git email to a
+    # handle, so the session digest is the lane of whoever is at the keyboard; someone
+    # unmapped sees only the unrouted items. `agent` is a reserved literal, not
+    # configurable. Empty `self` means no blocked item silently lands on anyone.
+    "assignees": {"self": "", "people": {}},
 }
 
-
-def _load_config() -> dict:
-    # With defaults, a missing or malformed file yields the defaults alone: an
-    # unconfigured vault still runs.
-    return dict(Config.load(CONFIG_PATH, defaults=DEFAULT_CONFIG))
-
-
-CONFIG = _load_config()
-
-# Where the notes live. The mode is explicit config, not detection: `.git` is a file,
-# not a directory, in worktrees and submodules, so sniffing for it misreports both.
-VAULT_DIR = REPO_ROOT if CONFIG["vaultAtRepoRoot"] else REPO_ROOT / CONFIG["vaultDir"]
-# "Vault" names two scopes: VAULT_DIR is the Obsidian root (`docs/`, where the briefing and
-# the ledgers sit); SOURCE_DIR is the notes folder inside it (`docs/vault/`).
-SOURCE_DIR = VAULT_DIR / "vault"
-IDEAVERSE_DIR = SOURCE_DIR  # pre-3.0.0 name, kept so a local/ script that imports it still runs
-WIKI_DIR = VAULT_DIR / "wiki"
-
-# Markdown roots a wikilink may resolve into. Deliberately explicit rather than walking
-# the whole vault: with the vault at the repo root a full walk pulls in every README,
-# CHANGELOG and vendored dependency, so broken links silently "resolve" against
-# unrelated files and duplicate-basename detection drowns in noise.
-# Absolute, not vault-relative names: aiOS sits outside the vault at the repo root,
-# so these cannot all be resolved against a single parent.
-SCAN_ROOTS = (SOURCE_DIR, WIKI_DIR, AIOS_DIR)
 
 # Top-level notes that are vault content. In a `docs/`-style vault the whole directory is
 # the vault, so every top-level note counts. At the repo root it does not: README,
@@ -116,11 +83,6 @@ FRAMEWORK_ROOT_NOTES = {
     "open_item",        # framework concept
     "index",            # wiki index
 }
-ROOT_NOTES = (
-    FRAMEWORK_ROOT_NOTES
-    | {CONFIG["briefingNote"]}      # the briefing — vault root, points inward
-    | set(CONFIG["rootNotes"])
-)
 
 # Frontmatter contracts per note flavour.
 REQUIRED_FIELDS_STANDARD = {"up", "related", "created"}
@@ -248,6 +210,22 @@ def kind_issue(note: dict, rel_path: str) -> tuple[str, str] | None:
     return None
 
 
+RESEARCH_DIR = "calendar/research/"
+
+
+def research_author_issue(note: dict, rel_path: str) -> tuple[str, str] | None:
+    """(lint tag, reason) when a research note does not name its author.
+
+    The PDF builder cites a note by its author, and git cannot stand in for the field:
+    a squash merge keeps one committer and drops the co-author trailers.
+    """
+    if not rel_path.startswith(RESEARCH_DIR):
+        return None
+    if str(note["frontmatter"].get("author", "") or "").strip():
+        return None
+    return "RESEARCH-AUTHOR", "missing or empty `author:` — research notes name who researched them"
+
+
 def is_clipping(note: dict) -> bool:
     """Raw API/source clippings follow a different frontmatter contract."""
     tags = note["frontmatter"].get("tags", [])
@@ -262,7 +240,7 @@ def required_fields_for(note: dict) -> set[str]:
 
 # ── Loading ────────────────────────────────────────────────────
 
-def load_notes(root: Path = SOURCE_DIR) -> list[dict]:
+def load_notes(root: Path) -> list[dict]:
     """Load every markdown note under `root` as {path, basename, frontmatter, body}."""
     notes = []
     if not root.is_dir():
@@ -278,33 +256,6 @@ def load_notes(root: Path = SOURCE_DIR) -> list[dict]:
             "body": body.strip(),
         })
     return notes
-
-
-def markdown_files() -> list[Path]:
-    """Every markdown file that counts as vault content.
-
-    The SCAN_ROOTS plus top-level notes (the briefing and the generated ledgers) —
-    see SCAN_ROOTS for why this is a fixed list rather than a walk.
-    """
-    out: list[Path] = []
-    for d in SCAN_ROOTS:
-        if d.is_dir():
-            out += [p for p in sorted(d.rglob("*.md")) if "/.obsidian/" not in p.as_posix()]
-    top = sorted(VAULT_DIR.glob("*.md"))
-    if CONFIG["vaultAtRepoRoot"]:
-        wanted = FRAMEWORK_TOP_LEVEL | {f"{CONFIG['briefingNote']}.md"}
-        top = [p for p in top if p.name in wanted]
-    out += top
-    return out
-
-
-def resolvable_basenames() -> set[str]:
-    """Every basename a [[wikilink]] may legitimately point at.
-
-    Spans the vault — vault notes, compiled wiki notes, aiOS maps/templates, and
-    top-level notes like the briefing.
-    """
-    return {p.stem for p in markdown_files()}
 
 
 def link_targets(note: dict) -> set[str]:
@@ -323,12 +274,16 @@ def link_targets(note: dict) -> set[str]:
     return targets
 
 
-def unresolved_targets(note: dict, known: set[str]) -> list[str]:
-    """Targets in `note` that resolve to nothing. Applies all skip rules."""
+def unresolved_targets(note: dict, known: set[str], vault_dir_name: str) -> list[str]:
+    """Targets in `note` that resolve to nothing. Applies all skip rules.
+
+    `vault_dir_name` is the vault folder's own name: a link spelled from it
+    (`[[docs/...]]`) is a path, not a note. `Vault.unresolved_targets` supplies it.
+    """
     headings = re.findall(r"^#{1,6}\s+(.+)$", note["body"], re.MULTILINE)
     missing = []
     for t in sorted(link_targets(note)):
-        if t.startswith("#") or t.startswith(f"{VAULT_DIR.name}/") or t.startswith("."):
+        if t.startswith("#") or t.startswith(f"{vault_dir_name}/") or t.startswith("."):
             continue
         if t in PLACEHOLDER_TARGETS or PLACEHOLDER_DATE_RE.match(t):
             continue
@@ -389,35 +344,8 @@ def item_key(text: str) -> str:
     return " ".join(t.split()[:10])              # first 10 words identify the item
 
 
-# ── Git ────────────────────────────────────────────────────────
-
-def git_last_modified(path: Path, modifications_only: bool = True) -> str | None:
-    """Last commit date (YYYY-MM-DD) touching `path`, or None.
-
-    `modifications_only` restricts to commits that MODIFIED the file (--diff-filter=M).
-    This matters in any squash-merging repo: a single squashed PR can ADD dozens of
-    vault notes in one commit, and counting that as "last touched" makes every note look
-    days stale when nothing was edited at all. Most notes never get a modify-commit, so
-    without this filter the freshness signal is a pure squash artifact.
-    """
-    argv = ["log", "-1", "--format=%ad", "--date=short"]
-    if modifications_only:
-        argv.append("--diff-filter=M")
-    argv += ["--", str(path)]
-    return Git(REPO_ROOT).try_run(*argv, timeout=15) or None
-
-
 def today() -> date:
     return date.today()
-
-
-def vault_rel(*parts: str) -> str:
-    """A vault path written as a reader of a generated file needs it: relative to the
-    repo root, so it can be pasted straight into a shell. Docstrings may say `<vault>`;
-    generated output must not.
-    """
-    prefix = "" if CONFIG["vaultAtRepoRoot"] else f"{VAULT_DIR.name}/"
-    return prefix + "/".join(parts)
 
 
 # ── Swagger clippings ──────────────────────────────────────────
@@ -446,3 +374,136 @@ def swagger_schemas(note: dict) -> dict[str, set[str]]:
         for name, body in schemas.items()
         if isinstance(body, dict)
     }
+
+
+def swagger_enum_members(note: dict) -> dict[str, set[str]]:
+    """{SchemaName: {member, ...}} from each enum's `x-enum-varnames` in an atlas/apis clipping."""
+    m = JSON_FENCE_RE.search(note["body"])
+    if not m:
+        return {}
+    try:
+        spec = json.loads(m.group(1))
+    except (json.JSONDecodeError, TypeError):
+        return {}
+    schemas = spec.get("components", {}).get("schemas", {})
+    if not isinstance(schemas, dict):
+        return {}
+    return {
+        name: {str(member) for member in body["x-enum-varnames"]}
+        for name, body in schemas.items()
+        if isinstance(body, dict) and body.get("x-enum-varnames")
+    }
+
+
+# ── The vault ──────────────────────────────────────────────────
+
+class Vault:
+    """Where the vault is and what its config says — everything the scripts used to
+    read from module globals."""
+
+    def __init__(self, config: Mapping, repo_root: Path = REPO_ROOT,
+                 aios_dir: Path = AIOS_DIR):
+        self.config = config
+        self.repo_root = repo_root
+        self.aios_dir = aios_dir
+        # Where the notes live. The mode is explicit config, not detection: `.git` is a
+        # file, not a directory, in worktrees and submodules, so sniffing for it
+        # misreports both.
+        self.root = repo_root if config["vaultAtRepoRoot"] else repo_root / VAULT_DIR_NAME
+        self.source = self.root / "vault"
+        self.wiki = self.root / "wiki"
+        # Markdown roots a wikilink may resolve into. Deliberately explicit rather than
+        # walking the whole vault: with the vault at the repo root a full walk pulls in
+        # every README, CHANGELOG and vendored dependency, so broken links silently
+        # "resolve" against unrelated files and duplicate-basename detection drowns in
+        # noise. Absolute, not vault-relative: aiOS sits outside the vault at the repo
+        # root, so these cannot all be resolved against a single parent.
+        self.scan_roots = (self.source, self.wiki, aios_dir)
+        self.root_notes = (
+            FRAMEWORK_ROOT_NOTES
+            | {config["briefingNote"]}      # the briefing — vault root, points inward
+            | set(config["rootNotes"])
+        )
+
+    @classmethod
+    def default(cls) -> Vault:
+        """This repo's vault, configured by aiOS/aios.config.json over DEFAULT_CONFIG."""
+        return cls(Config.load(defaults=DEFAULT_CONFIG))
+
+    def load_notes(self) -> list[dict]:
+        """Every note under vault/ — see `load_notes`."""
+        return load_notes(self.source)
+
+    def markdown_files(self) -> list[Path]:
+        """Every markdown file that counts as vault content.
+
+        The scan roots plus top-level notes (the briefing and the generated ledgers) —
+        see `scan_roots` for why this is a fixed list rather than a walk.
+        """
+        out: list[Path] = []
+        for d in self.scan_roots:
+            if d.is_dir():
+                out += [p for p in sorted(d.rglob("*.md")) if "/.obsidian/" not in p.as_posix()]
+        top = sorted(self.root.glob("*.md"))
+        if self.config["vaultAtRepoRoot"]:
+            wanted = FRAMEWORK_TOP_LEVEL | {f"{self.config['briefingNote']}.md"}
+            top = [p for p in top if p.name in wanted]
+        out += top
+        return out
+
+    def resolvable_basenames(self) -> set[str]:
+        """Every basename a [[wikilink]] may legitimately point at.
+
+        Spans docs/ and aiOS — vault notes, compiled wiki notes, aiOS maps/templates, and
+        top-level notes like the briefing.
+        """
+        return {p.stem for p in self.markdown_files()}
+
+    def unresolved_targets(self, note: dict, known: set[str]) -> list[str]:
+        """`unresolved_targets` for a note of this vault."""
+        return unresolved_targets(note, known, self.root.name)
+
+    def rel(self, *parts: str) -> str:
+        """A vault path written as a reader of a generated file needs it: relative to the
+        repo root, so it can be pasted straight into a shell. Docstrings may say `<vault>`;
+        generated output must not.
+        """
+        prefix = "" if self.config["vaultAtRepoRoot"] else f"{self.root.name}/"
+        return prefix + "/".join(parts)
+
+    def git_last_modified(self, path: Path, modifications_only: bool = True) -> str | None:
+        """Last commit date (YYYY-MM-DD) that changed the content of `path`, or None.
+
+        `modifications_only` restricts to commits that MODIFIED the file (--diff-filter=M).
+        This matters in any squash-merging repo: a single squashed PR can ADD dozens of
+        vault notes in one commit, and counting that as "last touched" makes every note look
+        days stale when nothing was edited at all. Most notes never get a modify-commit, so
+        without this filter the freshness signal is a pure squash artifact.
+
+        A commit whose only change is the `updated:` frontmatter line does not count either:
+        that is a bump, not an edit, and measuring against it makes the staleness check flag
+        the sweep's own fix one run later.
+        """
+        cmd = ["git", "log", "-p", "-U0", "--format=commit-date:%ad", "--date=short"]
+        if modifications_only:
+            cmd.append("--diff-filter=M")
+        cmd += ["--", str(path)]
+        try:
+            proc = subprocess.Popen(cmd, cwd=self.repo_root, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, text=True)
+        except OSError:
+            return None
+        commit_date = None
+        in_hunk = False
+        with proc:
+            for line in proc.stdout:
+                if line.startswith("commit-date:"):
+                    commit_date, in_hunk = line[len("commit-date:"):].strip(), False
+                elif line.startswith("diff --git"):
+                    in_hunk = False
+                elif line.startswith("@@ "):
+                    in_hunk = True
+                elif in_hunk and line[:1] in "+-" and not line[1:].startswith("updated:"):
+                    proc.kill()
+                    return commit_date
+        return None
