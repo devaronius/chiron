@@ -51,7 +51,7 @@ class TestDatedRecordsAreNotDeadlines(unittest.TestCase):
 
     def test_a_history_stamp_is_not_flagged(self):
         self.assertEqual(
-            conflicts('- **Progress, 2026-10-06 (stéfan klerkx):** the navigation guard '
+            conflicts('- **Progress, 2026-10-06 (a reviewer):** the navigation guard '
                       'stays until the router lands'), [])
 
     def test_a_line_in_the_schema_note_is_not_flagged(self):
