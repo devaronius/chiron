@@ -39,14 +39,18 @@ from aios.core.config import AIOS_DIR, REPO_ROOT, Config
 
 # ── Layout ─────────────────────────────────────────────────────
 
-# Vault directory name used when the vault is not the repo root itself.
-VAULT_DIR_NAME = "docs"
-
 DEFAULT_CONFIG = {
     "briefingNote": "project-brief",
     "rootNotes": [],
-    "wikiSkillName": "wiki-sync",
+    "wikiSkillName": "vault-wiki-sync",
     "vaultAtRepoRoot": False,
+    # Directory holding the notes when the vault is not the repo root itself. `docs/` by
+    # convention; a repo that already means something else by that name says so here
+    # rather than forking the scripts to find its own vault.
+    "vaultDir": "docs",
+    # The branch work merges into, read through the `origin` remote: what the research
+    # and dispatch tools treat as "merged", and what a research branch is finished onto.
+    "baseBranch": "main",
     "codeVocabulary": [],
     "captureKeywords": {},
     "code": {},
@@ -54,6 +58,12 @@ DEFAULT_CONFIG = {
     # `shipped:` date; after that vault-lint reports it as due to be distilled into
     # atlas and replaced by a stub (`vault-modeling` → `retire-effort.md`).
     "efforts": {"stubAfterWorkdays": 14},
+    # Declared absences. Each entry is {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD",
+    # "why": "..."} with both ends inclusive. The calendar-cadence checks skip these
+    # days: a day with nobody working it is not a hole in the record. `why` is
+    # required by convention, not by the parser — a future reader seeing weeks of
+    # skipped days needs to know it was declared, not a checker quietly weakened.
+    "calendar": {"absences": []},
     # Who an open item's [assignee::] routes to. `self` is the human this vault belongs
     # to: blocked items no person holds go to them. `people` maps a git email to a
     # handle, so the session digest is the lane of whoever is at the keyboard; someone
@@ -240,8 +250,13 @@ def required_fields_for(note: dict) -> set[str]:
 
 # ── Loading ────────────────────────────────────────────────────
 
-def load_notes(root: Path) -> list[dict]:
-    """Load every markdown note under `root` as {path, basename, frontmatter, body}."""
+def load_notes(root: Path | None = None) -> list[dict]:
+    """Load every markdown note under `root` as {path, basename, frontmatter, body}.
+
+    `root` defaults to this repo's notes folder, for the scripts outside the package that
+    called it bare before `Vault`."""
+    if root is None:
+        root = Vault.default().source
     notes = []
     if not root.is_dir():
         return notes
@@ -409,7 +424,8 @@ class Vault:
         # Where the notes live. The mode is explicit config, not detection: `.git` is a
         # file, not a directory, in worktrees and submodules, so sniffing for it
         # misreports both.
-        self.root = repo_root if config["vaultAtRepoRoot"] else repo_root / VAULT_DIR_NAME
+        self.root = (repo_root if config["vaultAtRepoRoot"]
+                     else repo_root / config.get("vaultDir", DEFAULT_CONFIG["vaultDir"]))
         self.source = self.root / "vault"
         self.wiki = self.root / "wiki"
         # Markdown roots a wikilink may resolve into. Deliberately explicit rather than
@@ -429,6 +445,16 @@ class Vault:
     def default(cls) -> Vault:
         """This repo's vault, configured by aiOS/aios.config.json over DEFAULT_CONFIG."""
         return cls(Config.load(defaults=DEFAULT_CONFIG))
+
+    @property
+    def base_branch(self) -> str:
+        """The branch work merges into (`baseBranch`), without its remote."""
+        return self.config.get("baseBranch") or DEFAULT_CONFIG["baseBranch"]
+
+    @property
+    def base_ref(self) -> str:
+        """`origin/<baseBranch>`: the base as merged, not as checked out here."""
+        return f"origin/{self.base_branch}"
 
     def load_notes(self) -> list[dict]:
         """Every note under vault/ — see `load_notes`."""
@@ -507,3 +533,30 @@ class Vault:
                     proc.kill()
                     return commit_date
         return None
+
+
+# ── The names before `Vault` ───────────────────────────────────
+
+# Scripts outside the package — a vault's `local/` tools, a module's own (archive-lint
+# reads `SOURCE_DIR`) — import these from `vault_lib` by name, and a consumer's edited
+# copy cannot be asked to change. Computed on first use from `Vault.default()`, never at
+# import, so nothing in the package depends on them.
+_LEGACY = {
+    "CONFIG": lambda v: dict(v.config),
+    "VAULT_DIR": lambda v: v.root,
+    "SOURCE_DIR": lambda v: v.source,
+    "IDEAVERSE_DIR": lambda v: v.source,   # the pre-3.0.0 name of SOURCE_DIR
+    "WIKI_DIR": lambda v: v.wiki,
+    "SCAN_ROOTS": lambda v: v.scan_roots,
+    "ROOT_NOTES": lambda v: v.root_notes,
+    "markdown_files": lambda v: v.markdown_files,
+    "resolvable_basenames": lambda v: v.resolvable_basenames,
+    "vault_rel": lambda v: v.rel,
+    "git_last_modified": lambda v: v.git_last_modified,
+}
+
+
+def __getattr__(name: str):
+    if name in _LEGACY:
+        return _LEGACY[name](Vault.default())
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
