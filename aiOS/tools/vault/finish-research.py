@@ -5,8 +5,8 @@ Entry script for `aios.vault.finish_research`.
 
 Usage:
   python3 aiOS/tools/vault/finish-research.py list
-  python3 aiOS/tools/vault/finish-research.py prepare research/49389-attention-pass <dir>
-  python3 aiOS/tools/vault/finish-research.py publish research/49389-attention-pass <dir>
+  python3 aiOS/tools/vault/finish-research.py prepare research/123-attention-pass <dir>
+  python3 aiOS/tools/vault/finish-research.py publish research/123-attention-pass <dir>
 """
 import pathlib
 import sys

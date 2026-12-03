@@ -1,13 +1,18 @@
 """research.plan: what a researcher's publish writes into the effort, and what it refuses.
 
 The researcher closes its own `research` item and leaves its findings under the paired
-`review` item, by script, in the commit that carries its note (#48064). These tests pin
-which items qualify and what the effort note looks like afterwards.
+`review` item, by script, in the commit that carries its note. These tests pin which
+items qualify, what the effort note looks like afterwards, and the command line: `show`
+reads the base branch, and `publish` refuses when no tracker is joined to it.
 """
 from __future__ import annotations
 
+import contextlib
+import io
 import pathlib
+import subprocess
 import sys
+import tempfile
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -15,6 +20,7 @@ sys.path.insert(0, str(HERE.parents[2]))
 
 from aios.vault import research  # noqa: E402
 from aios.vault.open_items.items import item_id, scan_notes  # noqa: E402
+from aios.vault.vault_lib import DEFAULT_CONFIG, Vault  # noqa: E402
 
 RESEARCH = 'Find out how long an activation code lives'
 REVIEW = 'Route the code-lifetime findings into the effort'
@@ -31,7 +37,7 @@ def effort(research_fields: str = '[needs:: research] [status:: open]',
 
 
 class TestWhatAPublishWrites(unittest.TestCase):
-    """48064-AC1: the research item is done and the review names the note, by script."""
+    """The research item is done and the review names the note, by script."""
 
     def published(self, text: str) -> tuple[dict, dict]:
         """The plan, which rewrites exactly the effort note, and its items by id."""
@@ -96,6 +102,108 @@ class TestShowingTheItem(unittest.TestCase):
     def test_an_unknown_id_says_so(self):
         with self.assertRaises(research.ResearchError):
             research.show(scan_notes([(EFFORT, effort())]), 'deadbeef')
+
+
+class CommandLineCase(unittest.TestCase):
+    """A bare `origin` whose base branch (`trunk`, not the default) holds the effort, and a
+    clone of it the command runs in. Nothing here imports a tracker."""
+
+    BASE = 'trunk'
+    AT_REPO_ROOT = False
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(['git', '-C', str(self.repo), *args], check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        origin, self.repo = root / 'origin.git', root / 'repo'
+        subprocess.run(['git', 'init', '-q', '--bare', '-b', self.BASE, str(origin)], check=True)
+        subprocess.run(['git', 'clone', '-q', str(origin), str(self.repo)], check=True,
+                       capture_output=True)
+        self.git('config', 'user.email', 't@t')
+        self.git('config', 'user.name', 't')
+        config = {**DEFAULT_CONFIG, 'baseBranch': self.BASE, 'vaultAtRepoRoot': self.AT_REPO_ROOT}
+        self.vault = Vault(config, repo_root=self.repo, aios_dir=self.repo / 'aiOS')
+        note = self.vault.source / EFFORT
+        note.parent.mkdir(parents=True)
+        note.write_text(effort(), encoding='utf-8')
+        self.git('add', '-A')
+        self.git('commit', '-q', '-m', 'effort')
+        self.git('push', '-q', 'origin', f'HEAD:{self.BASE}')
+
+    def run_main(self, *argv: str, publish=None) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = research.main(list(argv), publish=publish, vault=self.vault)
+        return code, out.getvalue(), err.getvalue()
+
+    def publish_argv(self) -> list[str]:
+        return ['publish', '--item', RID, '--review', VID, '--slug', 'code-lifetime',
+                '--note', f"{self.vault.rel('vault')}/{NOTE}", '--title', 'code lifetime']
+
+
+class TestShowOnTheCommandLine(CommandLineCase):
+    def test_it_reads_the_item_from_the_base_branch(self):
+        code, out, _ = self.run_main('show', '--item', RID)
+        self.assertEqual(code, 0)
+        self.assertIn(f'review: {VID}', out)
+
+    def test_an_uncommitted_edit_is_not_what_it_reads(self):
+        # The dispatcher may be mid-edit on the effort note; the researcher reads the base.
+        (self.vault.source / EFFORT).write_text('', encoding='utf-8')
+        code, out, _ = self.run_main('show', '--item', RID)
+        self.assertEqual(code, 0)
+        self.assertIn(RESEARCH, out)
+
+    def test_an_unknown_id_exits_1_with_a_message(self):
+        code, _, err = self.run_main('show', '--item', 'deadbeef')
+        self.assertEqual(code, 1)
+        self.assertIn('deadbeef names no open item', err)
+
+
+class TestPublishWithoutATracker(CommandLineCase):
+    """A project whose entry script joins no tracker: `publish` says so, and exits 1."""
+
+    def test_it_refuses_with_a_message_not_a_traceback(self):
+        code, out, err = self.run_main(*self.publish_argv())
+        self.assertEqual(code, 1)
+        self.assertIn('publish needs a tracker', err)
+        self.assertNotIn('Traceback', out + err)
+
+    def test_it_changes_nothing(self):
+        before = self.git('rev-parse', 'HEAD')
+        self.run_main(*self.publish_argv())
+        self.assertEqual(self.git('rev-parse', 'HEAD'), before)
+        self.assertEqual(self.git('status', '--porcelain'), '')
+
+
+class TestPublishHandsTheTrackerTheEdits(CommandLineCase):
+    def published(self) -> dict:
+        handed = {}
+        code, _, err = self.run_main(*self.publish_argv(), publish=lambda **kw: handed.update(kw))
+        self.assertEqual(code, 0, err)
+        return handed
+
+    def test_the_edits_are_repo_relative_paths_of_the_vault(self):
+        edits = self.published()['edits'](self.vault.base_ref)
+        self.assertEqual(list(edits), [f"{self.vault.rel('vault')}/{EFFORT}"])
+        self.assertIn('findings: [[code-lifetime]]', next(iter(edits.values())))
+
+    def test_the_note_is_passed_on_as_given(self):
+        self.assertEqual(self.published()['note'], f"{self.vault.rel('vault')}/{NOTE}")
+
+
+class TestPublishAtTheRepoRoot(TestPublishHandsTheTrackerTheEdits):
+    """The same, for a vault at the repo root: its notes are under `vault/`, not `docs/`."""
+
+    AT_REPO_ROOT = True
+
+    def test_the_prefix_is_the_root_vaults(self):
+        edits = self.published()['edits'](self.vault.base_ref)
+        self.assertEqual(list(edits), [f'vault/{EFFORT}'])
 
 
 if __name__ == '__main__':

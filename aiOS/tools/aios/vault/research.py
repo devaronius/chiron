@@ -15,10 +15,10 @@ from collections.abc import Callable
 from datetime import date
 from pathlib import PurePosixPath
 
-from aios.core.config import REPO_ROOT
-from aios.core.git import Git
+from aios.core.git import Git, GitError
 from aios.vault.open_items import edit
 from aios.vault.open_items.items import item_id, notes_at, scan, scan_notes
+from aios.vault.vault_lib import Vault
 
 
 class ResearchError(Exception):
@@ -75,10 +75,13 @@ def show(items: list, research: str) -> str:
 
 
 def main(argv: list[str] | None = None, *,
-         publish: Callable[..., None] | None = None) -> int:
-    """`publish` is handed in by the entry script, which joins this to the board side:
-    a vault module does not import `aios.ado`. It is called with the parsed arguments and
-    `edits`, the function that turns development at a commit into the item edits."""
+         publish: Callable[..., None] | None = None, vault: Vault | None = None) -> int:
+    """`publish` is handed in by the entry script, which joins this to the project's
+    tracker: a vault module imports no tracker. It is called with the parsed arguments and
+    `edits`, the function that turns the base branch at a commit into the item edits.
+    Without one, `publish` refuses and `show` works as ever."""
+    vault = vault or Vault.default()
+    source_rel = vault.rel('vault')
     parser = argparse.ArgumentParser(
         prog='research.py', description='The researcher\'s verbs on an open research item.')
     verbs = parser.add_subparsers(dest='verb', required=True)
@@ -88,29 +91,35 @@ def main(argv: list[str] | None = None, *,
     pub.add_argument('--item', required=True, help='the research item id')
     pub.add_argument('--review', required=True, help='the review item waiting on it')
     pub.add_argument('--slug', required=True, help='kebab-case; the branch is research/<item>-<slug>')
-    pub.add_argument('--note', required=True, help='the findings note, under docs/vault/')
+    pub.add_argument('--note', required=True, help=f'the findings note, under {source_rel}/')
     pub.add_argument('--title', required=True, help='the PR title after "research findings for"')
     pub.add_argument('--description', help='the PR description')
     args = parser.parse_args(argv)
+    if args.verb == 'publish' and publish is None:
+        # Refused before anything is fetched or read: there is nowhere to publish to.
+        print('research.py: publish needs a tracker to open its pull request on, and this '
+              "project's entry script hands in none. Commit the note and close the item "
+              'by hand, or join a tracker in aiOS/tools/vault/research.py.', file=sys.stderr)
+        return 1
 
-    # Read from development as committed, never the working tree: the dispatcher may be
-    # mid-edit on the effort note, and a publish builds on development too.
-    Git(REPO_ROOT).run('fetch', '--quiet', 'origin', 'development')
-    vault = REPO_ROOT / 'docs' / 'vault'
+    # Read from the base branch as committed, never the working tree: the dispatcher may be
+    # mid-edit on the effort note, and a publish builds on the base branch too.
+    prefix = f'{source_rel}/'
     try:
+        Git(vault.repo_root).run('fetch', '--quiet', 'origin', vault.base_branch)
         if args.verb == 'show':
-            print(show(scan(date.today(), vault, ref='origin/development'), args.item))
+            print(show(scan(date.today(), vault.source, ref=vault.base_ref), args.item))
             return 0
-        note = PurePosixPath(args.note).as_posix().removeprefix('docs/vault/')
+        note = PurePosixPath(args.note).as_posix().removeprefix(prefix)
 
         def edits(parent: str) -> dict[str, str]:
-            planned = plan(notes_at(vault, parent), args.item, args.review, note,
+            planned = plan(notes_at(vault.source, parent), args.item, args.review, note,
                            date.today().isoformat())
-            return {f'docs/vault/{path}': text for path, text in planned.items()}
+            return {f'{prefix}{path}': text for path, text in planned.items()}
 
         publish(item=args.item, slug=args.slug, note=args.note, title=args.title,
                 description=args.description, edits=edits)
-    except ResearchError as exc:
+    except (ResearchError, GitError) as exc:
         print(f'research.py: {exc}', file=sys.stderr)
         return 1
     return 0
