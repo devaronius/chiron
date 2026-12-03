@@ -55,17 +55,15 @@ VAULT_LINK_RE = re.compile(r"\]\((/[A-Za-z0-9._\-/]+)\)")
 def load_script(stem: str, required: bool = True):
     """Import a sibling tool's module by its script name (`vault-lint` → `aios.vault.vault_lint`).
 
-    Returns None for an absent optional tool. Not every vault installs every tool —
+    Returns None for an optional tool whose script is absent. Not every vault installs every tool —
     the code-aware ones only make sense where there is code to scan — and a missing
     optional tool must cost its section, not the whole report.
     """
-    name = f"aios.vault.{stem.replace('-', '_')}"
-    try:
-        return importlib.import_module(name)
-    except ModuleNotFoundError as e:
-        if required or e.name != name:
-            raise
+    # Whether a vault has the tool is still read off its script, which is what a vault
+    # opts out by deleting — the module behind it always ships.
+    if not required and not any(V.AIOS_DIR.glob(f"tools/*/{stem}.py")):
         return None
+    return importlib.import_module(f"aios.vault.{stem.replace('-', '_')}")
 
 
 # ── Section 5: aiOS invariants (this script's own checks) ──────

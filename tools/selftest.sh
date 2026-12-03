@@ -587,6 +587,27 @@ PRE_AIOS=v3.1.0
 OLD="$WORK/chiron-pre-aios"
 if git -C "$CHIRON" rev-parse -q --verify "$PRE_AIOS^{commit}" >/dev/null; then
   mkdir -p "$OLD" && git -C "$CHIRON" archive "$PRE_AIOS" | tar -x -C "$OLD"
+  # Before the release bumps VERSION, a vault at the same number is in verify mode, and
+  # bootstrap-vault installs from a pulled checkout, so a consumer meets this tree that
+  # way first. Verify writes UPDATEs; it must add the package those shims import, while a
+  # recorded file the user deleted stays a report.
+  T20=$(new_repo pre-aios-verify)
+  python3 "$OLD/tools/chiron-install.py" --target "$T20" --apply --project-name "Pre" >/dev/null
+  rm "$T20/aiOS/templates/base.md"
+  out=$(inst --target "$T20" --apply 2>&1)
+  if [ "$(cat "$OLD/VERSION")" = "$(cat "$CHIRON/VERSION")" ]; then
+    grep -q "mode: verify" <<<"$out" && ok "same VERSION: verify mode" || bad "same VERSION: verify mode"
+  fi
+  [ -f "$T20/aiOS/tools/aios/vault/vault_lint.py" ] && ok "the package is added alongside the shims" \
+                                                    || bad "the package is added alongside the shims"
+  [ -e "$T20/aiOS/templates/base.md" ] && bad "a recorded file the user deleted stays deleted" \
+                                       || ok "a recorded file the user deleted stays deleted"
+  out=$( cd "$T20" && python3 aiOS/tools/vault/vault-lint.py -q 2>&1 )
+  grep -q "Traceback" <<<"$out" && bad "the shims run" || ok "the shims run"
+  out=$( cd "$T20" && bash aiOS/tools/run-tests.sh 2>&1 )
+  grep -qE "^all [0-9]+ suites pass" <<<"$out" && ok "every shipped suite passes" \
+    || { bad "every shipped suite passes"; printf '%s\n' "$out" | tail -12; }
+
   NEW="$WORK/chiron-aios"
   mkdir -p "$NEW"
   ( cd "$CHIRON" && tar cf - --exclude=./.git --exclude=./.git/* . ) | ( cd "$NEW" && tar xf - )
@@ -599,12 +620,14 @@ if git -C "$CHIRON" rev-parse -q --verify "$PRE_AIOS^{commit}" >/dev/null; then
     || bad "fixture: 3.1.0's open-items.py holds its own code"
   printf '\n# MY LOCAL EDIT\n' >> "$T19/aiOS/tools/vault/open-items.py"
   mine=$(shasum < "$T19/aiOS/tools/vault/open-items.py")
+  # A library edit is the quieter case: after the move no tool imports this copy.
+  printf '\n# MY LIBRARY EDIT\n' >> "$T19/aiOS/tools/vault/vault_lib.py"
 
   out=$(python3 "$NEW/tools/chiron-install.py" --target "$T19" --plan 2>&1)
   grep -q "mode: upgrade" <<<"$out" && ok "detected upgrade mode" || bad "detected upgrade mode"
   check "edited moved script → CONFLICT"  "$(sect "$out" CONFLICT 'aiOS/tools/vault/open-items.py')" "1"
   check "pristine moved script → UPDATE"  "$(sect "$out" UPDATE   'aiOS/tools/vault/vault-lint.py')" "1"
-  check "pristine vault_lib.py → UPDATE"  "$(sect "$out" UPDATE   'aiOS/tools/vault/vault_lib.py')"  "1"
+  check "edited vault_lib.py → CONFLICT"  "$(sect "$out" CONFLICT 'aiOS/tools/vault/vault_lib.py')" "1"
   check "the package → ADD"               "$(sect "$out" ADD      'aiOS/tools/aios/vault/open_items/items.py')" "1"
   check "no old path retired or moved"    "$(sect "$out" RETIRE   'aiOS/tools/')" "0"
 
@@ -620,15 +643,18 @@ if git -C "$CHIRON" rev-parse -q --verify "$PRE_AIOS^{commit}" >/dev/null; then
   ( cd "$T19" && python3 aiOS/tools/vault/open-items.py --lane >/dev/null 2>&1 ) \
     && ok "the edited 3.1.0 script still runs on the new layout" \
     || bad "the edited 3.1.0 script still runs on the new layout"
-  # Until it is reconciled the structure guard names it, and only it: its 3.1.0 code
-  # edits sys.path the pre-aios way. A red suite pointing at the one file is the
-  # reconciliation prompt; a green one would let the copy drift on unnoticed.
+  # Until they are reconciled the aios suite names them: the script still edits sys.path
+  # the pre-aios way, and neither holds the shim. A red suite pointing at the files is the
+  # reconciliation prompt; a green one would let an inert library edit pass unnoticed.
   out=$( cd "$T19" && bash aiOS/tools/run-tests.sh 2>&1 )
   check "unreconciled: only the structure suite fails" \
     "$(grep '^FAILED: ' <<<"$out")" "FAILED: aiOS/tools/aios/tests"
   grep -q "aiOS/tools/vault/open-items.py" <<<"$out" \
     && ok "unreconciled: the guard names the edited script" \
     || { bad "unreconciled: the guard names the edited script"; printf '%s\n' "$out" | tail -12; }
+  grep -q "vault/vault_lib.py" <<<"$out" \
+    && ok "unreconciled: the inert library edit is named too" \
+    || { bad "unreconciled: the inert library edit is named too"; printf '%s\n' "$out" | tail -12; }
 
   # Upstream moves the shim again: the edit must still read as the consumer's.
   printf '\n# changed in %s\n' "$NEXT2" >> "$NEW/aiOS/tools/vault/open-items.py"
@@ -640,6 +666,7 @@ if git -C "$CHIRON" rev-parse -q --verify "$PRE_AIOS^{commit}" >/dev/null; then
 
   # Reconciled — here by taking upstream's shim — the whole shipped suite is green again.
   cp "$NEW/aiOS/tools/vault/open-items.py" "$T19/aiOS/tools/vault/open-items.py"
+  cp "$NEW/aiOS/tools/vault/vault_lib.py"  "$T19/aiOS/tools/vault/vault_lib.py"
   python3 "$NEW/tools/chiron-install.py" --target "$T19" --apply >/dev/null 2>&1
   out=$( cd "$T19" && bash aiOS/tools/run-tests.sh 2>&1 )
   grep -qE "^all [0-9]+ suites pass" <<<"$out" && ok "reconciled: every shipped suite passes" \

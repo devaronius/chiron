@@ -41,11 +41,25 @@ def _python(code: str, path_entry: str) -> subprocess.CompletedProcess:
                            + code], capture_output=True, text=True)
 
 
+BOOTSTRAP = ("sys.path.insert(0, next(str(p) for p in pathlib.Path(__file__).resolve().parents"
+             " if (p / 'aios' / '__init__.py').is_file()))")
+
+
 class GivenTheOldPaths(unittest.TestCase):
     def test_when_listed_then_every_path_3_1_0_shipped_is_still_there(self):
         missing = [p for p in SHIPPED_IN_3_1_0 if not (TOOLS / p).is_file()]
         self.assertEqual(missing, [], 'a shipped path is cited by skills, runbooks and '
                                       'consumers — keep a shim there')
+
+    def test_when_read_then_every_old_path_is_still_the_shim(self):
+        # An upgrade keeps a consumer's edit of one of these as CONFLICT. For a script the
+        # edit still runs; for vault_lib, grading or the client nothing loads it any more —
+        # the tools import the aios module — so the edit is silently inert. Either way it
+        # is a fork of code that now lives in aios/, and this names it until reconciled.
+        forks = [p for p in SHIPPED_IN_3_1_0 if (TOOLS / p).is_file()
+                 and BOOTSTRAP not in (TOOLS / p).read_text(encoding='utf-8')]
+        self.assertEqual(forks, [], 'these hold their own code, not the shim: move the edit into '
+                                    'its aios module (or local/), then take upstream\'s shim')
 
 
 class GivenTheAliasShims(unittest.TestCase):
@@ -59,9 +73,14 @@ class GivenTheAliasShims(unittest.TestCase):
 
     def test_when_the_client_is_imported_by_its_old_names_then_it_is_one_module(self):
         proc = _python('from client import core\nimport client.github, client.ado\n'
-                       'import aios.inspector.client.core as real\n'
-                       'assert core is real\n'
-                       'assert client.github.core is real and client.ado.core is real',
+                       'import aios.inspector.client as pkg\n'
+                       'assert core is pkg.core\n'
+                       # sys.modules, not attributes: loading a duplicate `client.github`
+                       # would also rebind pkg.github to it, and an `is` on those passes.
+                       "m = sys.modules\n"
+                       "for n in ('ado', 'core', 'github'):\n"
+                       "    assert m[f'client.{n}'] is m[f'aios.inspector.client.{n}'], n\n"
+                       'assert client.github.core is pkg.core and client.ado.core is pkg.core',
                        str(TOOLS / 'inspector'))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
