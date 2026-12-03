@@ -11,6 +11,29 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Changed
 
+- **One inspector scope hook** (#26, closes #20 and #23): chiron's strict command reader
+  with MobileCarrier's confinements on top. A Write — the tool or a `>` redirect, now
+  allowed there — lands only in the session's own scratchpad, found from the payload's
+  `session_id` (with none, the old "any `scratchpad` folder" rule stays). Write targets,
+  `git -C` and `worktree add/remove` are judged where symlinks land, not by spelling.
+  `git worktree prune` is refused and `remove` takes one scratchpad worktree. A
+  `buildCommands` tool starts only in the repository or a registered worktree — in the
+  scratchpad, one whose links stay there — and the common options that point it
+  elsewhere are refused; it still runs the branch's code, so list only tools you would
+  let the inspector run. A `-C` after git's subcommand (`diff -C`) is the verb's flag,
+  not a directory. find, grep, rg, sort and uniq take only their reading options, `printf -v` is
+  refused, and a hook crash, or a malformed `agents.inspector` config, refuses the inspector's call instead of letting it run.
+  `contradiction-check.py` (`--json`, `--only`) joins the reporters, and `unittest
+  discover` reaches the nested `aiOS/tools/aios/*/tests` suites.
+- **The inspector's `sync` reopens a finding the author marked fixed** while it still
+  reproduces (#26), with one "Still reproduces" reply — once: resolved again after that
+  reply, it is the author's decision. On Azure DevOps only the `fixed` status counts
+  (`won't fix` and `by design` are left alone); on GitHub, which has one resolved state,
+  any resolve does. A report-only finding is never reopened. Threads are now matched on
+  path and slug without the ticket, so a PR that gains a ticket between passes keeps its
+  threads, and `sync` warns when the ticket's acceptance criteria changed since the review
+  (the report's `basis_fingerprint`, from `story`).
+
 - **The tools' code moved into one package, `aiOS/tools/aios/`** (#24), behaviour
   unchanged: `aios/core` (config, git), `aios/vault` (one module per vault tool, the wiki
   compiler, `vault_lib`, and `open_items/` split into `items`, `ledger` and `cli`) and

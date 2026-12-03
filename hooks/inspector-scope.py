@@ -27,13 +27,41 @@ Two rules:
           refused, and `unittest discover` over one of the repo's own test
           directories.
   Write — the session scratchpad only. The findings file and working notes; never
-          the repository, in any checkout of it.
+          the repository, in any checkout of it. A `>` redirect, `git worktree add` and
+          `remove` get the same rule, and every path is judged where the OS lands it —
+          symlinks followed, and a `..` read after the link before it, never cleaned by
+          spelling first.
+
+Which scratchpad. The harness names it: the PreToolUse payload's `session_id` is the
+folder above `scratchpad` under Claude Code's temp root (`/tmp/claude-<uid>/<project>/
+<session_id>/scratchpad`), and a subagent's payload carries its parent's. So a folder
+named `scratchpad` in another repository, or another session's, is refused (#20).
+**Where the harness sends no `session_id`, the hook falls back to the older rule — any
+path with a `scratchpad` segment, outside the repository** — because that is all it can
+know; a harness that sends one gets the stricter rule.
 
 On worktrees: the Inspector reviews a PR branch in a worktree it creates under the
-scratchpad (`git worktree add`), never by checking out in place.
+scratchpad (`git worktree add --detach`), never by checking out in place. It removes
+only `<scratchpad>/<name>`, and never runs `worktree prune`, which would delete the
+record of every worktree whose folder is missing, the author's included. A line that
+adds a worktree does nothing else that writes: the checkout can plant a committed
+symlink where a later write on the same line lands, after the hook judged it.
+
+On the toolchain (`agents.inspector.buildCommands`): a build tool runs code — the
+branch's build scripts, `npm install`'s lifecycle hooks, a Makefile — so listing one
+there grants the inspector that execution, as running a test suite always has. What the
+hook adds is *where* it starts: in this repository or a worktree git registered, never
+another folder; in the scratchpad only in such a worktree whose committed links, and the
+links at its top, all stay in the scratchpad. It refuses the common options that point a
+tool elsewhere (`-C`, `--directory`, `--prefix`, … abbreviated or in a short-flag
+cluster), but it cannot know every tool's options (`make -f`, `go build -o`, `npm exec`),
+so this is a guard on the obvious routes, not a sandbox: list only tools you would let
+the inspector run. Temp files: `mktemp` and every
+`NAME=value` (`TMPDIR=` included) stay refused outright, so nothing is created in the
+system temp dir by a command the hook allowed.
 
 Note precisely what that means for writes, because it is easy to read the rule as
-stronger than it is. `refuse_write` allows any path with a `scratchpad` segment, so
+stronger than it is. `refuse_write` allows a path in the session scratchpad, so
 a write *into that worktree* is allowed — it is a checkout, but it is the agent's
 own disposable one. This is deliberate rather than an oversight: reverting a hunk
 and re-running the test is how the Inspector checks that a test would actually have
@@ -48,7 +76,7 @@ segment. A worktree parked anywhere else is closed for the same reason.
 
 Exit codes (PreToolUse contract):
   0 — allowed, or not our business
-  2 — denied; stderr goes back to the agent so it can correct or report
+  2 — denied, or the hook crashed (fail closed); stderr goes back to the agent
 """
 from __future__ import annotations
 
@@ -72,7 +100,20 @@ def _config() -> dict:
         return {}
 
 
-_AGENTS = (_config().get('agents') or {}).get(AGENT) or {}
+def _section(config) -> dict:
+    """`agents.inspector`, or {} when any level of it is not an object. Read at import,
+    before `main` can refuse on a crash — a malformed config must not exit 1, which lets
+    the call run."""
+    agents = config.get('agents') if isinstance(config, dict) else None
+    section = agents.get(AGENT) if isinstance(agents, dict) else None
+    return section if isinstance(section, dict) else {}
+
+
+def _names(value) -> tuple[str, ...]:
+    return tuple(v for v in value if isinstance(v, str)) if isinstance(value, list) else ()
+
+
+_AGENTS = _section(_config())
 
 # Read-only shell. Nothing here writes to the repo, the remote, or the board — and
 # the heads that *can* run a program or write a file through some flag (`sort`, `uniq`,
@@ -101,7 +142,7 @@ SED_PRINT = re.compile(r'^(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?p$')
 #: default: a framework cannot know a project's build tool, and guessing one grants a
 #: shell head nobody asked for. With none configured the Inspector can still read the
 #: diff and run the aiOS suites; it reports that it could not run the project's own.
-BUILD_HEADS = set(_AGENTS.get('buildCommands') or ())
+BUILD_HEADS = set(_names(_AGENTS.get('buildCommands')))
 
 # git subcommands that only read, plus `worktree` — which is how a PR branch gets
 # reviewed without touching the checkout a human is working in. `checkout` and
@@ -133,7 +174,9 @@ GIT_GLOBAL_FLAGS = {'--no-pager', '-P', '--version', '--help'}
 # `git config` reads or writes; only the reading forms are let through, because a written
 # `core.fsmonitor` is run by the very next `git status`.
 GIT_CONFIG_READ = {'--get', '--get-all', '--get-regexp', '--list', '-l'}
-GIT_WORKTREE_OK = {'add', 'list', 'remove', 'prune'}
+# `prune` is not here: it deletes the records of every worktree whose folder is missing —
+# the author's and any other agent's included — and a review has no use for it (#26).
+GIT_WORKTREE_OK = {'add', 'list', 'remove'}
 
 # `python3` is allowed ONLY as a launcher for a named script — never `-c`, never a
 # heredoc, never a module. Two kinds are named.
@@ -142,7 +185,7 @@ GIT_WORKTREE_OK = {'add', 'list', 'remove', 'prune'}
 # `aiOS/tools/inspector/pr.py`, or one the project wrote. Its verb list is what keeps the
 # sign-off with the human. With none configured, mode 2 (review a pull request) is
 # simply unavailable and the runbook says so.
-SCRIPTS = tuple(_AGENTS.get('scripts') or ())
+SCRIPTS = _names(_AGENTS.get('scripts'))
 # The vault reporters. Without these a review of a docs change cannot reproduce the
 # one class of evidence such a PR actually carries — lint state, wiki drift, whether
 # a note is capture-ready — so the Inspector is left restating the author's own
@@ -172,6 +215,10 @@ READ_ONLY_FLAGS = {
     # refused. A reviewer is asked to reproduce a PR body's numbers; this is the
     # tool that measures them.
     'aiOS/tools/vault/verify-claims.py': (),
+    # Writes nothing; a review of a detector change reproduces its exit code (#26). Its
+    # whole option list is `--json` and `--only <check>`, so there is no write flag to keep
+    # out — the list is still an allowlist, so a flag it gains later is refused until named.
+    'aiOS/tools/vault/contradiction-check.py': ('--json', '--only'),
     # The aiOS invariants in the report's last section live nowhere else. Bare, it
     # rewrites vault-report.md, so `--stdout` is not just allowed but required.
     'aiOS/tools/vault/vault-report.py': ('--stdout',),
@@ -187,10 +234,11 @@ REQUIRED_FLAGS = {'aiOS/tools/vault/vault-report.py': '--stdout'}
 # thing `aiOS/tools/run-tests.sh` does per suite, which is already allowed. Running one
 # suite is what lets a reviewer re-run the test a PR body names, or a guard check,
 # without waiting on all of them. `-I` isolates the interpreter from the cwd and is
-# harmless; `-t` would move the import root and is refused by not being matched.
+# harmless; `-t` would move the import root and is refused by not being matched. The
+# package's suites nest (`aiOS/tools/aios/core/tests`), so a tools path may be deep.
 UNITTEST_RE = re.compile(
     r'^python3?\s+(?:-I\s+)?-m\s+unittest\s+discover\s+-s\s+'
-    r'(\S*(?:\.claude/hooks/tests|\.claude/skills/[\w-]+/tests|aiOS/tools/[\w-]+/tests))/?'
+    r'(\S*(?:\.claude/hooks/tests|\.claude/skills/[\w-]+/tests|aiOS/tools/(?:[\w-]+/)+tests))/?'
     r'(?:\s+-p\s+[\w*.]+)?(?:\s+-v)?(?:\s+2>(?:&1|/dev/null))?\s*$')
 
 # The repo's own test runner. A PR body's test counts are among the most-quoted and
@@ -208,7 +256,7 @@ UNITTEST_RE = re.compile(
 # suite, a reporter or this runner is therefore only run from the repo or a worktree
 # git registered (`in_review_tree`), never from a file the agent wrote elsewhere.
 # `2>&1` and `2>/dev/null` are allowed: a failing run is unreadable without them and
-# neither names a file. A `>` redirection to a path is deliberately not matched.
+# neither names a file. A `>` to a path is taken off by the reader and given the Write rule.
 RUNNER_RE = re.compile(
     r'^(?:\./)?\S*aiOS/tools/run-tests\.sh(?:\s+-v|\s+--coverage)?'
     r'(?:\s+2>(?:&1|/dev/null))?\s*$')
@@ -337,25 +385,45 @@ def _harmless_redirect(op: str, target: tuple[str, str] | None) -> bool:
     return False
 
 
+def _file_redirect(op: str, target: tuple[str, str] | None) -> bool:
+    """`[n]>file`, `[n]>>file`, `[n]>|file` and `&>file` — a redirection that writes the
+    file it names. It is let through only to a target the Write rule allows (#26), judged
+    in the directory the command runs in, after symlinks."""
+    if target is None or target[0] != 'word' or not target[1]:
+        return False
+    fd, sign = op.rstrip('>&<|'), op[len(op.rstrip('>&<|')):]
+    if fd and not fd.isdigit():
+        return False
+    return sign in ('>', '>>', '>|') or (sign == '&>' and not fd)
+
+
 def commands(command: str) -> tuple[list[list[str]] | None, str | None]:
     parsed, reason, _ = commands_and_joins(command)
     return parsed, reason
 
 
 def commands_and_joins(command: str):
-    """The simple commands in [command], each a list of plain words, and the operators
-    joining them — or why the command is not that shape.
+    parsed, reason, joins, _ = commands_joins_and_writes(command)
+    return parsed, reason, joins
+
+
+def commands_joins_and_writes(command: str):
+    """The simple commands in [command], each a list of plain words, the operators
+    joining them and, per command, the files its redirections write — or why the command
+    is not that shape.
 
     **Strict on purpose.** Plain words joined by `&&` or `|`, with only the
-    redirections `[n]>&m`, `[n]>/dev/null` and `&>/dev/null`. No newlines, no comments,
-    no `;`, `||`, lone `&`, subshells or heredocs, no unquoted `$`, backtick, brace or
-    glob, no leading `NAME=value`.
+    redirections `[n]>&m`, `[n]>/dev/null`, `&>/dev/null` and a write to a named file
+    (`>`, `>>`, `>|`, `&>`), which `refuse_bash` gives the Write rule. No newlines, no
+    comments, no `;`, `||`, lone `&`, subshells, heredocs or input redirections, no
+    unquoted `$`, backtick, brace or glob, no leading `NAME=value`.
     """
     try:
         tokens = _lex(command)
     except _Reject as reason:
-        return None, str(reason), []
+        return None, str(reason), [], []
     out: list[list[str]] = [[]]
+    writes: list[list[str]] = [[]]
     joins: list[str] = []
     i = 0
     while i < len(tokens):
@@ -364,29 +432,43 @@ def commands_and_joins(command: str):
             out[-1].append(text)
         elif any(c in text for c in '<>'):
             target = tokens[i + 1] if i + 1 < len(tokens) else None
-            if not _harmless_redirect(text, target):
-                return None, (f'`{text}` — a redirection writes or reads a file the hook '
-                              'does not see; only `2>&1` and `>/dev/null` forms are '
-                              'allowed'), []
+            if _file_redirect(text, target) and target[1] != '/dev/null':
+                writes[-1].append(target[1])
+            elif not _harmless_redirect(text, target):
+                return None, (f'`{text}` — a redirection reads a file the hook does not '
+                              'see, or names none; only `2>&1`, `>/dev/null` and a `>` '
+                              'into your scratchpad are allowed'), [], []
             i += 1                                  # skip its target
         elif text in ALLOWED_OPERATORS:
             out.append([])
+            writes.append([])
             joins.append(text)
         else:
-            return None, (f'`{text}` — join commands with `&&` or `|` only'), []
+            return None, (f'`{text}` — join commands with `&&` or `|` only'), [], []
         i += 1
     if any(not words for words in out):
-        return None, 'an operator with no command on one side', []
+        return None, 'an operator with no command on one side', [], []
     for words in out:
         if ENV_ASSIGN.match(words[0]):
             return None, (f'`{words[0]}` — a leading NAME=value can turn a read into a '
-                          'command (GIT_EXTERNAL_DIFF, GIT_CONFIG_*, PYTHONPATH)'), []
-    return out, None, joins
+                          'command (GIT_EXTERNAL_DIFF, GIT_CONFIG_*, PYTHONPATH)'), [], []
+    return out, None, joins, writes
 
 
 def _resolve(path: str, cwd: pathlib.Path) -> pathlib.Path:
+    """Where the SHELL's `cd` goes: `..` removed by spelling, as `cd` (logical, the default
+    in bash and zsh) does before it changes directory. Only `cd` is judged this way."""
     target = pathlib.Path(os.path.expanduser(path))
     return pathlib.Path(os.path.normpath(target if target.is_absolute() else cwd / target))
+
+
+def _land(path: str, cwd: pathlib.Path) -> pathlib.Path:
+    """Where a PROGRAM given [path] lands: git's `-C`, a script python opens, a file a
+    write creates. The OS walks the path one component at a time and follows a symlink
+    before it reads the `..` after it, so `link/..` is the parent of wherever `link`
+    points — not the folder `link` sits in, which is what `normpath` would say (#23).
+    A path not made yet is resolved as far as it exists."""
+    return pathlib.Path(os.path.realpath(cwd / os.path.expanduser(path)))
 
 
 def _within(path, root) -> bool:
@@ -448,14 +530,35 @@ def _abbreviates(word: str, refused: tuple[str, ...]) -> str | None:
     return None
 
 
+def _git_globals(words: list[str]) -> list[str]:
+    """The words before git's subcommand: its global options and their values."""
+    out, skip = [], False
+    for word in words[1:]:
+        if skip:
+            skip = False
+        elif word in GIT_VALUE_OPTIONS:
+            skip = True
+        elif not word.startswith('-'):
+            break
+        out.append(word)
+    return out
+
+
 def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
     # The repository git opens must be one git registered — never a directory the
     # agent could have filled with a `config` of its own (a bare repository needs no
     # `.git`), so this checks identity rather than looking for `.git` in a path.
+    # git changes into each `-C` in turn the way the OS does, following a symlink before
+    # the `..` after it — so `<root>/link/..` is judged where git really opens (#23).
+    #
+    # Only a `-C` *before* the subcommand moves git. After it, `-C` is the verb's own flag
+    # (`diff -C`, `log -C`, `blame -C`: find copies) and the next word is a path or a ref.
+    # Reading it as a directory judged a folder git never opened, and skipped that word's
+    # option check, so `diff -C --output=<file>` wrote outside the scratchpad (#26 QA).
     where, previous = cwd, None
-    for word in words[1:]:
+    for word in _git_globals(words):
         if previous == '-C':
-            where = _resolve(word, where)
+            where = _land(word, where)
         previous = word
     if not any(_within(where, root) and _within(root, where)
                for root in _registered_roots()):
@@ -466,7 +569,7 @@ def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
     for word in words[1:]:
         if skip:
             skip = False
-        elif word in GIT_VALUE_OPTIONS:
+        elif word in GIT_VALUE_OPTIONS and not subs:
             skip = True
         elif _abbreviates(word, GIT_REFUSED_OPTIONS):
             return (f'`{word.split("=", 1)[0]}` makes git run a program or write a file '
@@ -487,7 +590,8 @@ def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
             return f'git worktree {action} — only {", ".join(sorted(GIT_WORKTREE_OK))}'
         if action in ('add', 'remove'):
             target = subs[2] if len(subs) > 2 else ''
-            if not target or not in_scratchpad(_resolve(target, where)):
+            # The Write rule: the path is judged where it lands, symlinks followed.
+            if not target or refuse_write(target, where):
                 return ('git worktree add and remove only a path under your scratchpad — a '
                         'worktree inside the repo is still the repo')
             allowed = {'--detach'} if action == 'add' else {'--force', '-f'}
@@ -497,6 +601,20 @@ def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
                 return ('git worktree add needs --detach and takes nothing else; remove '
                         'takes only --force — `-b`, `-B`, `--force` on add, or a bare name, '
                         'create or reset a branch')
+        if action == 'remove':
+            # `--force` deletes a worktree with whatever is uncommitted in it, so remove
+            # takes exactly `<scratchpad>/<name>`: one operand, no `..` (a link the hook
+            # passes first decides where `x/link/../../name` lands), landing directly
+            # inside the scratchpad — never a worktree of the author's or another agent's.
+            target = subs[2]
+            landed = _land(target, where)
+            folder = scratchpad_folder(landed)
+            if (len(subs) != 3 or '..' in pathlib.PurePath(target).parts
+                    or folder is None or landed.parent != folder):
+                return ('git worktree remove takes one path directly inside your scratchpad '
+                        '(`<scratchpad>/<name>`), with at most `--force`: a worktree anywhere '
+                        'else is the author\'s or another agent\'s, and `--force` deletes it '
+                        'with whatever is uncommitted in it.')
         return None
     if sub == 'config' and not GIT_CONFIG_READ & set(words):
         return ('Read config with `git config --get <key>` or `--list`; writing it is '
@@ -523,9 +641,115 @@ def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
     return None
 
 
+# Each risky head's options come from a list of what reads, on top of the refused
+# options above (ported from MobileCarrier, #26): a deny list keeps up with neither
+# GNU's additions nor the tools that stand in for these names — bfs's `-rm` deletes,
+# ugrep's `--filter` and rg's `--hostname-bin` and `--search-zip` start programs.
+FIND_VALUES = {'-name', '-iname', '-path', '-ipath', '-wholename', '-iwholename', '-regex',
+               '-iregex', '-regextype', '-type', '-maxdepth', '-mindepth', '-newer', '-mtime',
+               '-mmin', '-atime', '-amin', '-ctime', '-cmin', '-size', '-perm', '-user',
+               '-group', '-links', '-samefile', '-inum'}
+FIND_TESTS = FIND_VALUES | {'-empty', '-print', '-print0', '-prune', '-not', '-a', '-and',
+                            '-o', '-or', '-depth', '-follow', '-L', '-H', '-P', '-xdev',
+                            '-mount', '-true', '-false', '-readable', '-writable',
+                            '-executable', '-nouser', '-nogroup', '!'}
+SORT_SHORT = set('bdfghiMnRrsuVcCz')
+SORT_LONG = {'--unique', '--numeric-sort', '--general-numeric-sort', '--human-numeric-sort',
+             '--version-sort', '--month-sort', '--reverse', '--ignore-case', '--stable',
+             '--check', '--ignore-leading-blanks', '--dictionary-order', '--key',
+             '--field-separator'}
+UNIQ_VALUES = {'-f', '-s', '-w', '--skip-fields', '--skip-chars', '--check-chars'}
+UNIQ_SHORT = set('cdiuD')
+UNIQ_LONG = {'--count', '--repeated', '--all-repeated', '--unique', '--ignore-case',
+             '--skip-fields', '--skip-chars', '--check-chars'}
+GREP_SHORT = set('rRnicloLvwxFEGPHhqsaZzIUTbuV0123456789')
+GREP_VALUES = {'-e', '-A', '-B', '-C', '-m', '-d', '-D', '--regexp', '--context',
+               '--after-context', '--before-context', '--max-count'}
+GREP_LONG = {'--recursive', '--dereference-recursive', '--line-number', '--ignore-case',
+             '--count', '--files-with-matches', '--files-without-match', '--include',
+             '--exclude', '--exclude-dir', '--context', '--after-context', '--before-context',
+             '--max-count', '--word-regexp', '--line-regexp', '--fixed-strings',
+             '--extended-regexp', '--perl-regexp', '--basic-regexp', '--invert-match',
+             '--only-matching', '--with-filename', '--no-filename', '--quiet', '--silent',
+             '--color', '--colour', '--regexp', '--text', '--null', '--binary-files',
+             '--no-messages', '--byte-offset', '--initial-tab', '--null-data', '--version'}
+RG_SHORT = set('nilwxFUSsciuvHhNoLp0123456789')
+RG_VALUES = {'-g', '-t', '-T', '-e', '-A', '-B', '-C', '-m', '-j', '-M', '--glob', '--iglob',
+             '--type', '--type-not', '--regexp', '--context', '--after-context',
+             '--before-context', '--max-count', '--max-depth', '--max-columns', '--sort'}
+RG_LONG = {'--line-number', '--no-line-number', '--ignore-case', '--smart-case',
+           '--case-sensitive', '--count', '--count-matches', '--files-with-matches',
+           '--files-without-match', '--files', '--glob', '--iglob', '--type', '--type-not',
+           '--type-list', '--context', '--after-context', '--before-context', '--max-count',
+           '--word-regexp', '--line-regexp', '--fixed-strings', '--invert-match',
+           '--only-matching', '--with-filename', '--no-filename', '--hidden', '--no-ignore',
+           '--unrestricted', '--follow', '--multiline', '--color', '--regexp', '--json',
+           '--sort', '--max-depth', '--max-columns', '--heading', '--no-heading',
+           '--vimgrep', '--column', '--trim', '--stats', '--null', '--pcre2'}
+#: head → (short letters, long options, options taking the next word, short options
+#: whose value may follow in the same word)
+OPTION_LISTS = {
+    'sort': (SORT_SHORT, SORT_LONG, {'-k', '-t'}, 'kt'),
+    'uniq': (UNIQ_SHORT, UNIQ_LONG, UNIQ_VALUES, 'fsw'),
+    'grep': (GREP_SHORT, GREP_LONG, GREP_VALUES, 'eABCmdD'),
+    'egrep': (GREP_SHORT, GREP_LONG, GREP_VALUES, 'eABCmdD'),
+    'fgrep': (GREP_SHORT, GREP_LONG, GREP_VALUES, 'eABCmdD'),
+    'rg': (RG_SHORT, RG_LONG, RG_VALUES, 'gtTeABCmjM'),
+}
+
+
+def _unlisted_option(words: list[str], short: set[str], long: set[str], values: set[str],
+                     attached: str) -> str | None:
+    """The first option of [words] outside the lists, or None."""
+    skip = False
+    for word in words[1:]:
+        if skip:
+            skip = False
+        elif word == '--':
+            break                                # every word after it is an operand
+        elif word in values:
+            skip = True
+        elif word.startswith('--'):
+            if word.split('=')[0] not in long:
+                return word
+        elif word.startswith('-') and len(word) > 1 and word[1] not in attached:
+            if not set(word[1:]) <= short:
+                return word
+    return None
+
+
+def _unlisted_find_predicate(words: list[str]) -> str | None:
+    skip = False
+    for word in words[1:]:
+        if skip:
+            skip = False
+        elif (word.startswith('-') or word == '!') and word not in FIND_TESTS:
+            return word
+        else:
+            skip = word in FIND_VALUES
+    return None
+
+
 def refuse_head(words: list[str]) -> str | None:
     """A read-only head with none of the options that make it run or write."""
     head = words[0]
+    if head == 'printf' and len(words) > 1 and words[1].startswith('-') and words[1] != '--':
+        # `printf -v NAME` assigns without spelling `NAME=`, and an exported name keeps
+        # its export: `printf -v HOME <scratchpad>` hands the next git a config the agent
+        # wrote, `printf -v PATH …` a `grep` of its own.
+        return '`printf` takes a format and arguments only; `-v` assigns a variable'
+    if head == 'find':
+        hit = _unlisted_find_predicate(words)
+        if hit:
+            return (f'find takes only predicates that test or print, and `{hit}` is not one '
+                    'of them: the others run, delete or write. Use `-name`, `-path`, '
+                    '`-type`, `-newer`, `-maxdepth`, `-not`, `-o` or `-print`.')
+    if head in OPTION_LISTS:
+        hit = _unlisted_option(words, *OPTION_LISTS[head])
+        if hit:
+            return (f'`{head}` takes only the options that select, order and print, and '
+                    f'`{hit}` is not one of them: others run a program per file, set a temp '
+                    'dir or write a file.')
     if head == 'sed':
         files = words[3:]                       # none: it reads a pipe
         if len(words) < 3 or words[1] != '-n' or not SED_PRINT.match(words[2]) \
@@ -562,7 +786,9 @@ def refuse_python(segment: str, cwd: pathlib.Path = REPO_ROOT) -> str | None:
     words = segment.split()
     # The configured client is the one script that writes to the board, so it must
     # be this repository's own file — not one of that name the agent wrote somewhere.
-    if len(words) >= 2 and any(_resolve(words[1], cwd) == REPO_ROOT / script
+    # Compared where python will open it, symlinks followed, so `<repo>/link/../pr.py`
+    # is not taken for the repo's own file.
+    if len(words) >= 2 and any(_land(words[1], cwd) == _land(script, REPO_ROOT)
                                for script in SCRIPTS):
         return None
     suite = UNITTEST_RE.match(segment)
@@ -605,14 +831,135 @@ def refuse_python(segment: str, cwd: pathlib.Path = REPO_ROOT) -> str | None:
     return None
 
 
+#: Options that point a build tool at a folder other than the one the hook judged
+#: (`make -C`, `npm --prefix`, `cargo --manifest-path`, `go -C`). Refused whatever the
+#: tool means by them: the hook cannot know every tool's options, so a run elsewhere is
+#: spelled `cd <folder> && <command>`, which it follows.
+BUILD_ELSEWHERE = ('-C', '--directory', '--prefix', '--cwd', '--manifest-path',
+                   '--project-dir', '--chdir')
+# One listing per worktree per command, cleared at the start of each: a line can run the
+# toolchain more than once, and every listing is a git call inside the hook's time limit.
+LISTINGS: dict[pathlib.Path, list[pathlib.Path] | None] = {}
+
+
+def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
+    """A configured build command, run where its output stays in the scratchpad.
+
+    The toolchain writes as it runs — lockfiles, caches, build and coverage output — in the
+    folder it starts in and around it, and a reviewed branch can commit any of those paths
+    as a symlink leading out. Ported from MobileCarrier (#26), with its Flutter names
+    dropped: a framework cannot list a project's output folders, so EVERY committed link of
+    the worktree is judged, plus every link at the top of the folder and of the worktree.
+    In place on the author's tree the toolchain was always allowed to write; that holds.
+    """
+    if not in_review_tree('.', where):
+        return (f'Run `{words[0]}` in this repository or a worktree git registered for it '
+                '(`git worktree list`) — anywhere else it builds and runs code the hook '
+                'never looked at.')
+    longs = tuple(o for o in BUILD_ELSEWHERE if o.startswith('--'))
+    for word in words[1:]:
+        name = word.split('=', 1)[0]
+        # `-C`, `-Cdir`, and a short-flag cluster carrying it (`-sC dir`) — lowercase
+        # flags up to the `C`, so `-DCMAKE_…` and `-ldflags '-X …'` are not taken for one.
+        clustered = re.match(r'-[a-z]*C', word) is not None
+        if name in BUILD_ELSEWHERE or clustered or _abbreviates(word, longs):
+            return (f'`{word}` points `{words[0]}` at a folder other than the one the hook '
+                    f'checked. Run it as `cd <folder> && {words[0]} …`.')
+    return refuse_linked_output(where)
+
+
+def _links_out(root: pathlib.Path) -> list[pathlib.Path] | None:
+    """Committed symlinks of the worktree at [root] that lead out of the scratchpad, or
+    None when they cannot be listed. `ls-files -s` lists them at any depth (mode 120000).
+    Run on a worktree git registered — so its config is this repository's — with
+    fsmonitor off and no `GIT_*` from the environment."""
+    if root in LISTINGS:
+        return LISTINGS[root]
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    try:
+        listed = subprocess.run(
+            ['git', '-C', str(root), '-c', 'core.fsmonitor=false', 'ls-files', '-s', '-z'],
+            capture_output=True, text=True, env=env, timeout=5, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        LISTINGS[root] = None
+        return None
+    links = [entry.split('\t', 1)[1] for entry in listed.split('\0')
+             if entry.startswith('120000 ') and '\t' in entry]
+    LISTINGS[root] = [root / link for link in links if not in_scratchpad(root / link)]
+    return LISTINGS[root]
+
+
+def refuse_linked_output(where: pathlib.Path) -> str | None:
+    """None unless the toolchain would run in the scratchpad and write out of it."""
+    spelled = pathlib.Path(os.path.normpath(where))
+    real = pathlib.Path(os.path.realpath(where))
+    if _within(real, REPO_ROOT) or (not _scratchpad_spelling(spelled)
+                                    and not in_scratchpad(real)):
+        return None                                  # in place, as it always was
+    if not in_scratchpad(real):
+        return (f'{where} leads out of your scratchpad, and the toolchain writes where it '
+                'runs. Review that branch without running it here, and report the link.')
+    folder = scratchpad_folder(real)
+    root = next((p for p in (real, *real.parents)
+                 if (p / '.git').exists() and folder in (p, *p.parents)), None)
+    roots = _registered_roots()
+    if root is None or os.path.realpath(root) not in roots:
+        return (f'{where} is not inside a worktree of this repository that you made with '
+                '`git worktree add`, so the hook cannot list what its links point at. Run the '
+                'toolchain in such a worktree.')
+    links = [entry for base in {real, root} for entry in sorted(base.iterdir())
+             if entry.is_symlink() and not in_scratchpad(entry)]
+    committed = _links_out(root)
+    if committed is None:
+        return (f'The links of {root} cannot be listed (git did not answer in time), so the '
+                'toolchain cannot be judged there. Say so in the report.')
+    links += committed
+    if links:
+        return (f'{links[0]} leads out of your scratchpad, and the toolchain writes through '
+                'it. Review that branch without running it here, and report the link.')
+    return None
+
+
+def _worktree_action(words: list[str]) -> str | None:
+    """`add` or `remove` (or another action) for a `git worktree …` command, else None."""
+    if words[0] != 'git':
+        return None
+    subs, skip = [], False
+    for word in words[1:]:
+        if skip:
+            skip = False
+        elif word in GIT_VALUE_OPTIONS:
+            skip = True
+        elif not word.startswith('-'):
+            subs.append(word)
+    return subs[1] if len(subs) > 1 and subs[0] == 'worktree' else None
+
+
 def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
     cwd = cwd or REPO_ROOT
-    parsed, reason, joins = commands_and_joins(command)
+    LISTINGS.clear()
+    parsed, reason, joins, writes = commands_joins_and_writes(command)
     if parsed is None:
         return f'{reason}. Run plain commands, one per call, with paths spelled out.'
+    # `worktree add` checks a ref's committed symlinks out at a path the hook judged
+    # before they existed, so nothing else on its line that writes at a path can be
+    # judged: not a redirect, a second worktree, a remove, nor the toolchain. Each runs
+    # as its own command (#26).
+    actions = [_worktree_action(words) for words in parsed]
+    if 'add' in actions and (actions.count('add') > 1 or 'remove' in actions
+                             or any(writes) or any(w[0] in BUILD_HEADS for w in parsed)):
+        return ('Run `git worktree add` in its own command: when the line also writes a file, '
+                'adds or removes a worktree or runs the toolchain, the checkout can put a '
+                'symlink where that write lands, and the hook judges the line before either '
+                'has run.')
     for index, words in enumerate(parsed):
         head = words[0]
         segment = ' '.join(words)
+        for target in writes[index]:
+            # A redirect is a write: the Write rule, in the directory this command runs in.
+            reason = refuse_write(target, cwd)
+            if reason:
+                return f'A redirect is a write, so the write rule applies. {reason}'
         if head == 'cd' and '|' in joins[max(index - 1, 0):index + 1]:
             # Each side of a pipe runs in its own subshell, so a `cd` there moves
             # nothing the hook could follow.
@@ -647,6 +994,9 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
                         'registered for it.')
             continue
         if head in BUILD_HEADS:
+            reason = refuse_build(words, cwd)
+            if reason:
+                return reason
             continue
         if head in ALLOWED_HEADS:
             reason = refuse_head(words)
@@ -663,48 +1013,106 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
 def in_review_tree(path, cwd: pathlib.Path) -> bool:
     """Inside the repo or a live registered worktree, by file identity — where a
     script is the branch under review, not one the agent wrote."""
-    target = _resolve(str(path), cwd)
+    target = _land(str(path), cwd)
     return any(_within(target, root) for root in _registered_roots())
 
 
+# Claude Code's temp root. The session's scratchpad is `<root>/<project>/<session_id>/
+# scratchpad`; a folder of that name anywhere else — in a repository, under
+# `.git/worktrees/`, or another session's — is just a folder of that name (#20).
+TEMP_ROOT = re.compile(r'^/(?:private/)?tmp/claude-\d+/')
+#: The PreToolUse payload's `session_id`, set by `main` for one decision. It names the
+#: folder that holds the session's scratchpad, and a subagent's payload carries its
+#: parent's (verified in MobileCarrier, 2026-11-18). Empty when the harness gave none —
+#: then, and only then, the older rule holds: any `scratchpad` segment outside the repo.
+SESSION_ID = ''
+
+
+def _scratchpad_spelling(path: pathlib.PurePath) -> bool:
+    """[path], taken as already resolved, names a place in the scratchpad.
+
+    With a session id: under Claude Code's temp root, in the `scratchpad` folder whose
+    parent is named for this session. Without one (a harness that sends no `session_id`,
+    or a direct call from a test): any path with a `scratchpad` SEGMENT — matched as a
+    segment, not a substring, so `my-scratchpadding/` is not it. That fallback is weaker
+    on purpose and only on purpose: it is all the hook can know when the harness says
+    nothing, and it still never admits the repository (`in_scratchpad`)."""
+    parts = path.parts
+    if 'scratchpad' not in parts:
+        return False
+    if not SESSION_ID:
+        return True
+    index = parts.index('scratchpad')
+    return bool(TEMP_ROOT.match(str(path))) and index > 0 and parts[index - 1] == SESSION_ID
+
+
 def in_scratchpad(path: pathlib.Path) -> bool:
-    """Under a `scratchpad` directory once `..` and symlinks are resolved, and not inside
+    """In this session's scratchpad once `..` and symlinks are resolved, and not inside
     the repository by file identity — a folder of that name in the repo is still the
     repo, however its path is spelled."""
     resolved = pathlib.Path(os.path.realpath(path))
-    if 'scratchpad' not in resolved.parts:
-        return False
-    return not _within(resolved, REPO_ROOT)
+    return _scratchpad_spelling(resolved) and not _within(resolved, REPO_ROOT)
 
 
-def refuse_write(path: str) -> str | None:
+def scratchpad_folder(path: pathlib.Path) -> pathlib.Path | None:
+    """The scratchpad folder [path] lands in, resolved, or None."""
+    resolved = pathlib.Path(os.path.realpath(path))
+    if not in_scratchpad(resolved):
+        return None
+    return pathlib.Path(*resolved.parts[:resolved.parts.index('scratchpad') + 1])
+
+
+def refuse_write(path: str, cwd: pathlib.Path | None = None) -> str | None:
+    """The Write rule, shared by the Write tool, a `>` redirect and `git worktree add`.
+
+    Judged where the operating system lands the path, symlinks followed and `..` read
+    after them (`_land`), never by cleaning the spelling first: a reviewed branch can
+    commit a link, the worktree checks it out under the scratchpad, and `wt/link/../x`
+    then reads as inside it while it lands beside the link's target (#26)."""
     if not path:
         return 'no file_path'
-    target = _resolve(path, pathlib.Path.cwd())
+    cwd = cwd or pathlib.Path.cwd()
+    spelled = pathlib.Path(os.path.expanduser(path))
+    landed = _land(path, cwd)
     # macOS paths ignore case: `.GIT/config` opens as `.git/config`, and a config
     # there makes git run a program of the writer's choosing.
-    if any(part.lower() == '.git'
-           for part in (*target.parts, *pathlib.Path(os.path.realpath(target)).parts)):
+    if any(part.lower() == '.git' for part in (*spelled.parts, *landed.parts)):
         return ('Never write inside a `.git` directory — a config there makes git run a '
                 'program of your choosing.')
-    # Matched as a path SEGMENT rather than a substring, so a checkout that happens
-    # to live under a directory of that name does not switch the whole scope off.
-    if in_scratchpad(target):
+    if in_scratchpad(landed):
         return None
-    return (f'Write to your scratchpad; {path} is outside it. The Inspector never writes '
-            'code (you review it, you do not change it), docs/ or .claude/. Report the '
-            'finding; someone else makes the change.')
+    return (f'Write to your scratchpad; {path} is outside it, once symlinks are followed. '
+            'The Inspector never writes code (you review it, you do not change it), docs/ '
+            'or .claude/. Report the finding; someone else makes the change.')
 
 
 def main() -> int:
+    """Fail closed for the inspector: only exit 2 blocks a PreToolUse call, so a crash would
+    let its call run. Anyone else's call is not ours to block, crash or no crash."""
     try:
         payload = json.load(sys.stdin)
     except (json.JSONDecodeError, ValueError):
         return 0
-
-    if payload.get('agent_type') != AGENT:
+    if not isinstance(payload, dict) or payload.get('agent_type') != AGENT:
         return 0
+    try:
+        return check(payload)
+    except Exception as error:                   # noqa: BLE001 — any crash must refuse
+        print(f'Refused by the Inspector scope: the hook failed ({error!r}).',
+              file=sys.stderr)
+        return 2
 
+
+def check(payload: dict) -> int:
+    global SESSION_ID
+    SESSION_ID = str(payload.get('session_id') or '')
+    try:
+        return decide(payload)
+    finally:
+        SESSION_ID = ''                          # one decision, never the next caller's
+
+
+def decide(payload: dict) -> int:
     tool = payload.get('tool_name')
     supplied = payload.get('tool_input') or {}
 
@@ -712,7 +1120,8 @@ def main() -> int:
         reason = refuse_bash(supplied.get('command', ''),
                              pathlib.Path(payload.get('cwd') or REPO_ROOT))
     elif tool in ('Write', 'Edit', 'NotebookEdit'):
-        reason = refuse_write(supplied.get('file_path', ''))
+        reason = refuse_write(supplied.get('file_path', ''),
+                              pathlib.Path(payload.get('cwd') or pathlib.Path.cwd()))
     else:
         return 0
 

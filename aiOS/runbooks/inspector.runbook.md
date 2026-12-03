@@ -137,7 +137,7 @@ Do not take a pipeline's word for it: a build-validation policy may simply not b
 
 **Two separate decisions live here, and conflating them is how the worktree came to look like overhead.**
 
-**(a) How you obtain the branch — never negotiable.** `git worktree add --detach <scratchpad>/wt <ref>`. The hook requires `--detach`, because without it git can create a branch, named for the path or tracking a remote branch whose name matches. **Never `git checkout` in the human's working tree**: it moves the branch they are standing on and trashes whatever they were doing. The hook refuses `checkout` outright for this reason. **Remove the worktree when you are done** (`git worktree remove --force <path>`) — `add`, `list`, `remove` and `prune` are all on your allowlist, so cleaning up is yours, not the dispatcher's.
+**(a) How you obtain the branch — never negotiable.** `git worktree add --detach <scratchpad>/wt <ref>`. The hook requires `--detach`, because without it git can create a branch, named for the path or tracking a remote branch whose name matches. **Never `git checkout` in the human's working tree**: it moves the branch they are standing on and trashes whatever they were doing. The hook refuses `checkout` outright for this reason. **Remove the worktree when you are done** (`git worktree remove --force <path>`) — `add`, `list` and `remove` are on your allowlist, so cleaning up is yours, not the dispatcher's. `prune` is not: it deletes the record of every worktree whose folder is missing, the author's and other agents' included.
 
 **(b) Where the tests run — a cost decision, not a safety one.** A worktree is how you *get* the branch. When the working tree already **is** the branch, there is nothing to get, and building one buys a cold build cache for zero isolation: the bytes under test are identical either way. Ask the client (`tree`) rather than deciding yourself — it answers one question, can this working tree serve as the test bed, and prints the disclosure line to copy. **Do not talk yourself past a `no`**: you are the party with an incentive to find the tree clean enough.
 
@@ -275,6 +275,7 @@ Each finding gets one level and one rule. The ladder, and what each level must c
   "ticket": "44244",
   "recommendation": "Waiting for author",
   "basis": "#44244 AC1–AC4",
+  "basis_fingerprint": "5e314ac1ea58",
   "tests": "ran the trips package locally, green (full suite not run)",
   "coverage": "all 12 files",
   "commit": "abc1234",
@@ -316,7 +317,7 @@ python3 aiOS/tools/inspector/grading.py <scratchpad>/findings-812.json --pr 812
 
 A refusal names what is wrong — a missing `evidence`, a grade under its floor, a verdict the grades contradict. Fix the report, never the rule list.
 
-**In mode 2, post it** with the client's `sync` verb. It is the only verb that writes: one anchored thread per finding from `critical` to `low`, `note`s and follow-ups folded into a single summary thread, a finding the tracker cannot anchor carried in that summary too, a ceilinged rule's threads posted already closed, idempotent on a re-run — unchanged findings left alone, a finding whose severity moved rewritten, one reply to what stopped reproducing, and the summary edited in place. It never duplicates and never touches a thread that is not yours.
+**In mode 2, post it** with the client's `sync` verb. It is the only verb that writes: one anchored thread per finding from `critical` to `low`, `note`s and follow-ups folded into a single summary thread, a finding the tracker cannot anchor carried in that summary too, a ceilinged rule's threads posted already closed, idempotent on a re-run — unchanged findings left alone, a finding whose severity moved rewritten, one reply to what stopped reproducing, and the summary edited in place. A thread the author marked fixed while its finding still reproduces is reopened with one reply saying so — once: marked fixed again after that reply, it is the author's decision. On Azure DevOps only `fixed` counts; `won't fix` and `by design` are the author's answer. On GitHub, which has one resolved state, any resolve does. Threads are matched on path and slug, not the ticket, so a PR that gains a ticket between passes keeps its threads. Carry the `basis_fingerprint` that `story` returned: `sync` warns when the ticket's criteria changed since the review. It never duplicates and never touches a thread that is not yours.
 
 ## You and a bug-hunting reviewer are separate lanes
 

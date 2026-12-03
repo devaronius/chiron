@@ -52,6 +52,19 @@ def finding_key(ticket: str, path: str, slug: str) -> str:
     return f'qa:{ticket or "none"}:{path or "-"}:{clean}'
 
 
+def identity(key: str) -> str:
+    """A key without its ticket: what makes two passes' posts the same post.
+
+    A PR can gain a ticket between passes — a docs change that turns into tooling — and
+    posts already belong to one PR, so path and slug identify a finding. Matching the
+    full key orphaned the old thread: the unfixed finding was answered as fixed and
+    posted again beside it.
+    """
+    if key.startswith('qa:') and not key.startswith('qa:summary:'):
+        return 'qa:' + key[3:].partition(':')[2]
+    return key
+
+
 def summary_key(pr: int | str) -> str:
     return f'qa:summary:{pr}'
 
@@ -133,10 +146,12 @@ def render_summary(report: dict, key: str, login: str, unanchored: list[dict]) -
 GONE = 'No longer reproduces as of'
 NOTED = 'Now a note as of'
 BACK = 'Reproduces again as of'
+STILL = 'Still reproduces as of'
+SUPERSEDED = 'Superseded by the thread for the same finding as of'
 
 
 def last_action(post: 'Posted', login: str) -> str | None:
-    """The client's latest action on the thread: 'closed', 'back', or None.
+    """The client's latest action on the thread: 'closed', 'back', 'still', or None.
 
     Read from the whole thread, newest first, so a human comment after the client's
     reply hides nothing. Decisions follow from it: a thread the client closed and that is
@@ -145,16 +160,23 @@ def last_action(post: 'Posted', login: str) -> str | None:
     for body in reversed(post.comments or []):
         if signature(login) not in body:
             continue
-        if body.startswith((GONE, NOTED)):
+        if body.startswith((GONE, NOTED, SUPERSEDED)):
             return 'closed'
         if body.startswith(BACK):
             return 'back'
+        if body.startswith(STILL):
+            return 'still'
     return None
 
 
 @dataclass
 class Posted:
-    """One of our posts already on the PR. `thread` is set for an anchored comment."""
+    """One of our posts already on the PR. `thread` is set for an anchored comment.
+
+    `claimed_fixed` is a resolve that says *fixed*, as the adapter reads its tracker:
+    Azure DevOps' `fixed` status, where `wontFix`, `byDesign` and `closed` are the
+    author's answer instead; on GitHub, any resolve, since it has no other state.
+    """
     key: str
     id: str
     body: str
@@ -162,6 +184,7 @@ class Posted:
     resolved: bool = False
     thread: str | None = None
     comments: list[str] = field(default_factory=list)  # the whole thread, oldest first
+    claimed_fixed: bool = False
 
 
 @dataclass
@@ -184,51 +207,75 @@ def plan_sync(report: dict, pr: int | str, login: str, mine: list[Posted],
     rule's comment is resolved as it is posted.
     """
     plan = Plan()
-    existing = {p.key: p for p in mine}
     ticket = str(report.get('ticket') or '')
+    # One post per identity. An earlier run may already have left two — one under the
+    # old ticket, one under the new — and the one under this run's key is the thread;
+    # any other is answered as superseded below, never left open with stale text.
+    groups: dict[str, list[Posted]] = {}
+    for p in mine:
+        groups.setdefault(identity(p.key), []).append(p)
+    # With none under this run's key, the open thread wins over one already closed, the
+    # superseded one above all — reopening that one would say a live finding had gone.
+    existing = {
+        ident: next((p for p in group if p.key == f'qa:{ticket or "none"}:{ident[3:]}'),
+                    None)
+        or min(group, key=lambda p: (p.resolved or last_action(p, login) == 'closed'))
+        for ident, group in groups.items()}
     live, unanchored = set(), []
     commit = report.get('commit') or 'the latest push'
     back = f'{BACK} `{commit}`.\n\n{signature(login)}'
     noted = f'{NOTED} `{commit}` — nothing to change.\n\n{signature(login)}'
+    still = f'{STILL} `{commit}`.\n\n{signature(login)}'
     for finding in report['findings']:
         key = finding_key(ticket, finding.get('path', ''), finding['slug'])
         body = render_finding(finding, key, login)
-        post = existing.get(key)
+        post = existing.get(identity(key))
         if finding['severity'] not in POSTED:
             # A note folds into the summary. If it was posted at a higher grade, its post
             # is rewritten to say note and its thread closed, since a note asks for
             # nothing — but never answered as fixed: it is still reported.
             if post and post.anchored:
-                live.add(key)
+                live.add(identity(key))
                 if not same_body(post.body, body):
                     plan.edits.append((post, body))
                 if not post.resolved and last_action(post, login) != 'closed':
                     plan.settle.append((post, noted))
             continue
         if post and post.anchored:
-            live.add(key)
+            live.add(identity(key))
             if not same_body(post.body, body):
                 plan.edits.append((post, body))
             # A finding we closed is back — fixed or settled as a note: say so, and reopen
-            # the thread if it is resolved, or the regression is invisible. Not after a
-            # human resolved it by hand: the client's last action there was not a close.
-            if last_action(post, login) == 'closed':
+            # the thread if it is resolved, or the regression is invisible.
+            action = last_action(post, login)
+            if action == 'closed':
                 plan.reopen.append((post, back))
+            # The author marked it fixed and it still reproduces: left resolved, a live
+            # finding drops out of view. Reopened once — resolved again after a reply of
+            # ours saying it reproduces, it is a decision, and arguing it on every sync is
+            # noise. A report-only rule may never block, so resolving its finding is final.
+            elif (post.resolved and post.claimed_fixed and action not in ('back', 'still')
+                  and not (rules.get(finding['rule']) or {}).get('ceiling')):
+                plan.reopen.append((post, still))
             continue
         path, line = finding.get('path'), finding.get('line')
         if path and line and can_anchor(path, line):
-            live.add(key)
+            live.add(identity(key))
             plan.new.append({'key': key, 'path': path, 'line': line, 'body': body,
                              'resolve': bool((rules.get(finding['rule']) or {}).get('ceiling'))})
         else:
             unanchored.append(finding)
     gone = f'{GONE} `{commit}`.\n\n{signature(login)}'
+    superseded = f'{SUPERSEDED} `{commit}`.\n\n{signature(login)}'
     for post in mine:
-        if (post.anchored and post.key not in live and not post.resolved
-                and last_action(post, login) != 'closed'):
+        if not post.anchored or post.resolved or last_action(post, login) == 'closed':
+            continue
+        if existing[identity(post.key)] is not post:
+            plan.stale.append((post, superseded))
+        elif identity(post.key) not in live:
             plan.stale.append((post, gone))
     key = summary_key(pr)
-    plan.summary = (existing.get(key), render_summary(report, key, login, unanchored))
+    plan.summary = (existing.get(identity(key)), render_summary(report, key, login, unanchored))
     return plan
 
 

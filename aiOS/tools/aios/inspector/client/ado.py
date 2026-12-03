@@ -344,7 +344,9 @@ class Ado:
             out.append(core.Posted(key, str(lead['id']), lead['content'],
                                    bool(thread.get('threadContext')),
                                    thread.get('status') not in OPEN, str(thread['id']),
-                                   [c['content'] for c in comments]))
+                                   [c['content'] for c in comments],
+                                   # `wontFix`, `byDesign` and `closed` are the author's call.
+                                   claimed_fixed=thread.get('status') == 'fixed'))
         return out
 
     # ---------------------------------------------------------------- writes
