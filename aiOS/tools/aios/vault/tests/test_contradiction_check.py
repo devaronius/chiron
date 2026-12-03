@@ -1,7 +1,8 @@
-"""contradiction-check's deadline detector.
+"""contradiction-check's status, deadline, contract and method detectors.
 
-It pairs an open item with any line sharing three keywords, then flags a different
-date on that line. A dated audit-trail line or table row shares keywords with the item
+The status detector flags one item carrying two statuses. The deadline detector pairs
+an open item with any line sharing three keywords, then flags a different date on that
+line. A dated audit-trail line or table row shares keywords with the item
 it records, so the date on it is the date something happened — not a competing deadline.
 """
 from __future__ import annotations
@@ -15,7 +16,6 @@ import unittest
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
 
-from aios.core.config import Config  # noqa: E402
 from aios.vault import contradiction_check as cc  # noqa: E402
 from aios.vault.vault_lib import DEFAULT_CONFIG, Vault  # noqa: E402
 
@@ -30,6 +30,14 @@ def note(path: str, *lines: str) -> dict:
 def conflicts(*lines: str) -> list[dict]:
     notes = [note('efforts/owner.md', ITEM), note('atlas/other.md', *lines)]
     return cc.find_deadline_conflicts(notes)
+
+
+class GivenOneItemInTwoNotes(unittest.TestCase):
+    def test_when_the_statuses_disagree_then_it_is_a_critical_status_conflict(self):
+        notes = [note('efforts/a.md', ITEM),
+                 note('efforts/b.md', ITEM.replace('[status:: open]', '[status:: blocked]'))]
+        found = cc.find_status_conflicts(notes)
+        self.assertEqual([(f['kind'], f['severity']) for f in found], [('status', 'critical')])
 
 
 class TestDatedRecordsAreNotDeadlines(unittest.TestCase):
@@ -94,13 +102,13 @@ ENUM_SPEC = swagger_note({
 })
 
 
-def contract_conflicts(*lines: str, spec: dict = ENUM_SPEC) -> list[str]:
+def contract_conflicts(*lines: str, spec: dict = ENUM_SPEC, config=DEFAULT_CONFIG) -> list[str]:
     notes = [spec, note('atlas/concepts/orders.md', *lines)]
     with tempfile.TemporaryDirectory() as tmp:
-        # This repo's config (its codeVocabulary) over a vault whose wiki is empty.
+        # The default config over a vault whose wiki is empty: nothing here reads the
+        # config of the repo the tests happen to run in.
         repo = pathlib.Path(tmp)
-        vault = Vault(Config.load(defaults=DEFAULT_CONFIG), repo_root=repo,
-                      aios_dir=repo / 'aiOS')
+        vault = Vault(config, repo_root=repo, aios_dir=repo / 'aiOS')
         vault.wiki.mkdir(parents=True)
         return [f['item'] for f in cc.find_contract_conflicts(notes, vault)]
 
@@ -139,6 +147,13 @@ class TestEnumMembersMatchTheirVarnames(unittest.TestCase):
                 '**ShipperOrderStatus** — `inTransit`, `newShipper`; `undefined` is client-only.'),
             ['ShipperOrderStatus.newShipper'])
 
+    def test_a_project_adds_its_own_client_only_phrase_in_config(self):
+        lines = ('**ShipperOrderStatus** — `inTransit`, `undefined`.', '',
+                 'The member `undefined` is the kotlin name for an unset status.')
+        self.assertEqual(contract_conflicts(*lines), ['ShipperOrderStatus.undefined'])
+        config = {**DEFAULT_CONFIG, 'clientOnlyMarkers': ['Kotlin name']}
+        self.assertEqual(contract_conflicts(*lines, config=config), [])
+
     def test_a_client_only_note_about_another_member_does_not_excuse_this_one(self):
         self.assertEqual(
             contract_conflicts(
@@ -148,32 +163,31 @@ class TestEnumMembersMatchTheirVarnames(unittest.TestCase):
             ['ShipperOrderStatus.newShipper'])
 
 
-TRIPS_CLIPPING = note('atlas/apis/tripmanagement_api.md',
+TRIPS_CLIPPING = note('atlas/apis/shipments_api.md',
                       '| Method | Path | Summary |',
                       '|---|---|---|',
                       '| POST | `/api/v2/Mobile/paginated-trips` | Get paginated trips |',
                       '| GET | `/api/v2/Mobile/trip-details/{tripId}` | Get trip details |')
 
 
-USERS_CLIPPING = note('atlas/apis/usermanagement_api.md',
+USERS_CLIPPING = note('atlas/apis/accounts_api.md',
                       '| GET | `/api/v1/Mobile/settings` | Get settings |')
-SHARED_PATH_TRIPS = note('atlas/apis/tripmanagement_api.md',
+SHARED_PATH_TRIPS = note('atlas/apis/shipments_api.md',
                          '| POST | `/api/v1/Mobile/settings` | Save settings |')
 
 
 def method_conflicts(wiki_text: str, clippings: tuple = (TRIPS_CLIPPING,)) -> list[dict]:
     with tempfile.TemporaryDirectory() as tmp:
         repo = pathlib.Path(tmp)
-        vault = Vault(Config.load(defaults=DEFAULT_CONFIG), repo_root=repo,
-                      aios_dir=repo / 'aiOS')
+        vault = Vault(DEFAULT_CONFIG, repo_root=repo, aios_dir=repo / 'aiOS')
         (vault.wiki / 'entities').mkdir(parents=True)
-        (vault.wiki / 'entities' / 'tripmanagement-api.md').write_text(wiki_text, encoding='utf-8')
+        (vault.wiki / 'entities' / 'shipments-api.md').write_text(wiki_text, encoding='utf-8')
         return cc.find_method_conflicts(list(clippings), vault)
 
 
 class TestWikiEndpointMethodsMatchTheirClipping(unittest.TestCase):
     def test_a_method_the_clipping_does_not_list_is_reported(self):
-        # Given the pre-fix tripmanagement-api line, which says GET where the clipping says POST
+        # Given a wiki line that says GET where the clipping says POST
         found = method_conflicts(
             '- `GET /api/v2/Mobile/paginated-trips` — the trips overview list')
         # Then the note, the path and both methods are reported
@@ -182,7 +196,7 @@ class TestWikiEndpointMethodsMatchTheirClipping(unittest.TestCase):
         self.assertEqual(finding['item'], '/api/v2/Mobile/paginated-trips')
         self.assertIn('GET', finding['detail'])
         self.assertIn('POST', finding['detail'])
-        self.assertEqual(finding['evidence'], ['wiki/entities/tripmanagement-api.md'])
+        self.assertEqual(finding['evidence'], ['wiki/entities/shipments-api.md'])
 
     def test_a_wiki_matching_its_clipping_reports_nothing(self):
         self.assertEqual(method_conflicts(
@@ -190,7 +204,7 @@ class TestWikiEndpointMethodsMatchTheirClipping(unittest.TestCase):
             '- `GET /api/v2/Mobile/trip-details/{tripId}` — the trip detail payload'), [])
 
     def test_a_path_prefixed_with_its_service_is_still_compared(self):
-        found = method_conflicts('`GET /tripmanagement/api/v2/Mobile/paginated-trips`')
+        found = method_conflicts('`GET /shipments/api/v2/Mobile/paginated-trips`')
         self.assertEqual([f['item'] for f in found], ['/api/v2/Mobile/paginated-trips'])
 
     def test_a_path_with_a_query_string_is_still_compared(self):
@@ -214,14 +228,14 @@ class TestAServicePrefixPicksItsOwnClipping(unittest.TestCase):
     """Two services may list one path; a prefixed claim is held to its own service only."""
 
     def test_a_method_only_another_service_lists_is_reported(self):
-        found = method_conflicts('`GET /tripmanagement/api/v1/Mobile/settings`',
+        found = method_conflicts('`GET /shipments/api/v1/Mobile/settings`',
                                  clippings=(USERS_CLIPPING, SHARED_PATH_TRIPS))
         self.assertEqual(len(found), 1)
-        self.assertIn('tripmanagement', found[0]['detail'])
+        self.assertIn('shipments', found[0]['detail'])
 
     def test_a_path_its_own_service_does_not_list_is_not_reported(self):
         self.assertEqual(
-            method_conflicts('`GET /usermanagement/api/v2/Mobile/paginated-trips`'), [])
+            method_conflicts('`GET /accounts/api/v2/Mobile/paginated-trips`'), [])
 
     def test_an_unprefixed_path_two_services_list_accepts_either_method(self):
         self.assertEqual(method_conflicts('`GET /api/v1/Mobile/settings`',

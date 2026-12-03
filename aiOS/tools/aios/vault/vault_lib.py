@@ -52,6 +52,12 @@ DEFAULT_CONFIG = {
     # and dispatch tools treat as "merged", and what a research branch is finished onto.
     "baseBranch": "main",
     "codeVocabulary": [],
+    # Phrases that, sharing a clause with a backticked enum member, mark it as the
+    # client's own name rather than the wire's, so contradiction-check's contract
+    # detector does not report it. Added to the built-in "client-only", "client only",
+    # "client-side" and "client name"; a project names its client language here
+    # (e.g. "kotlin name").
+    "clientOnlyMarkers": [],
     "captureKeywords": {},
     "code": {},
     # A shipped effort note stays whole this many workdays (Mon–Fri) after its

@@ -185,12 +185,36 @@ class GivenAWikiNoteAlreadyBehindOnMainAndAPrThatDoesNotTouchIt(GateCase):
         code, out, _ = self.gate()
         self.assertEqual(code, 0, out)
 
-    # The nightly check reads the vault only: the wiki's backlog (82 notes the day this
-    # was written, mostly one bulk edit) would open it red. The gate, which reads changed
-    # notes, is the only place the wiki is checked.
+    # The nightly check reads the vault only: the wiki's backlog (a third of it, once,
+    # mostly from one bulk edit) would open it red. The gate, which reads changed notes,
+    # is the only place the wiki is checked.
     def test_when_the_nightly_check_runs_then_the_wiki_is_not_read(self):
         code, out, _ = self.gate('--only', 'stale')
         self.assertEqual(code, 0, out)
+
+
+class GivenTheGateRunsWithoutARef(GateCase):
+    """`--changed-since` alone diffs against the configured base, `origin/<baseBranch>`:
+    a PR gate need not name the branch, so the same line serves every project."""
+
+    def setUp(self):
+        super().setUp()
+        self.commit('atlas/a.md', 'one', '2026-10-01', '2026-10-01')
+        self.git('update-ref', f'refs/remotes/origin/{BASE}', BASE)
+        self.branch()
+        self.commit('atlas/a.md', 'two', '2026-10-01', '2026-10-10')
+
+    def test_when_the_gate_runs_then_it_reads_the_configured_base(self):
+        code, out, _ = self.gate('--only', 'stale', '--changed-since')
+        self.assertEqual(code, 1, out)
+        self.assertIn('atlas/a.md', out)
+
+    def test_when_the_base_is_configured_otherwise_then_that_ref_is_read(self):
+        config = {**DEFAULT_CONFIG, 'baseBranch': 'trunk'}
+        self.vault = Vault(config, repo_root=self.root, aios_dir=self.root / 'aiOS')
+        code, out, err = self.gate('--only', 'stale', '--changed-since')
+        self.assertEqual(code, 2, out)
+        self.assertIn('origin/trunk', err)
 
 
 class GivenAPrOpenedAgainstARefThatDoesNotExist(GateCase):

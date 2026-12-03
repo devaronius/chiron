@@ -20,8 +20,9 @@ Five detectors, each aimed at drift this vault has actually suffered:
                 `dockCodes` and `externalOrderId`. HEURISTIC — the claim side is prose,
                 so treat hits as "go look", not as proof.
   5. METHOD   — a `METHOD /path` in the wiki whose path an API clipping lists under other
-                methods only. Precedent: tripmanagement-api said GET for paginated-trips
-                (the clipping says POST) from its first compile until a lookup answered wrong.
+                methods only. Precedent: a compiled API note said GET for a paginated list
+                the clipping lists as POST, from its first compile until a lookup answered
+                wrong.
 
 Deliberately NOT detected: generic "do X vs don't do X" conflicting advice. A regex
 cannot judge that, and the skill wrapping this script has an analytical phase that can.
@@ -32,11 +33,12 @@ Usage:
   python3 aiOS/tools/vault/contradiction-check.py
   python3 aiOS/tools/vault/contradiction-check.py --json
   python3 aiOS/tools/vault/contradiction-check.py --only status,deadline
-  python3 aiOS/tools/vault/contradiction-check.py --only stale --changed-since origin/development
+  python3 aiOS/tools/vault/contradiction-check.py --only stale --changed-since [REF]
 
-The last form is the PR gate (.azuredevops/pr-validation.yaml): the stale detector over
-only the vault and compiled wiki notes the PR changes, so it starts green over the backlog the
-nightly sweep owes. The nightly run reads the vault only: the wiki's backlog would open it red.
+The last form is for a PR gate: the stale detector over only the vault and compiled wiki
+notes the PR changes, so it starts green over the backlog the nightly sweep owes. REF
+defaults to the configured base (`origin/<baseBranch>` from aios.config.json). The
+nightly run reads the vault only: the wiki's backlog would open it red.
 
 Exit codes:
   0 — no contradictions
@@ -99,7 +101,8 @@ NEGATION_WINDOW = 200
 # A note may call a member the client's own name for something, not the wire's — in a
 # different paragraph from the one listing it, so the window above misses it. The marker
 # must share a clause with the member, so one mention clears only the member it names.
-CLIENT_ONLY_MARKERS = ("client-only", "client only", "client-side", "dart name")
+# A project adds its client language's phrase (`clientOnlyMarkers` in aios.config.json).
+CLIENT_ONLY_MARKERS = ("client-only", "client only", "client-side", "client name")
 
 # A word in more than this share of notes (and in more than GENERIC_MIN_NOTES notes, so a
 # small vault is never judged) cannot say two lines are the same commitment.
@@ -288,6 +291,8 @@ def find_contract_conflicts(notes: list[dict], vault: Vault) -> list[dict]:
             continue
 
     non_field_tokens = NON_FIELD_TOKENS | {str(t) for t in vault.config["codeVocabulary"]}
+    markers = CLIENT_ONLY_MARKERS + tuple(
+        str(m).lower() for m in vault.config.get("clientOnlyMarkers") or ())
     out = []
     for spec_name, schemas in specs.items():
         all_props: set[str] = set().union(*schemas.values()) if schemas else set()
@@ -304,9 +309,9 @@ def find_contract_conflicts(notes: list[dict], vault: Vault) -> list[dict]:
                     if not FIELD_TOKEN_RE.match(tok) or tok in non_field_tokens:
                         continue
                     if tok in all_props or tok.lower() in enum_members[spec_name].get(schema, ()):
-                        continue  # an enum's members are PascalCase on the wire, camelCase in Dart
+                        continue  # an enum's members may be PascalCase on the wire, camelCase in the client
                     if any(
-                        f"`{tok}`" in clause and any(m in clause.lower() for m in CLIENT_ONLY_MARKERS)
+                        f"`{tok}`" in clause and any(m in clause.lower() for m in markers)
                         for clause in re.split(r"[;.]\s|\n", text)
                     ):
                         continue  # the note calls this very member the client's own name
@@ -332,7 +337,7 @@ def find_contract_conflicts(notes: list[dict], vault: Vault) -> list[dict]:
 HTTP_METHOD = r"(GET|POST|PUT|PATCH|DELETE)"
 CLIPPING_ENDPOINT_RE = re.compile(rf"^\|\s*`?{HTTP_METHOD}`?\s*\|\s*`?(/[^`|\s]+)`?\s*\|", re.M)
 WIKI_ENDPOINT_RE = re.compile(rf"`{HTTP_METHOD}\s+(/[^`\s]+)`")
-# A wiki note may name the service before the path the clipping lists: /usermanagement/api/...
+# A wiki note may name the service before the path the clipping lists: /orders/api/...
 SERVICE_PREFIX_RE = re.compile(r"^/([A-Za-z]+)(?=/api/)")
 
 
@@ -346,8 +351,8 @@ def _split_endpoint(path: str) -> tuple[str | None, str]:
 def find_method_conflicts(notes: list[dict], vault: Vault) -> list[dict]:
     """A `METHOD /path` in the wiki whose path a clipping lists under other methods only.
 
-    A claim naming its service (/tripmanagement/api/...) is held to that service's clipping
-    (tripmanagement_api) alone; an unprefixed claim to every clipping listing the path.
+    A claim naming its service (/orders/api/...) is held to that service's clipping
+    (orders_api) alone; an unprefixed claim to every clipping listing the path.
     """
     # (service, path) -> methods; the service is the clipping's name less `_api`.
     listed: dict[tuple[str, str], set[str]] = defaultdict(set)
@@ -434,8 +439,8 @@ def run(only: set[str], vault: Vault, changed: set[str] | None = None) -> dict:
     """`changed` narrows the stale detector to those note paths, and adds the compiled wiki
     notes among them; the others, and the stale detector without `changed`, read the vault only.
 
-    The wiki is checked only through `changed`. It carries a backlog the nightly run would
-    open red on: 82 of 250 notes, most from one bulk edit on 2026-11-06.
+    The wiki is checked only through `changed`. It can carry a backlog the nightly run
+    would open red on — a single bulk edit can leave a third of the wiki behind.
     """
     notes = vault.load_notes()
     results: dict[str, list[dict]] = {}
@@ -486,6 +491,10 @@ def format_report(res: dict) -> str:
     return "\n".join(lines)
 
 
+# `--changed-since` given without a REF: the vault's configured base, resolved in `main`.
+BASE_REF = object()
+
+
 def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     vault = vault or Vault.default()
     ap = argparse.ArgumentParser(description="Find self-contradictions in the vault.")
@@ -495,9 +504,10 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
         help=f"Comma-separated subset of detectors: {','.join(DETECTORS)}",
     )
     ap.add_argument(
-        "--changed-since", metavar="REF",
+        "--changed-since", metavar="REF", nargs="?", const=BASE_REF,
         help="Run the stale detector over only the vault and wiki notes changed between REF and HEAD "
-             "(the PR gate: `--only stale --changed-since origin/development`).",
+             "(a PR gate: `--only stale --changed-since`). REF defaults to the configured base, "
+             "origin/<baseBranch>.",
     )
     args = ap.parse_args(argv)
 
@@ -509,11 +519,16 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
 
     changed = None
     if args.changed_since:
+        ref = vault.base_ref if args.changed_since is BASE_REF else args.changed_since
         try:
-            changed = changed_note_paths(vault, args.changed_since)
+            changed = changed_note_paths(vault, ref)
         except GitError as exc:
             print(f"contradiction-check: {exc}", file=sys.stderr)
             return 2
     res = run(only, vault, changed)
     print(json.dumps(res, indent=2) if args.json else format_report(res))
     return 1 if res["total"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
