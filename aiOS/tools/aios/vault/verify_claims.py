@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Re-measure the things a document claims, and report the ones that have moved.
 
 Most of what went stale across six review passes was re-derivable in one step: test
@@ -17,7 +16,7 @@ Mark a measured value with the **name of a measurement**, not with a command:
 Exit 1 if any claim disagrees, so a hook or CI step can gate on it.
 
 **Note text never names a program.** An earlier version ran the marker as a shell
-command, which made any note body arbitrary execution — the Stop hook runs this
+command, which made any note body arbitrary execution — a hook may run this
 unattended, and research notes carry pasted clippings. Removing the shell was not
 enough: `find -exec` and `git -c alias.x=!…` execute on their own, and a path
 pattern admitted `../..`. Two allowlists failed in a row, so the tool no longer
@@ -34,15 +33,8 @@ import subprocess
 import sys
 import zlib
 
-from aios.vault import vault_lib as V
-
-REPO_ROOT = V.REPO_ROOT
-
-# How this repo runs its tests, for the `tests` and `suites` measurements — e.g.
-# `"testCommand": "./.claude/run-tests.sh"` under `code` in aios.config.json. Unset means
-# the two measurements are unavailable rather than wrong: a framework cannot guess a test
-# runner, and a claim checked against the wrong command is worse than one left unchecked.
-TEST_COMMAND = V.CONFIG["code"].get("testCommand", "")
+from aios.core.config import REPO_ROOT
+from aios.vault.vault_lib import Vault
 
 CLAIM_RE = re.compile(r'<!--\s*verify:\s*(?P<body>.+?)\s*-->', re.S)
 
@@ -57,7 +49,10 @@ CODE_FORMS = (
     re.compile(r'`[^`\n]*`'),                                      # single span
 )
 
-TIMEOUT = 25        # under the Stop hook's 60s budget, so it can actually apply
+# By hand, `suites` and `tests` run the whole tooling suite, which outlasts any short cap.
+# A caller with a budget passes `--timeout`: a hook that must finish in 60s passes 25.
+DEFAULT_TIMEOUT = 180
+TIMEOUT = DEFAULT_TIMEOUT    # what _run uses; main() sets it from --timeout
 
 
 def blank(match: re.Match) -> str:
@@ -88,6 +83,23 @@ def _run(argv: list[str]) -> str:
     return done.stdout
 
 
+def runner_argv(vault: Vault | None = None) -> list[str]:
+    """How this repo runs its tests, for the `tests` and `suites` measurements: the
+    `code.testCommand` key in aios.config.json, e.g. `"testCommand": "aiOS/tools/run-tests.sh"`.
+
+    Unset makes the two measurements unavailable rather than wrong: a framework cannot
+    guess a test runner, and a claim checked against the wrong command is worse than one
+    left unchecked. The runner must end a green run with `all N suites pass` and print
+    one `<suite>  Ran N tests` line per suite, as aiOS/tools/run-tests.sh does.
+    """
+    vault = vault or Vault.default()
+    command = (vault.config.get('code') or {}).get('testCommand', '')
+    if not command:
+        raise ValueError('no `code.testCommand` in aios.config.json — '
+                         'the `tests` and `suites` measurements have no runner to call')
+    return shlex.split(command)
+
+
 def m_tests(_: str) -> str:
     """Summed across suites — and only from a green run.
 
@@ -96,10 +108,7 @@ def m_tests(_: str) -> str:
     count to quote from a red run, so returning nothing is the right answer: the
     caller reports it as a failure rather than as agreement.
     """
-    if not TEST_COMMAND:
-        raise ValueError('no `code.testCommand` in aios.config.json — '
-                         'the `tests` measurement has no runner to call')
-    out = _run(shlex.split(TEST_COMMAND))
+    out = _run(runner_argv())
     if not re.search(r'all \d+ suites pass', out):
         return ''
     per_suite = re.findall(r'^\S+\s+Ran (\d+) tests', out, re.M)
@@ -107,10 +116,7 @@ def m_tests(_: str) -> str:
 
 
 def m_suites(_: str) -> str:
-    if not TEST_COMMAND:
-        raise ValueError('no `code.testCommand` in aios.config.json — '
-                         'the `suites` measurement has no runner to call')
-    found = re.search(r'all (\d+) suites pass', _run(shlex.split(TEST_COMMAND)))
+    found = re.search(r'all (\d+) suites pass', _run(runner_argv()))
     return found.group(1) if found else '0'
 
 
@@ -237,14 +243,18 @@ def check(path: pathlib.Path, fix: bool) -> tuple[int, int, str]:
     return claims, mismatches, ''.join(out)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    global TIMEOUT
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('files', nargs='*')
     ap.add_argument('--fix', action='store_true',
                     help='rewrite each expectation to what measures now')
     ap.add_argument('--list', action='store_true', help='list the measurements')
-    args = ap.parse_args()
+    ap.add_argument('--timeout', type=int, default=DEFAULT_TIMEOUT,
+                    help=f'seconds per measurement. Default: {DEFAULT_TIMEOUT}.')
+    args = ap.parse_args(argv)
+    TIMEOUT = args.timeout
 
     if args.list:
         for name, (_, arity, blurb) in sorted(MEASUREMENTS.items()):
@@ -272,7 +282,3 @@ def main() -> int:
     print(f'\n{total} claim(s), {stale} stale.'
           + ('' if stale else '  Everything still measures as written.'))
     return 1 if stale and not args.fix else 0
-
-
-if __name__ == '__main__':
-    raise SystemExit(main())

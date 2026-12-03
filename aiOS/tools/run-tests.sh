@@ -22,7 +22,11 @@ found=0
 # tests exist, the runner does not know about them, and nothing says so. Both rings are
 # searched — `aiOS/tools/**/tests` (the framework's own) and `.claude/**/tests` (the
 # skills and hooks, which ship their tests beside them).
-suites="$(find "$here/aiOS/tools" "$here/.claude" -type d -name tests 2>/dev/null | sort)"
+# A `tests/` folder with no `test_*.py` is not a suite: a retired suite leaves its folder
+# behind (the installer deletes files, not directories), and unittest fails one that ran
+# nothing.
+suites="$(find "$here/aiOS/tools" "$here/.claude" -type d -name tests -not -path '*/__pycache__/*' 2>/dev/null \
+          | while read -r d; do ls "$d"/test_*.py >/dev/null 2>&1 && printf '%s\n' "$d"; done | sort)"
 
 run_suite () {                                   # $1 = suite dir, $2 = label
   if [ "$mode" = "-v" ]; then

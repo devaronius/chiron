@@ -629,7 +629,9 @@ if git -C "$CHIRON" rev-parse -q --verify "$PRE_AIOS^{commit}" >/dev/null; then
   check "pristine moved script → UPDATE"  "$(sect "$out" UPDATE   'aiOS/tools/vault/vault-lint.py')" "1"
   check "edited vault_lib.py → CONFLICT"  "$(sect "$out" CONFLICT 'aiOS/tools/vault/vault_lib.py')" "1"
   check "the package → ADD"               "$(sect "$out" ADD      'aiOS/tools/aios/vault/open_items/items.py')" "1"
-  check "no old path retired or moved"    "$(sect "$out" RETIRE   'aiOS/tools/')" "0"
+  # The shims stand at every old script path; only the pre-package tests retire (4.0.0).
+  check "no old script retired or moved"  "$(awk '/^[A-Z]+ /{cur=$1} cur=="RETIRE" && /^  /{print}' <<<"$out" | grep 'aiOS/tools/' | grep -vc '/tests/')" "0"
+  check "the pre-package tests retire"    "$(sect "$out" RETIRE '/tests/test_')" "8"
 
   python3 "$NEW/tools/chiron-install.py" --target "$T19" --apply >/dev/null 2>&1
   check "edited moved script byte-identical after apply" \
@@ -674,6 +676,149 @@ if git -C "$CHIRON" rev-parse -q --verify "$PRE_AIOS^{commit}" >/dev/null; then
 else
   printf '    \033[33m-\033[0m skipped: %s is not in this clone (fetch tags to run it)\n' "$PRE_AIOS"
 fi
+
+# ── 16. a .gitignore is merged by line ────────────────────────
+head1 "16. .gitignore — the ledger's line is added, the repo's own lines stay"
+T21=$(new_repo gitignore-root)
+printf '.obsidian/\nnode_modules' > "$T21/.gitignore"
+out=$(inst --target "$T21" --apply --at-repo-root --project-name "Root" 2>&1)
+grep -q "REVIEW" <<<"$out" && bad "an existing .gitignore is not a REVIEW" \
+                          || ok "an existing .gitignore is not a REVIEW"
+check "its own lines stay"            "$(grep -cE '^(\.obsidian/|node_modules)$' "$T21/.gitignore")" "2"
+check "the ledger line is added once" "$(grep -c '^open-items.local.md$' "$T21/.gitignore")" "1"
+before=$(shasum < "$T21/.gitignore")
+out=$(inst --target "$T21" --apply --at-repo-root 2>&1)
+check "a second apply leaves it alone" "$(shasum < "$T21/.gitignore")" "$before"
+grep -q "Nothing to do" <<<"$out" && ok "and has nothing to do" || bad "and has nothing to do"
+( cd "$T21" && git check-ignore -q open-items.local.md ) && ok "git ignores the ledger" \
+                                                         || bad "git ignores the ledger"
+T22=$(new_repo gitignore-crlf)
+printf '.obsidian/\r\n' > "$T22/.gitignore"
+inst --target "$T22" --apply --at-repo-root --project-name "Crlf" >/dev/null 2>&1
+check "a CRLF file keeps CRLF"        "$(grep -c $'\r$' "$T22/.gitignore")" "2"
+T23=$(new_repo gitignore-covered)
+printf '*.local.md\n' > "$T23/.gitignore"
+inst --target "$T23" --apply --at-repo-root --project-name "Covered" >/dev/null 2>&1
+check "a rule that already covers it adds nothing" "$(cat "$T23/.gitignore")" "*.local.md"
+T24=$(new_repo gitignore-negated)
+printf '*.md\n!open-items.local.md\n' > "$T24/.gitignore"
+inst --target "$T24" --apply --at-repo-root --project-name "Negated" >/dev/null 2>&1
+check "a rule you negated is left alone" "$(cat "$T24/.gitignore")" "$(printf '*.md\n!open-items.local.md')"
+T27=$(new_repo gitignore-negated-glob)
+printf '*.md\n!*.local.md\n' > "$T27/.gitignore"
+inst --target "$T27" --apply --at-repo-root --project-name "NegGlob" >/dev/null 2>&1
+check "a negation in another form too"  "$(cat "$T27/.gitignore")" "$(printf '*.md\n!*.local.md')"
+T25=$(new_repo gitignore-local-only)
+printf 'tmp/\n' > "$T25/.gitignore"                 # an existing file, so the merge decides
+printf '*.local.md\n' >> "$T25/.git/info/exclude"
+inst --target "$T25" --apply --at-repo-root --project-name "Local" >/dev/null 2>&1
+check "a machine-local exclude does not count" "$(grep -c '^open-items.local.md$' "$T25/.gitignore")" "1"
+T26=$(new_repo gitignore-symlink)
+printf 'theirs\n' > "$WORK/linked.gitignore"; ln -s "$WORK/linked.gitignore" "$T26/.gitignore"
+out=$(inst --target "$T26" --apply --at-repo-root --project-name "Linked" 2>&1)
+check "a symlinked .gitignore is a REVIEW" "$(sect "$out" REVIEW '.gitignore')" "1"
+check "and its target is not written"     "$(cat "$WORK/linked.gitignore")" "theirs"
+
+# ── 17. project values: asked at install, listed at upgrade ──
+head1 "17. config — the base branch is asked for, and an upgrade lists what the config lacks"
+T28=$(new_repo config-base)
+( cd "$T28" && git checkout -q -b feat/x && git commit -q --allow-empty -m init )
+inst --target "$T28" --apply --project-name "Base" >/dev/null 2>&1
+check "a feature branch is never taken for the base" \
+  "$(python3 -c "import json;print(json.load(open('$T28/aiOS/aios.config.json'))['baseBranch'])")" "main"
+git init -q --bare "$WORK/origin-dev.git"
+( cd "$T28" && git push -q "$WORK/origin-dev.git" HEAD:refs/heads/development )
+git -C "$WORK/origin-dev.git" symbolic-ref HEAD refs/heads/development
+git clone -q "$WORK/origin-dev.git" "$WORK/config-clone"
+out=$(inst --target "$WORK/config-clone" --plan --project-name "Clone" 2>&1)
+grep -q "base branch: development  (from origin/HEAD" <<<"$out" \
+  && ok "origin/HEAD names the base, and the plan says so" \
+  || bad "origin/HEAD names the base, and the plan says so"
+# What the plan shows vs what applies while unset: the clone's base is `development`, the
+# tools' own default `main` — both are said, and --json keeps them apart.
+inst --target "$WORK/config-clone" --apply --project-name "Clone" >/dev/null 2>&1
+python3 - "$WORK/config-clone/aiOS/aios.config.json" <<'PY2'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p)); c.pop("baseBranch"); json.dump(c, open(p, "w"))
+PY2
+out=$(inst --target "$WORK/config-clone" --plan 2>&1)
+grep -qF 'baseBranch = "development" (unset: "main")' <<<"$out" \
+  && ok "CONFIG shows the recommendation and what applies while unset" \
+  || bad "CONFIG shows the recommendation and what applies while unset"
+check "--json keeps the two apart" \
+  "$(inst --target "$WORK/config-clone" --plan --json | python3 -c "import json,sys;k=[k for k in json.load(sys.stdin)['newConfigKeys'] if k['key']=='baseBranch'][0];print(k['recommended'], k['default'])")" \
+  "development main"
+python3 - "$WORK/config-clone/aiOS/.chiron-install.json" <<'PY2'
+import json, sys
+p = sys.argv[1]; m = json.load(open(p)); m["tokens"]["BASE_BRANCH"] = 'a"b'; json.dump(m, open(p, "w"))
+PY2
+out=$(inst --target "$WORK/config-clone" --plan 2>&1)
+grep -q "is not a readable JSON object" <<<"$out" && bad "a bad stored base branch falls back" \
+  || { grep -qF 'baseBranch = "development"' <<<"$out" && ok "a bad stored base branch falls back" \
+                                                        || bad "a bad stored base branch falls back"; }
+T31=$(new_repo config-quotes)
+inst --target "$T31" --apply --project-name "Q" --briefing-note 'a"b' --wiki-skill 'w"x' >/dev/null 2>&1
+check "a quote in a name still makes valid JSON" \
+  "$(python3 -c "import json;c=json.load(open('$T31/aiOS/aios.config.json'));print(c['briefingNote'], c['wikiSkillName'])")" 'a"b w"x'
+grep -q "Nothing to do" <<<"$(inst --target "$T31" --plan 2>&1)" \
+  && ok "and a re-run keeps the names it was installed with" \
+  || bad "and a re-run keeps the names it was installed with"
+python3 - "$T31/aiOS/aios.config.json" <<'PY2'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p)); c["baseBranch"] = "a b"; json.dump(c, open(p, "w"))
+PY2
+grep -q "sets baseBranch to \"a b\", which chiron cannot use (the tools still read it); using 'main'" \
+  <<<"$(inst --target "$T31" --plan 2>&1)" \
+  && ok "a config baseBranch chiron cannot use is said, with what is used instead" \
+  || bad "a config baseBranch chiron cannot use is said, with what is used instead"
+# chiron's own seed broken (a bug, never the vault's): the plan says so and goes on.
+BROKEN="$WORK/chiron-broken-seed"; mkdir -p "$BROKEN"
+( cd "$CHIRON" && tar cf - --exclude=./.git --exclude=./.git/* . ) | ( cd "$BROKEN" && tar xf - )
+python3 - "$BROKEN/seeds/aios.config.json" <<'PY2'
+import sys
+p = sys.argv[1]; s = open(p).read(); open(p, "w").write(s.replace('"rootNotes": [],', '"rootNotes": [],,', 1))
+PY2
+out=$(python3 "$BROKEN/tools/chiron-install.py" --target "$T31" --plan 2>&1)
+grep -q "chiron's seeded aios.config.json does not render" <<<"$out" && ! grep -q Traceback <<<"$out" \
+  && ok "a seed of ours that does not parse is said, and the plan goes on" \
+  || bad "a seed of ours that does not parse is said, and the plan goes on"
+T30=$(new_repo config-adopt)
+( cd "$T30" && git commit -q --allow-empty -m init )
+inst --target "$T30" --apply --project-name "Adopt" --base-branch development >/dev/null 2>&1
+rm -f "$T30/aiOS/.chiron-install.json"
+out=$(inst --target "$T30" --plan 2>&1)
+grep -q "base branch: development  (from aiOS/aios.config.json" <<<"$out" \
+  && ok "adopt names the branch the config already sets" \
+  || bad "adopt names the branch the config already sets"
+check "a branch name the config cannot hold is refused" \
+  "$(inst --target "$WORK/config-clone" --plan --project-name C --base-branch 'a"b' >/dev/null 2>&1; echo $?)" "2"
+T29=$(new_repo config-flag)
+inst --target "$T29" --apply --project-name "Flag" --base-branch origin/development >/dev/null 2>&1
+check "--base-branch is written, origin/ stripped" \
+  "$(python3 -c "import json;print(json.load(open('$T29/aiOS/aios.config.json'))['baseBranch'])")" "development"
+out=$(inst --target "$T29" --plan 2>&1)
+grep -q "^CONFIG" <<<"$out" && bad "a fresh config lacks nothing" || ok "a fresh config lacks nothing"
+python3 - "$T29/aiOS/aios.config.json" <<'PY2'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p))
+for k in ("baseBranch", "pathRoots", "commits", "rootNotes"):
+    c.pop(k)
+c["calendar"].pop("cadence")
+json.dump(c, open(p, "w"), indent=2)
+PY2
+out=$(inst --target "$T29" --plan 2>&1)
+check "an upgrade lists each missing key" "$(sect "$out" CONFIG '= ')" "4"
+grep -q "  calendar.cadence = " <<<"$out" && ok "a nested key is named by its path" \
+                                        || bad "a nested key is named by its path"
+check "--json carries them" \
+  "$(inst --target "$T29" --plan --json | python3 -c "import json,sys;print(sorted(k['key'] for k in json.load(sys.stdin)['newConfigKeys']))")" \
+  "['baseBranch', 'calendar.cadence', 'commits', 'pathRoots']"
+grep -q "  rootNotes = " <<<"$out" && bad "a framework key you removed is not nagged about" \
+                                 || ok "a framework key you removed is not nagged about"
+printf '[' > "$T29/aiOS/aios.config.json"
+grep -q "is not a readable JSON object" <<<"$(inst --target "$T29" --plan 2>&1)" \
+  && ok "an unreadable config is said, not skipped silently" \
+  || bad "an unreadable config is said, not skipped silently"
 
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

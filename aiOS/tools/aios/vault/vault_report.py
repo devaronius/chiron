@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 vault-report — roll the aiOS analysis tools up into vault-report.md.
 
@@ -12,10 +11,15 @@ schedules assert about themselves that nothing else verifies:
 
   * every skill under .claude/skills/ has a row in the skill-map
   * the map's Invoke column matches each skill's `disable-model-invocation`
-  * absolute paths written into aiOS/ actually exist
+  * absolute paths written into the agent-read documents actually exist
+  * a user-only skill's description is human-facing, a document past the sprawl line
+    is flagged, and — where the config retires commands (`agentDocs.commandsRetired`)
+    — no file sits under .claude/commands/ (the writing-for-agents rules)
 
 Section 6 is left empty for the librarian agent to fill with judgment the
 scripts can't supply. Every run rewrites the whole file.
+
+The entry script is aiOS/tools/vault/vault-report.py; this module is its logic.
 
 Usage:
   python3 aiOS/tools/vault/vault-report.py            # write vault-report.md
@@ -34,42 +38,56 @@ import re
 import sys
 from pathlib import Path
 
-from aios.vault import vault_lib as V
+from aios.vault.vault_lib import Vault, parse_frontmatter
 
-REPORT = V.VAULT_DIR / "vault-report.md"
-SKILLS_DIR = V.REPO_ROOT / ".claude" / "skills"
-SKILL_MAP = V.AIOS_DIR / "maps" / "skill-map.md"
-SCHEDULES_DIR = V.AIOS_DIR / "schedules"
+# The writing-for-agents rules a tool can hold. A user-only skill's description is read
+# by a human, so a trigger list there is the model-facing kind written by reflex. A
+# project that has retired commands in favour of user-only skills says so in config
+# (`agentDocs.commandsRetired`), and then no file may go back under .claude/commands/;
+# a project still using commands is not told off for them. Sprawl is a signal, not a
+# failure — attention thins past this many lines.
+USER_ONLY_DESCRIPTION_MAX = 160
+SPRAWL_LINES = 300
 
-# Absolute home-dir paths hardcoded into aiOS prose. Globs and placeholders are
-# not paths — skip anything containing * or <.
-ABS_PATH_RE = re.compile(r"/(?:Users|home)/[A-Za-z0-9._\-/]+")
+# Absolute home-dir paths hardcoded into agent-read prose. Globs and placeholders are
+# not paths — skip anything containing * or <. The lookbehind keeps `feats/home/x.py`
+# from reading as a `/home/` root.
+ABS_PATH_RE = re.compile(r"(?<![\w./\-])/(?:Users|home)/[A-Za-z0-9._\-/]+")
 
 # Markdown links written vault-root-relative, e.g. [skill-map](/aiOS/maps/skill-map.md).
-# These resolve against VAULT_DIR, not the filesystem root — so a link into a
+# These resolve against the vault root, not the filesystem root — so a link into a
 # sibling of the vault (`/.claude/...`) is silently dead, which is how two of them
 # survived unnoticed in vault-map.md.
 VAULT_LINK_RE = re.compile(r"\]\((/[A-Za-z0-9._\-/]+)\)")
 
 
-def load_script(stem: str, required: bool = True):
-    """Import a sibling tool's module by its script name (`vault-lint` → `aios.vault.vault_lint`).
+def load_script(stem: str, vault: Vault, required: bool = True):
+    """Import a sibling tool's module from `aios.vault` by its script stem
+    (`vault-lint` → `aios.vault.vault_lint`).
 
-    Returns None for an optional tool whose script is absent. Not every vault installs every tool —
+    Returns None for an absent optional tool. Not every vault installs every tool —
     the code-aware ones only make sense where there is code to scan — and a missing
     optional tool must cost its section, not the whole report.
     """
-    # Whether a vault has the tool is still read off its script, which is what a vault
-    # opts out by deleting — the module behind it always ships.
-    if not required and not any(V.AIOS_DIR.glob(f"tools/*/{stem}.py")):
+    # Whether a vault has an optional tool is read off its entry script, which is what a
+    # vault opts out by deleting: the module behind it ships with the package either way.
+    if not required and not any(vault.aios_dir.glob(f"tools/*/{stem}.py")):
         return None
-    return importlib.import_module(f"aios.vault.{stem.replace('-', '_')}")
+    name = f"aios.vault.{stem.replace('-', '_')}"
+    try:
+        return importlib.import_module(name)
+    except ModuleNotFoundError as exc:
+        if required or exc.name != name:
+            raise
+        return None
 
 
 # ── Section 5: aiOS invariants (this script's own checks) ──────
 
-def check_skill_map() -> list[str]:
+def check_skill_map(vault: Vault) -> list[str]:
     """The skill-map's own maintenance contract, which nothing else enforces."""
+    SKILL_MAP = vault.aios_dir / "maps" / "skill-map.md"
+    SKILLS_DIR = vault.repo_root / ".claude" / "skills"
     if not SKILL_MAP.exists() or not SKILLS_DIR.is_dir():
         return []
 
@@ -95,7 +113,7 @@ def check_skill_map() -> list[str]:
             issues.append(f"[MAP] skill '{name}' has no SKILL.md")
             continue
 
-        fm, _ = V.parse_frontmatter(manifest.read_text(encoding="utf-8"))
+        fm, _ = parse_frontmatter(manifest.read_text(encoding="utf-8"))
         user_only = str(fm.get("disable-model-invocation", "")).lower() == "true"
         marked = any("user only" in r.lower() for r in matches)
         if user_only and not marked:
@@ -111,19 +129,35 @@ def check_skill_map() -> list[str]:
     return issues
 
 
-def check_aios_paths() -> list[str]:
-    """Paths written into aiOS prose that don't resolve — two flavours.
+def agent_documents(vault: Vault) -> list[Path]:
+    """Everything an agent reads that is not a vault note: the steering file, aiOS/
+    and .claude/ markdown. The scope of the writing-for-agents checks below."""
+    SKILLS_DIR = vault.repo_root / ".claude" / "skills"
+    STEERING_FILE = vault.repo_root / "AGENTS.md"
+    docs = [p for root in (vault.aios_dir, SKILLS_DIR.parent)
+            for p in root.rglob("*.md") if "__pycache__" not in p.parts]
+    if STEERING_FILE.exists():
+        docs.append(STEERING_FILE)
+    return sorted(docs)
+
+
+def check_aios_paths(vault: Vault) -> list[str]:
+    """Paths written into agent-read prose that don't resolve — two flavours.
 
     Machine-absolute (`/Users/...`) is a dead repo root. Vault-root-relative
-    (`](/aiOS/...)`) is a dead link: it resolves against VAULT_DIR, so a link
+    (`](/aiOS/...)`) is a dead link: it resolves against the vault root, so a link
     aimed at a sibling of the vault never existed in the first place.
+
+    Walks `.claude/**/*.md` and AGENTS.md as well as aiOS/ since 2026-10-13: seven
+    of the fourteen strandings in the steering-file rename sat in skills. (Backticked
+    repo-relative paths are tests/test_doc_paths.py's job; this is the other two.)
     """
     issues: list[str] = []
-    for md in sorted(V.AIOS_DIR.rglob("*.md")):
+    for md in agent_documents(vault):
         text = md.read_text(encoding="utf-8")
-        # Repo-root relative: aiOS sits beside the vault, not inside it, so VAULT_DIR is
-        # no longer an ancestor of these files.
-        rel = md.relative_to(V.REPO_ROOT).as_posix()
+        # Repo-root relative: aiOS sits beside the vault, not inside it, so the vault root
+        # is no longer an ancestor of these files.
+        rel = md.relative_to(vault.repo_root).as_posix()
 
         for raw in ABS_PATH_RE.findall(text):
             path = raw.rstrip(".,;:)`\"'")
@@ -139,10 +173,50 @@ def check_aios_paths() -> list[str]:
             # the repo root (.obsidian sits there) — and aiOS/ is a sibling of the notes
             # rather than inside them, so both roots are legitimate anchors.
             bare = target.lstrip("/")
-            if (V.VAULT_DIR / bare).exists() or (V.REPO_ROOT / bare).exists():
+            if (vault.root / bare).exists() or (vault.repo_root / bare).exists():
                 continue
             issues.append(f"[PATH] {rel}: link '{target}' resolves from neither the vault nor the repo root")
     return sorted(set(issues))
+
+
+def check_agent_docs(vault: Vault) -> list[str]:
+    """The mechanical rules of the writing-for-agents skill; the rest is read, not checked."""
+    SKILLS_DIR = vault.repo_root / ".claude" / "skills"
+    COMMANDS_DIR = vault.repo_root / ".claude" / "commands"
+    issues: list[str] = []
+
+    if SKILLS_DIR.is_dir():
+        for manifest in sorted(SKILLS_DIR.glob("*/SKILL.md")):
+            fm, _ = parse_frontmatter(manifest.read_text(encoding="utf-8"))
+            if str(fm.get("disable-model-invocation", "")).lower() != "true":
+                continue
+            length = len(str(fm.get("description", "")))
+            if length > USER_ONLY_DESCRIPTION_MAX:
+                rel = manifest.relative_to(vault.repo_root).as_posix()
+                issues.append(
+                    f"[DOC] {rel}: user-only skill's description is {length} chars — it is "
+                    f"read by a human, not the model; one line, trigger list stripped "
+                    f"(max {USER_ONLY_DESCRIPTION_MAX})"
+                )
+
+    retired = bool((vault.config.get("agentDocs") or {}).get("commandsRetired"))
+    if retired and COMMANDS_DIR.is_dir():
+        for cmd in sorted(COMMANDS_DIR.glob("*.md")):
+            rel = cmd.relative_to(vault.repo_root).as_posix()
+            issues.append(
+                f"[DOC] {rel}: commands are gone — a human-triggered recipe is a "
+                f"user-only skill"
+            )
+
+    for md in agent_documents(vault):
+        lines = md.read_text(encoding="utf-8").count("\n")
+        if lines > SPRAWL_LINES:
+            rel = md.relative_to(vault.repo_root).as_posix()
+            issues.append(
+                f"[INFO] SPRAWL {rel}: {lines} lines — climb the ladder: disclose "
+                f"reference behind a pointer, or split by branch or sequence"
+            )
+    return issues
 
 
 # ── Rendering ──────────────────────────────────────────────────
@@ -151,8 +225,8 @@ def bullets(items: list[str], empty: str) -> list[str]:
     return [f"- {i}" for i in items] if items else [f"_{empty}_"]
 
 
-def render_lint(lint, notes) -> tuple[list[str], dict[str, int]]:
-    issues = lint.run_checks(notes, with_wiki=False)
+def render_lint(lint, notes, vault: Vault) -> tuple[list[str], dict[str, int]]:
+    issues = lint.run_checks(notes, vault, with_wiki=False)
     buckets: dict[str, list[str]] = {}
     for i in issues:
         tag = i.split("]")[0].lstrip("[") if i.startswith("[") else "OTHER"
@@ -176,10 +250,10 @@ def render_lint(lint, notes) -> tuple[list[str], dict[str, int]]:
     return lines, counts
 
 
-def render_wiki(sync) -> tuple[list[str], dict[str, int]]:
-    current = sync.scan_sources()
-    manifest = sync.load_manifest()
-    cover = sync.load_catalog_coverage()
+def render_wiki(sync, vault: Vault) -> tuple[list[str], dict[str, int]]:
+    current = sync.scan_sources(vault.source)
+    manifest = sync.load_manifest(vault.wiki / sync.MANIFEST_NAME)
+    cover = sync.load_catalog_coverage(vault.wiki / sync.CATALOG_NAME)
 
     cur, man = set(current), set(manifest)
     new = sorted(cur - man)
@@ -192,7 +266,7 @@ def render_wiki(sync) -> tuple[list[str], dict[str, int]]:
 
     lines = ["## 2. Wiki sync — `wiki-sync`", ""]
     lines.append("Tier 1: compiling these is the sweep's own job. Reconcile per the "
-                 f"`{V.CONFIG['wikiSkillName']}` skill, then re-snapshot — but **never** "
+                 f"`{vault.config['wikiSkillName']}` skill, then re-snapshot — but **never** "
                  "`--update` while drift outside the reconciled set remains, or it is "
                  "silently baselined.")
     lines.append("")
@@ -212,14 +286,21 @@ def render_wiki(sync) -> tuple[list[str], dict[str, int]]:
         lines.append("")
     if not any(counts.values()):
         lines += ["_Wiki is in sync._", ""]
+    # Not drift, so not counted: a long note is in sync and still costs a reader the whole
+    # file. Tier 1: the wiki-sync skill splits it as part of the compile.
+    long = sync.long_notes(vault.wiki)
+    if long:
+        lines.append(f"### LONG — over {sync.LONG_NOTE_CHARS} characters, split it ({len(long)})")
+        lines += [f"- `{rel}` — {size} characters" for rel, size in long]
+        lines.append("")
     return lines, counts
 
 
-def render_coverage(cov) -> tuple[list[str], int]:
+def render_coverage(cov, vault: Vault) -> tuple[list[str], int]:
     if cov is None:
         return ["## 3. Coverage — `coverage-gap`", "",
                 "_`coverage-gap.py` is not installed in this vault — section skipped._", ""], 0
-    gaps = cov.collect(want_code=True, want_calendar=True)
+    gaps = cov.collect(want_code=True, want_calendar=True, vault=vault)
     lines = ["## 3. Coverage — `coverage-gap`", ""]
     lines.append("Tier 2 throughout: a gap is a note that does not exist, and the librarian "
                  "does not author notes. Reported for a human to write.")
@@ -237,8 +318,8 @@ def render_coverage(cov) -> tuple[list[str], int]:
     return lines, len(gaps)
 
 
-def render_contradictions(con) -> tuple[list[str], int]:
-    res = con.run(set(con.DETECTORS))
+def render_contradictions(con, vault: Vault) -> tuple[list[str], int]:
+    res = con.run(set(con.DETECTORS), vault)
     lines = ["## 4. Contradictions — `contradiction-check`", ""]
     lines.append("Tier 2: resolving a contradiction means deciding which side is right. "
                  "The code is the final authority; fix in the owning note, then re-run "
@@ -263,7 +344,7 @@ def render_contradictions(con) -> tuple[list[str], int]:
 SCHEDULE_CAPS = {"browser-control"}  # plus the open "mcp:<server>" family
 
 
-def check_schedule_capabilities() -> list[str]:
+def check_schedule_capabilities(vault: Vault) -> list[str]:
     """Every schedule declares the harness capabilities it needs, and what happens without.
 
     A schedule is the only file in the vendor-neutral ring allowed to name a concrete
@@ -274,10 +355,11 @@ def check_schedule_capabilities() -> list[str]:
     The `## Without` match is anchored to a heading: a step that merely *mentions*
     `## Without browser-control` in backticks must not satisfy the check.
     """
+    SCHEDULES_DIR = vault.aios_dir / "schedules"
     issues: list[str] = []
     for md in sorted(SCHEDULES_DIR.glob("*.md")):
-        rel = md.relative_to(V.REPO_ROOT).as_posix()
-        fm, body = V.parse_frontmatter(md.read_text(encoding="utf-8"))
+        rel = md.relative_to(vault.repo_root).as_posix()
+        fm, body = parse_frontmatter(md.read_text(encoding="utf-8"))
         if "requires" not in fm:
             issues.append(f"[SCHED] {rel}: no `requires:` — declare `[]` if any harness can run it")
             continue
@@ -289,32 +371,34 @@ def check_schedule_capabilities() -> list[str]:
     return issues
 
 
-def render_invariants() -> tuple[list[str], int]:
-    issues = check_skill_map() + check_aios_paths() + check_schedule_capabilities()
+def render_invariants(vault: Vault) -> tuple[list[str], int]:
+    issues = (check_skill_map(vault) + check_aios_paths(vault) + check_schedule_capabilities(vault)
+              + check_agent_docs(vault))
     lines = ["## 5. aiOS invariants", ""]
-    lines.append("Contracts the maps and schedules assert about themselves. Tier 1 — the "
+    lines.append("Contracts the maps, schedules and skills assert about themselves. Tier 1 — the "
                  "librarian may write `aiOS/{maps,schedules,templates}/`. It may **not** write "
-                 "`aiOS/tools/vault/` or `aiOS/runbooks/`; findings there are proposals only.")
+                 "`aiOS/tools/vault/` or `aiOS/runbooks/`; findings there are proposals only. "
+                 "`[DOC]` and `[INFO] SPRAWL` are the writing-for-agents rules.")
     lines.append("")
     lines += bullets(issues, "All aiOS invariants hold.")
     lines.append("")
     return lines, len(issues)
 
 
-def build() -> tuple[str, str]:
-    lint = load_script("vault-lint")
-    sync = load_script("wiki-sync")
-    cov = load_script("coverage-gap", required=False)
-    con = load_script("contradiction-check")
+def build(vault: Vault) -> tuple[str, str]:
+    lint = load_script("vault-lint", vault)
+    sync = load_script("wiki-sync", vault)
+    cov = load_script("coverage-gap", vault, required=False)
+    con = load_script("contradiction-check", vault)
 
-    notes = V.load_notes()
+    notes = vault.load_notes()
     today = datetime.date.today().isoformat()
 
-    lint_lines, lint_counts = render_lint(lint, notes)
-    wiki_lines, wiki_counts = render_wiki(sync)
-    cov_lines, cov_total = render_coverage(cov)
-    con_lines, con_total = render_contradictions(con)
-    inv_lines, inv_total = render_invariants()
+    lint_lines, lint_counts = render_lint(lint, notes, vault)
+    wiki_lines, wiki_counts = render_wiki(sync, vault)
+    cov_lines, cov_total = render_coverage(cov, vault)
+    con_lines, con_total = render_contradictions(con, vault)
+    inv_lines, inv_total = render_invariants(vault)
 
     drift = wiki_counts["new"] + wiki_counts["changed"] + wiki_counts["deleted"]
     headline = (
@@ -362,13 +446,14 @@ def build() -> tuple[str, str]:
     return body, summary
 
 
-def main() -> int:
+def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
+    vault = vault or Vault.default()
     ap = argparse.ArgumentParser(description="Aggregate the aiOS tools into vault-report.md.")
     ap.add_argument("--stdout", action="store_true", help="Print the report instead of writing it.")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     try:
-        body, summary = build()
+        body, summary = build(vault)
     except Exception as exc:  # a tool failing must not leave a half-written report
         print(f"✗ vault-report failed: {exc}", file=sys.stderr)
         return 1
@@ -376,8 +461,9 @@ def main() -> int:
     if args.stdout:
         print(body)
     else:
+        REPORT = vault.root / "vault-report.md"
         REPORT.write_text(body, encoding="utf-8")
-        print(f"✓ {REPORT.relative_to(V.REPO_ROOT)} — {summary}")
+        print(f"✓ {REPORT.relative_to(vault.repo_root)} — {summary}")
     return 0
 
 

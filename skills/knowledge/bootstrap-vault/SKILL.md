@@ -92,7 +92,9 @@ read their answers from the existing manifest.
 3. **Roles the agent works with** — e.g. "Dev, QA, PO", or "just me (solo)". If solo, the Roles section is omitted entirely.
 4. **Where the vault lives** — `docs/` (recommended when the repo also holds code — it keeps the vault clearly separate) or the **repo root** (for a notes-only repo, where the repo *is* the Obsidian vault). Root mode passes `--at-repo-root`, which also writes a single combined `CLAUDE.md` instead of two.
 5. **Where pull requests live** — GitHub, Azure DevOps, or neither. It turns on the inspector's PR client: `--tracker github`, or `--tracker ado --ado-org … --ado-project … --ado-repo …` (the organisation, project and repository name from the repo's `dev.azure.com/<org>/<project>/_git/<repo>` URL). Recommend the one the repo's `origin` points at. For neither, pass nothing; the inspector then reviews session code only. Mention that the finer settings (`testAffecting`, `releaseTargets`, …) are in the README table.
-6. *(mention only)* The briefing note is `project-brief.md` by default. Offer to name it after the project instead — `--briefing-note acme` gives `acme.md`, which reads better as a `[[wikilink]]` — and the choice is recorded so upgrades follow it.
+6. **The branch work merges into** — `main`, `development`, … The plan's first line names the installer's proposal and where it came from (`origin/HEAD`, else a local `main`/`master`, else the default `main` — never the branch you are on); confirm it or correct it with `--base-branch`. The research and dispatch tools read `origin/<it>` as "merged".
+7. **Day notes and briefings** — does the team keep a day note (and a briefing) for every working day? Yes is the default (`calendar.cadence: ["days", "briefings"]`): coverage-gap reports a missing day, and citing a day note is how a note shows where it came from. If day notes are scratch that gets deleted, set `calendar.cadence` to `[]` after install, which also turns on vault-lint's `[DAY-CITE]` check.
+8. *(mention only)* The briefing note is `project-brief.md` by default. Offer to name it after the project instead — `--briefing-note acme` gives `acme.md`, which reads better as a `[[wikilink]]` — and the choice is recorded so upgrades follow it.
 
 ## Step 4 — Show the plan, then apply
 
@@ -126,7 +128,7 @@ Then apply, passing the interview answers on install:
 ```bash
 python3 ~/.chiron/tools/chiron-install.py --target "$REPO" --apply \
   --project-name "…" --project-domain "…" --roles "Dev,QA" \
-  --tracker github                                                  # install only
+  --tracker github --base-branch main                               # install only
 ```
 
 **Optional modules** extend the folder set for vaults that need more than the IT-shaped
@@ -178,6 +180,18 @@ sections. Fold the new framework material in and **keep every local rule intact*
 whole reason these files are never overwritten is that the local content is the valuable
 half. Show the user what you propose to merge before writing it.
 
+**CONFIG** lists the project values the vault's own `aiOS/aios.config.json` does not set —
+the config is seeded, so a key added upstream never reaches it by itself, and until it is set
+the tools' own default decides silently (shown as `unset:` where it differs from the
+recommendation). For each one, tell the user what it does (the plan says), say what you
+recommend for this repo and why, and ask; then add it to `aiOS/aios.config.json` — set, even
+to the default, it leaves the list.
+Recommend from the repo, not from habit: `baseBranch` from `origin/HEAD`, `pathRoots` from
+the top-level folders that hold code, `commits` from the convention in the project's
+`CLAUDE.md`/`AGENTS.md`, `calendar.cadence` from whether `calendar/days/` is kept. Re-run
+`--plan`: the section is gone once every key is set. The same list is `newConfigKeys` in
+`--json`.
+
 Also surface any migration `note` from the plan: those describe consequences no file copy
 expresses (a changed snapshot format, a new frontmatter field) and usually imply follow-up
 work.
@@ -216,6 +230,13 @@ Two keys decide whether the lane machinery does anything, and both are empty on 
 install: **`assignees.self`** (your handle — with it unset, every item reads as *unrouted*)
 and the **`code`** block (the `coverage-gap.py` checks stay off until the repo's package,
 app and feature directories are named there). Ask for the first; mention the second.
+
+Then walk the user through the rest of the project-shaped keys, recommending a value from
+what the repo shows — each is in the README's table, and each runs on a neutral default
+until set: **`assignees.people`** (git email → handle, for a team), **`pathRoots`** (the
+folders holding code, e.g. `["apps", "packages"]`), **`commits`** (the commit convention, if
+the project has one — `{"types": [...], "scope": "\\d+"}` for a ticket-number scope),
+**`clientOnlyMarkers`** and **`agentDocs.commandsRetired`**.
 
 ## Step 8 — Report & hand off
 

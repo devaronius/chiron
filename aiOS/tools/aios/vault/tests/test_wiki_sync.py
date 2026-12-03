@@ -1,0 +1,341 @@
+"""Characterisation of wiki-sync's report — pinned before the aios move.
+
+wiki-sync had no test at all, so "behaviour-neutral" could not be checked for it.
+These tests pin the report it prints and the exit code it returns for each drift
+state, over a throwaway vault. They were written against the pre-move script and
+pass unchanged against `aios.vault.wiki_sync` — only the setup changed, from
+patching module globals to passing a Vault.
+"""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2]))
+
+from aios.vault import wiki_sync as ws  # noqa: E402
+from aios.vault.vault_lib import DEFAULT_CONFIG, Vault  # noqa: E402
+
+
+class WikiSyncCase(unittest.TestCase):
+    """A docs/ root with vault/ and wiki/ in a temp dir, and a Vault over it."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        repo = pathlib.Path(self.tmp.name)
+        self.vault = Vault(DEFAULT_CONFIG, repo_root=repo, aios_dir=repo / 'aiOS')
+        self.vault_dir = self.vault.source
+        self.wiki = self.vault.wiki
+        (self.vault_dir / 'atlas').mkdir(parents=True)
+        (self.wiki / 'concepts').mkdir(parents=True)
+
+    def source(self, rel: str, updated: str = '2026-10-01', body: str = 'body') -> None:
+        path = self.vault_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'---\nupdated: {updated}\n---\n{body}\n', encoding='utf-8')
+
+    def note(self, note_id: str, sources: list[str], updated: str = '2026-10-01') -> None:
+        (self.wiki / 'concepts' / f'{note_id}.md').write_text(
+            f'---\nupdated: {updated}\n---\n# {note_id}\n', encoding='utf-8')
+        with (self.wiki / 'wiki.catalog.jsonl').open('a', encoding='utf-8') as fh:
+            fh.write(json.dumps({'id': note_id, 'sources': sources}) + '\n')
+
+    def run_cli(self, *argv: str) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ws.main(list(argv), vault=self.vault)
+        return code, out.getvalue().replace(str(self.vault_dir), '<VAULT>')
+
+    def baseline(self) -> None:
+        # --force: these fixtures re-baseline on purpose, uncited sources and all. The
+        # refusal it bypasses is pinned in GivenAnUpdateOverUncompiledSources.
+        with contextlib.redirect_stdout(io.StringIO()):
+            ws.main(['--update', '--force'], vault=self.vault)
+
+    def manifest_files(self) -> list[str]:
+        return sorted(json.loads((self.wiki / '.wiki-sync.json').read_text())['files'])
+
+
+class GivenNoManifestYet(WikiSyncCase):
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md')
+
+    def test_when_checked_then_it_asks_for_a_baseline_and_exits_0(self):
+        code, out = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual(out, (
+            'Wiki ↔ vault sync   (<VAULT>)\n\n'
+            "⚠ No manifest yet — 'NEW/CHANGED/DELETED' can't be computed.\n"
+            '  Run with `--update` to create the baseline.\n\n'
+            '• UNCOVERED (no wiki note cites this source) (1)\n'
+            '  atlas/a.md\n\n'
+            '\nSummary: 1 new, 0 changed, 0 deleted, 1 uncovered.'
+            '  Run with --update after reconciling the wiki.\n'))
+
+    # The first run is exempt from the --update guard: atlas/a.md is cited by no note,
+    # and there is nothing yet to baseline against.
+    def test_when_updated_then_the_manifest_holds_every_source(self):
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith('✓ Snapshotted 1 source files → '))
+        manifest = json.loads((self.wiki / '.wiki-sync.json').read_text())
+        self.assertEqual(sorted(manifest), ['files', 'generated'])
+        self.assertEqual(sorted(manifest['files']), ['atlas/a.md'])
+        self.assertEqual(sorted(manifest['files']['atlas/a.md']), ['sha256', 'size'])
+
+
+class GivenAWikiInSync(WikiSyncCase):
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md')
+        self.note('a-note', ['a'])
+        self.baseline()
+
+    def test_when_checked_then_it_reports_in_sync_and_exits_0(self):
+        code, out = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual(out, (
+            'Wiki ↔ vault sync   (<VAULT>)\n\n'
+            '  unchanged: 1\n'
+            '\nSummary: 0 new, 0 changed, 0 deleted, 0 uncovered.  Wiki is in sync.\n'))
+
+    def test_when_checked_quietly_then_only_the_summary_prints(self):
+        self.assertEqual(self.run_cli('--quiet'), (
+            0, '\nSummary: 0 new, 0 changed, 0 deleted, 0 uncovered.  Wiki is in sync.\n'))
+
+    def test_when_a_flag_is_abbreviated_then_argparse_refuses_it(self):
+        with self.assertRaises(SystemExit) as caught, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.run_cli('--up')
+        self.assertEqual(caught.exception.code, 2)
+
+
+class GivenEveryKindOfDrift(WikiSyncCase):
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/changed.md', updated='2026-10-01')
+        self.source('atlas/gone.md')
+        self.note('changed-note', ['changed'], updated='2026-10-01')
+        self.note('gone-note', ['gone.md'])
+        self.baseline()
+        self.source('atlas/changed.md', updated='2026-10-05', body='edited')
+        (self.vault_dir / 'atlas' / 'gone.md').unlink()
+        self.source('atlas/fresh.md')
+
+    def test_when_checked_then_each_bucket_and_the_unreconciled_note_print_and_it_exits_1(self):
+        code, out = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertEqual(out, (
+            'Wiki ↔ vault sync   (<VAULT>)\n\n'
+            '＋ NEW (needs a wiki note) (1)\n'
+            '  atlas/fresh.md\n\n'
+            '～ CHANGED (wiki note may be stale) (1)\n'
+            '  atlas/changed.md\n'
+            '      affects: changed-note\n\n'
+            '－ DELETED (wiki note orphaned) (1)\n'
+            '  atlas/gone.md\n'
+            '      affects: gone-note\n\n'
+            '• UNCOVERED (no wiki note cites this source) (1)\n'
+            '  atlas/fresh.md\n\n'
+            '✗ NOT RECONCILED (1)\n'
+            '  atlas/changed.md\n'
+            '      changed-note (updated 2026-10-01 < source 2026-10-05)\n'
+            '  The source moved and its summary did not. Re-read the note end to end before'
+            ' --update, or the rest of it is baselined as current.\n\n'
+            '  unchanged: 0\n'
+            '\nSummary: 1 new, 1 changed, 1 deleted, 1 uncovered, ⚠ 1 NOT RECONCILED.'
+            '  Run with --update after reconciling the wiki.\n'))
+
+    def test_when_the_compiled_note_is_bumped_then_it_is_no_longer_unreconciled(self):
+        (self.wiki / 'concepts' / 'changed-note.md').write_text(
+            '---\nupdated: 2026-10-05\n---\n', encoding='utf-8')
+        code, out = self.run_cli('--quiet')
+        self.assertEqual(code, 1)
+        self.assertEqual(out, '\nSummary: 1 new, 1 changed, 1 deleted, 1 uncovered.'
+                              '  Run with --update after reconciling the wiki.\n')
+
+
+class GivenAWikiNoteOverTheSizeLimit(WikiSyncCase):
+    # A note read whole to answer one question is the cost: measured in a consumer vault,
+    # 12.507 characters read for a 1.224-character answer.
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md')
+        self.note('long-note', ['a'])
+        self.note('limit-note', ['a'])
+        long_text = (self.wiki / 'concepts' / 'long-note.md').read_text(encoding='utf-8')
+        (self.wiki / 'concepts' / 'long-note.md').write_text(
+            long_text + 'x' * (8001 - len(long_text)), encoding='utf-8')
+        limit_text = (self.wiki / 'concepts' / 'limit-note.md').read_text(encoding='utf-8')
+        (self.wiki / 'concepts' / 'limit-note.md').write_text(
+            limit_text + 'x' * (8000 - len(limit_text)), encoding='utf-8')
+        self.baseline()
+
+    def test_when_checked_then_only_the_note_over_the_limit_is_listed_and_it_still_exits_0(self):
+        code, out = self.run_cli()
+        self.assertEqual(code, 0)
+        self.assertEqual(out, (
+            'Wiki ↔ vault sync   (<VAULT>)\n\n'
+            '⚠ LONG (wiki note over 8000 characters: split it) (1)\n'
+            '  concepts/long-note.md  8001\n\n'
+            '  unchanged: 1\n'
+            '\nSummary: 0 new, 0 changed, 0 deleted, 0 uncovered, ⚠ 1 long.'
+            '  Wiki is in sync.\n'))
+
+    def test_when_checked_quietly_then_the_summary_still_counts_it(self):
+        self.assertEqual(self.run_cli('--quiet'), (
+            0, '\nSummary: 0 new, 0 changed, 0 deleted, 0 uncovered, ⚠ 1 long.'
+               '  Wiki is in sync.\n'))
+
+    # The librarian reads vault-report, which recomputes wiki-sync's buckets rather than
+    # printing its output, so a note wiki-sync flags is invisible to it unless listed here.
+    def test_when_the_vault_report_renders_the_wiki_section_then_it_lists_the_note_to_split(self):
+        from aios.vault import vault_report
+        lines, counts = vault_report.render_wiki(ws, self.vault)
+        self.assertIn('### LONG — over 8000 characters, split it (1)', lines)
+        self.assertIn('- `concepts/long-note.md` — 8001 characters', lines)
+        self.assertNotIn('- `concepts/limit-note.md` — 8000 characters', lines)
+        self.assertEqual(counts, {'new': 0, 'changed': 0, 'deleted': 0, 'uncovered': 0})
+
+
+class GivenASourceWhoseUpdatedDateMoves(WikiSyncCase):
+    """The date is bookkeeping, not content: a sweep that only bumps it must not read as drift.
+
+    Hashing the whole file made every `updated:` bump a CHANGED source, and then a
+    NOT RECONCILED compiled note that already held the content.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md', updated='2026-10-01', body='body')
+        self.note('a-note', ['a'], updated='2026-10-01')
+        self.baseline()
+
+    def test_when_only_the_updated_line_changes_then_the_wiki_is_in_sync(self):
+        self.source('atlas/a.md', updated='2026-10-09', body='body')
+        code, out = self.run_cli('--quiet')
+        self.assertEqual(code, 0)
+        self.assertEqual(out, '\nSummary: 0 new, 0 changed, 0 deleted, 0 uncovered.'
+                              '  Wiki is in sync.\n')
+
+    def test_when_the_body_changes_and_the_date_does_not_then_the_source_is_changed(self):
+        self.source('atlas/a.md', updated='2026-10-01', body='edited')
+        code, out = self.run_cli('--quiet')
+        self.assertEqual(code, 1)
+        self.assertEqual(out, '\nSummary: 0 new, 1 changed, 0 deleted, 0 uncovered.'
+                              '  Run with --update after reconciling the wiki.\n')
+
+    def test_when_a_body_line_reads_updated_then_it_still_counts_as_content(self):
+        # Only the frontmatter line is bookkeeping. A line in the prose that happens to
+        # start with `updated:` is text a reader sees.
+        path = self.vault_dir / 'atlas' / 'b.md'
+        path.write_text('---\nup: []\n---\nupdated: 2026-10-01\n', encoding='utf-8')
+        self.baseline()
+        path.write_text('---\nup: []\n---\nupdated: 2026-10-09\n', encoding='utf-8')
+        code, out = self.run_cli('--quiet')
+        self.assertEqual(code, 1)
+        self.assertEqual(out, '\nSummary: 0 new, 1 changed, 0 deleted, 1 uncovered.'
+                              '  Run with --update after reconciling the wiki.\n')
+
+
+class GivenABaselineWrittenBeforeTheDateWasLeftOut(WikiSyncCase):
+    """chiron 3.x hashed the whole file. Upgraded, its baseline must still read as in sync,
+    or every note carrying `updated:` is CHANGED the day the new hash lands (#25 QA)."""
+
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md', updated='2026-10-01', body='body')
+        self.note('a-note', ['a'])
+        self.baseline()
+        path = self.wiki / '.wiki-sync.json'
+        manifest = json.loads(path.read_text())
+        whole = hashlib.sha256((self.vault_dir / 'atlas' / 'a.md').read_bytes()).hexdigest()
+        manifest['files']['atlas/a.md']['sha256'] = whole      # as 3.x wrote it
+        path.write_text(json.dumps(manifest))
+
+    def test_when_nothing_moved_then_the_old_baseline_is_in_sync(self):
+        code, out = self.run_cli('--quiet')
+        self.assertEqual((code, '0 changed' in out), (0, True), out)
+
+    def test_when_the_body_moved_then_it_is_still_changed(self):
+        self.source('atlas/a.md', updated='2026-10-01', body='edited')
+        code, out = self.run_cli('--quiet')
+        self.assertEqual((code, '1 changed' in out), (1, True), out)
+
+
+class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
+    """--update refuses to baseline sources the wiki does not reflect, unless --force.
+
+    The baseline means "this is compiled". A NEW source that no wiki note cites, or a
+    NOT RECONCILED one, would be hidden from every later run once baselined.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md', updated='2026-10-01')
+        self.note('a-note', ['a'], updated='2026-10-01')
+        self.baseline()
+
+    def test_when_a_new_source_no_note_cites_then_it_refuses_and_keeps_the_baseline(self):
+        self.source('atlas/b.md')
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith('✗ Refusing --update: the wiki does not reflect these sources yet.\n'))
+        self.assertIn('  NEW, no wiki note cites it: atlas/b.md\n', out)
+        self.assertIn('or pass --force if leaving them uncovered is deliberate.', out)
+        self.assertEqual(self.manifest_files(), ['atlas/a.md'])
+
+    def test_when_a_source_is_not_reconciled_then_it_refuses(self):
+        self.source('atlas/a.md', updated='2026-10-05', body='edited')
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 1)
+        self.assertIn('  NOT RECONCILED: atlas/a.md → a-note (updated 2026-10-01 < source 2026-10-05)\n',
+                      out)
+
+    def test_when_the_new_source_is_compiled_then_it_baselines(self):
+        self.source('atlas/b.md')
+        self.note('b-note', ['b'])
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith('✓ Snapshotted 2 source files → '))
+        self.assertEqual(self.manifest_files(), ['atlas/a.md', 'atlas/b.md'])
+
+    def test_when_the_changed_source_is_reconciled_then_it_baselines(self):
+        self.source('atlas/a.md', updated='2026-10-05', body='edited')
+        (self.wiki / 'concepts' / 'a-note.md').write_text('---\nupdated: 2026-10-05\n---\n',
+                                                          encoding='utf-8')
+        self.assertEqual(self.run_cli('--update')[0], 0)
+
+    def test_when_forced_then_it_baselines_the_uncited_source(self):
+        self.source('atlas/b.md')
+        code, _ = self.run_cli('--update', '--force')
+        self.assertEqual(code, 0)
+        self.assertEqual(self.manifest_files(), ['atlas/a.md', 'atlas/b.md'])
+
+    def test_when_force_is_abbreviated_then_argparse_refuses_it(self):
+        with self.assertRaises(SystemExit) as caught, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.run_cli('--update', '--for')
+        self.assertEqual(caught.exception.code, 2)
+
+
+class GivenNoVaultDirectory(WikiSyncCase):
+    def test_when_checked_then_it_exits_naming_the_missing_directory(self):
+        self.vault_dir.joinpath('atlas').rmdir()
+        self.vault_dir.rmdir()
+        with self.assertRaises(SystemExit) as caught:
+            self.run_cli()
+        self.assertEqual(caught.exception.code, f'vault not found at {self.vault_dir}')
+
+
+if __name__ == '__main__':
+    unittest.main()

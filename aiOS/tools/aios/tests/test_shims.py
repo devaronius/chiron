@@ -67,7 +67,13 @@ class GivenTheAliasShims(unittest.TestCase):
         proc = _python('import vault_lib, aios.vault.vault_lib as real\n'
                        'assert vault_lib is real, (vault_lib, real)\n'
                        'assert vault_lib.SOURCE_DIR == real.SOURCE_DIR\n'
-                       'assert vault_lib.IDEAVERSE_DIR == real.SOURCE_DIR',
+                       'assert vault_lib.IDEAVERSE_DIR == real.SOURCE_DIR\n'
+                       # The 3.1 calls a local/ script makes, before `Vault` (#25 QA).
+                       'assert vault_lib.CONFIG_PATH.name == "aios.config.json"\n'
+                       'assert vault_lib.unresolved_targets('
+                       '{"frontmatter": {}, "body": "[[nowhere]]"}, set()) == ["nowhere"]\n'
+                       'assert vault_lib.load_notes() == vault_lib.load_notes(vault_lib.SOURCE_DIR)\n'
+                       'assert isinstance(vault_lib.CONFIG, dict) and callable(vault_lib.markdown_files)',
                        str(TOOLS / 'vault'))
         self.assertEqual(proc.returncode, 0, proc.stderr)
 

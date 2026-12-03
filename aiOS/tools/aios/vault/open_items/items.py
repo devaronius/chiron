@@ -1,40 +1,49 @@
-"""Items — the parsing and routing core: Item, scan, lanes, ripeness and order."""
+"""The parsing and routing core: what an open item is, how the vault is scanned for
+them, and which lane each one routes to."""
 from __future__ import annotations
 
 import datetime as dt
+import functools
+import hashlib
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from aios.vault import vault_lib as V
-
-# Layout comes from vault_lib — one definition of where the vault is, so a move like
-# aiOS/ going to the repo root is a one-file change rather than a hunt.
-VAULT_DIR = V.VAULT_DIR
-SOURCE_DIR = V.SOURCE_DIR
+from aios.core.git import Git
 
 CALLOUT_RE = re.compile(r"^\s*(?:>\s?)+")            # strip callout '>' prefixes
 FENCE_RE = re.compile(r"^\s*(?:>\s?)*```")           # code-fence toggle
 TASK_RE = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*(.*)$")
-FIELD_RE = re.compile(r"\[(status|due|raised|owner|assignee|completed)::\s*([^\]]*)\]")
+FIELD_RE = re.compile(
+    r"\[(status|due|raised|owner|assignee|completed|needs|after|blocked-by|step|title)::\s*([^\]]*)\]")
 GLYPH_RE = re.compile(r"^(?:[✅\U0001F534⏳\U0001F4C5⚠️]\s*)+")
 GLYPH = {"blocked": "🔴", "open": "⏳", "done": "✅"}
 
 # `agent` is a reserved literal, deliberately not configurable — the routing table names
 # it directly, and a vault that could rename it would need every runbook reworded too.
 AGENT = "agent"
-SELF = str(V.CONFIG["assignees"].get("self", "")).strip().lower()
 
 # Sorts after every real ISO date, so undated items fall to the end of a due-ordered list.
 NO_DUE = "9999-12-31"
 
 
 class Item:
-    __slots__ = ("desc", "status", "due", "raised", "owner", "assignee", "src")
+    __slots__ = ("desc", "status", "due", "raised", "owner", "assignee", "src",
+                 "needs", "after", "step", "title", "blocked_by")
 
-    def __init__(self, desc, status, due, raised, owner, src, assignee=""):
+    def __init__(self, desc, status, due, raised, owner, src, assignee="",
+                 needs="", after=(), step="", title="", blocked_by=()):
         self.desc, self.status, self.due = desc, status, due
         self.raised, self.owner, self.src = raised, owner, src
         self.assignee = assignee
+        # A fog question's shape (fog_question.md): what kind of work answers it, which
+        # items must be done first (by id, repeatable), and which backbone step it holds.
+        self.needs, self.after, self.step = needs, list(after), step
+        self.title = title          # optional short label for the task flow
+        # Tickets (`#NNNNN`, kept as digits) the item waits on. Where `after::` names an
+        # item, this names a ticket; whether it has merged is a board read, so the queue
+        # decides (`queue-select.py`), never `is_ready`. The task flow resolves it offline
+        # against the vault item carrying the ticket (`flow.tickets_done`).
+        self.blocked_by = list(blocked_by)
 
     def age(self, today: dt.date):
         if not self.raised:
@@ -68,44 +77,72 @@ class Item:
         return False
 
 
-def lane_of(it: Item) -> str:
+def assignee_for(email: str, people: dict[str, str]) -> str:
+    """The handle [email] maps to in `assignees.people`; empty for someone unmapped."""
+    wanted = email.strip().lower()
+    for address, handle in people.items():
+        if wanted and address.strip().lower() == wanted:
+            return handle.strip().lower()
+    return ""
+
+
+# The vault's owner (`self_handle`, from `assignees.self`): holds blocked items no person
+# is assigned to, and is whose lane the ledger table is computed as, so it reads the same
+# whoever regenerates it.
+# Whose `mine` lane this run computes (`me`). None means the owner's; `--lane` sets it to
+# the person at the keyboard (see assignee_for), so a colleague's digest is their own —
+# unless `assignees.people` maps nobody, when the vault is one person's (cli `_me`).
+def lane_of(it: Item, *, self_handle: str, me: str | None = None) -> str:
     """Which lane an item routes to: mine · agent · other · unrouted (· done).
 
-    `blocked` outranks the assignee on purpose: unblocking is a human act, so a blocked
-    item is the human's to act on whoever it is assigned to. Absence is never read as
-    `agent` — an agent must not infer it may start work nobody delegated.
+    `blocked` routes to a person on purpose: unblocking is a human act, so a blocked
+    item is its assignee's, or the owner's when the agent or nobody holds it. Absence is
+    never read as `agent` — an agent must not infer it may start work nobody delegated.
     """
+    me = self_handle if me is None else me
     if it.status == "done":
         return "done"
-    if it.status == "blocked":
-        return "mine"
     who = it.assignee.strip().lower()
-    if not who:
+    if it.status == "blocked" and who in ("", AGENT):
+        # With no owner configured (the seeded default) there is nobody to hand it to,
+        # and `other` would hide it from every digest: it is owed a person, so unrouted.
+        if not self_handle:
+            return "unrouted"
+        who = self_handle
+    elif not who:
         return "unrouted"
-    if who == AGENT:
+    elif who == AGENT:
         return "agent"
-    if SELF and who == SELF:
+    if me and who == me:
         return "mine"
     return "other"
 
 
-def is_ripe(it: Item, today: dt.date) -> bool:
+def is_ripe(it: Item, today: dt.date, *, self_handle: str, me: str | None = None) -> bool:
     """Ripe = a disposition is owed today. Unrouted always is; otherwise due today or past.
 
     An undated item is deliberately never ripe — that is what keeps the session-start
     prompt short enough to answer instead of scroll past.
     """
-    if lane_of(it) == "unrouted":
+    if lane_of(it, self_handle=self_handle, me=me) == "unrouted":
         return True
     if it.due_malformed():
         # A repair owed, not a quiet park — but never in the `other` lane, which stays
         # silent whatever is wrong with the item. It is not yours to fix.
-        return lane_of(it) != "other"
+        return lane_of(it, self_handle=self_handle, me=me) != "other"
     due = it.due_date()
     return due is not None and due <= today
 
 
-def is_ready(it: Item, today: dt.date) -> bool:
+def blockers_done(it: Item, items) -> bool:
+    """Every `after::` names an item that is done. A dangling id is not done."""
+    if not it.after:
+        return True
+    status = {item_id(i.desc): i.status for i in items}
+    return all(status.get(ref) == "done" for ref in it.after)
+
+
+def is_ready(it: Item, today: dt.date, items) -> bool:
     """Agent lane: may the queue pick this up now?
 
     Deliberately *not* is_ripe(). For a human, an undated item is not ripe — nagging
@@ -117,8 +154,13 @@ def is_ready(it: Item, today: dt.date) -> bool:
     The two predicates disagree in *opposite* directions on an unreadable `due::`, and
     both deliberately: the human is shown it so the typo gets fixed, the queue refuses
     it so a slip of the keyboard can never be what authorises unattended work.
+
+    [items] is required, not defaulted: an item waits on its `after::` blockers, and an
+    empty default would read every blocker as satisfied.
     """
     if it.due_malformed():
+        return False
+    if not blockers_done(it, items):
         return False
     due = it.due_date()
     return due is None or due <= today
@@ -145,10 +187,8 @@ def owner_of(rel_path: str) -> tuple[str, bool]:
 
 # Derived from the description, never new inline fields. open_item.md rules a `ticket::`
 # field out: the mapping is one line of prose and a field buys nothing the description
-# does not already carry. (It used to be justified by this file being chiron-vendored
-# and liable to upgrade conflicts — `aiOS/` forked and is no longer installer-managed,
-# so that cost is gone and the rule rests on the field being unnecessary.) Parsing the
-# `Tracked as [#NNNNN](url)` convention that already exists adds no syntax at all.
+# does not already carry. Parsing the `Tracked as [#NNNNN](url)` convention that already
+# exists adds no syntax at all.
 #
 # They exist because the agent queue's three eligibility gates — a code item needs a
 # ticket, a denied deliverable is not eligible, code items are capped — were all stated
@@ -165,17 +205,86 @@ BACKTICKED = re.compile(r"`([^`\n]+)`")
 PATHISH = re.compile(r"^[A-Za-z0-9._*/-]+$")
 
 
+# A bare path counts too, but only under a known top-level repo folder (`path_roots`):
+# items are typed straight into Obsidian, and a gate that needs backticks is one plain
+# text slips past. Anchoring on the folder keeps prose like `and/or` or `index.md` out.
+@functools.lru_cache(maxsize=None)
+def bare_path_re(roots: tuple[str, ...]) -> re.Pattern | None:
+    """The pattern for a bare path under one of [roots]; None when there are none."""
+    if not roots:
+        return None
+    folders = "|".join(re.escape(r) for r in sorted(set(roots), key=len, reverse=True))
+    return re.compile(rf"(?<![\w`/.-])((?:{folders})/[A-Za-z0-9._*/-]+)")
+
+
+def path_roots(vault) -> tuple[str, ...]:
+    """The top-level repo folders a bare path in an item may start with.
+
+    The vault's own (its directory, or `vault` and `wiki` when it is the repo root), the
+    aiOS directory, `.claude`, and whatever `pathRoots` adds for the project's code — the
+    framework cannot know where a project keeps its source, so it only reads what it is
+    told.
+    """
+    def top(path: Path) -> list[str]:
+        try:
+            return list(path.relative_to(vault.repo_root).parts[:1])
+        except ValueError:
+            return []           # outside the repo: no repo-relative path starts there
+
+    own = (top(vault.source) + top(vault.wiki) if vault.config["vaultAtRepoRoot"]
+           else top(vault.root))
+    extra = [str(r).strip("/") for r in vault.config.get("pathRoots") or []]
+    return tuple(dict.fromkeys(r for r in [*own, *top(vault.aios_dir), ".claude", *extra] if r))
+
+
 def ticket_of(desc: str) -> str:
     m = TICKET_RE.search(desc)
     return m.group(1) if m else ""
 
 
-def paths_in(desc: str) -> list[str]:
-    """Repo-relative paths the item's description names, in order, de-duplicated."""
+# A path named only as behaviour or a condition is not a deliverable: "accept test paths
+# under `.claude/hooks/tests`" is something the tool must do, "once `launcher.py` is
+# rebuilt" a condition, "Leave `.github/**` alone" an instruction not to touch it,
+# "a test under `x` is refused" an observation. Reading them as deliverables once refused
+# an item as a denied deliverable. `under` alone is NOT a marker: "Add a test under `x`"
+# edits `x`, and dropping it would let the queue start an item the guard then refuses,
+# every run. So the markers are narrow phrases, and an unknown phrasing still counts as a
+# path, which is the safe side of the comment above PATHISH. Add one with the item that
+# needs it.
+MENTION_BEFORE = re.compile(
+    r"(?:\bonce|\bleave|\brefus(?:e|es|ed)|\brows?"
+    # `accept … under` reaches at most two words ("accept test paths under `x`"). A cap by
+    # word count, not a list of clause-break words: that list is open-ended.
+    r"|\baccepts?\s+(?:[\w'-]+\s+){0,2}under)\s+(?:(?:the|a|an)\s+)?$",
+    re.IGNORECASE)
+MENTION_AFTER = re.compile(r"\s*(?:is|are|was|were)\s+refused\b", re.IGNORECASE)
+
+
+def _mentioned(desc: str, start: int, end: int) -> bool:
+    return (MENTION_BEFORE.search(desc, 0, start) is not None
+            or MENTION_AFTER.match(desc, end) is not None)
+
+
+def paths_in(desc: str, roots: tuple[str, ...] = ()) -> list[str]:
+    """Repo-relative paths the item's description names as deliverables, in order,
+    de-duplicated. A path only mentioned (see `MENTION_BEFORE`) is left out.
+
+    Backticked paths are read whatever folder they start with; a bare one only under
+    [roots] (`path_roots`), and not at all when there are none."""
     out: list[str] = []
-    for token in BACKTICKED.findall(desc):
-        t = token.strip().rstrip(",;:.")
-        if PATHISH.match(t) and ("/" in t or "." in t) and t not in out:
+    for m in BACKTICKED.finditer(desc):
+        t = m.group(1).strip().rstrip(",;:.")
+        if (PATHISH.match(t) and ("/" in t or "." in t) and t not in out
+                and not _mentioned(desc, m.start(), m.end())):
+            out.append(t)
+    bare = bare_path_re(tuple(roots))
+    if bare is None:
+        return out
+    # Same-length blanks keep each bare match's offset in `desc`.
+    blanked = BACKTICKED.sub(lambda m: " " * len(m.group()), desc)
+    for m in bare.finditer(blanked):
+        t = m.group(1).rstrip(",;:.")
+        if t not in out and not _mentioned(desc, m.start(1), m.end(1)):
             out.append(t)
     return out
 
@@ -187,13 +296,109 @@ def clean_desc(text: str) -> str:
     return text
 
 
-def scan(today: dt.date) -> list[Item]:
+def blockers(pairs) -> list[str]:
+    """The tickets every `blocked-by::` names, as digits: `#12, #34` is two.
+
+    A value is read only when every token is a clean `#NNNNN` (or `NNNNN`, four or more
+    digits). Anything else keeps the raw value as a blocker beside the tickets that did read,
+    and since no board knows it, the queue reports it as *state unknown* and holds the item.
+    A lenient reader lost a ticket in a new way on each review (a spaced range, a link, a
+    thousands separator, a typo), and every loss released an item the author meant to hold.
+    """
+    found: list[str] = []
+    for key, value in pairs:
+        if key == "blocked-by":
+            tokens = [t for t in re.split(r"[\s,;]+", value.strip()) if t]
+            clean = [t for t in tokens if re.fullmatch(r"#?\d{4,}", t)]
+            found.extend(t.lstrip("#") for t in clean)
+            if len(clean) != len(tokens) or not tokens:
+                if value.strip():
+                    found.append(value.strip())
+    return found
+
+
+def item_id(desc: str) -> str:
+    """An item's address: the first 8 hex of `sha256` over its lowercased description.
+
+    `clean_desc` has already stripped every inline field, so re-dating, re-routing or
+    appending a deferral reason leave the id identical; only a reword orphans a claim.
+    The two failure directions are asymmetric and this picks the safe one: a drifted
+    key surfaces the item again, which is today's behaviour, while a collision would
+    silently suppress one. Eight hex over a few dozen items makes the second
+    effectively impossible.
+    """
+    return hashlib.sha256(desc.lower().encode('utf-8')).hexdigest()[:8]
+
+
+def dangling_after(items) -> list[tuple[Item, str]]:
+    """Every `after::` that names no item, as (the waiting item, the missing id).
+
+    An id is the hash of a description, so rewording the blocker orphans the edge. A
+    dangling edge must refuse rather than pass: read as satisfied, it would release work
+    whose blocker is still open under its new wording.
+    """
+    known = {item_id(it.desc) for it in items}
+    return [(it, ref) for it in items for ref in it.after if ref not in known]
+
+
+def untethered_stories(items) -> list[tuple[Item, list[str]]]:
+    """Open ticketed items of a wayfinder effort the task flow cannot place, with the
+    fields they lack.
+
+    A story handed off from an effort draws untyped (`needs::`), clipped (`title::`) and,
+    with no `after::` or `blocked-by::`, as a root dotted from the origin — as if no
+    decision came before it. Nothing else fails on that, so the ledger says it. A
+    wayfinder effort is one where some item carries `needs::`; an effort that never drew
+    a task flow has nothing to place its tickets in.
+    """
+    wayfinding = {it.owner for it in items if it.needs}
+    out = []
+    for it in items:
+        if (it.status != "open" or it.owner not in wayfinding or not it.src.startswith("efforts/")
+                or not ticket_of(it.desc)):
+            continue
+        missing = [f for f, ok in (("needs::", it.needs), ("title::", it.title),
+                                   ("after:: or blocked-by::", it.after or it.blocked_by)) if not ok]
+        if missing:
+            out.append((it, missing))
+    return out
+
+
+def notes_at(source: Path, ref: str) -> list[tuple[str, str]]:
+    """(vault-relative path, text) of every note as committed at `ref`.
+
+    Raises `GitError` when git does not know the ref: an empty vault would read as
+    nothing being due.
+    """
+    git = Git(source)
+    # Run inside the vault, ls-tree lists only the vault, with paths relative to it.
+    listing = git.run("ls-tree", "-r", "-z", ref)
+    blobs = []
+    for entry in filter(None, listing.split("\0")):
+        meta, rel = entry.split("\t", 1)
+        if rel.endswith(".md") and meta.split()[1] == "blob":
+            blobs.append((rel, meta.split()[2]))
+    blobs.sort(key=lambda b: PurePosixPath(b[0]))  # the order rglob gives the disk scan
+    return [(rel, git.run("cat-file", "blob", oid)) for rel, oid in blobs]
+
+
+def scan(today: dt.date, source: Path, ref: str | None = None) -> list[Item]:
+    """Every open item in the vault — the working tree, or as committed at `ref`."""
+    if ref:
+        notes = notes_at(source, ref)
+    else:
+        notes = [(f.relative_to(source).as_posix(), f.read_text(encoding="utf-8"))
+                 for f in sorted(source.rglob("*.md"))]
+    return scan_notes(notes)
+
+
+def scan_notes(notes: list[tuple[str, str]]) -> list[Item]:
+    """Every open item in `notes`, given as (vault-relative path, text) pairs."""
     found: list[Item] = []
-    for f in sorted(SOURCE_DIR.rglob("*.md")):
-        rel = f.relative_to(SOURCE_DIR).as_posix()
+    for rel, text in notes:
         owner, _ = owner_of(rel)
         in_fence = False
-        for line in f.read_text(encoding="utf-8").splitlines():
+        for line in text.splitlines():
             if FENCE_RE.match(line):
                 in_fence = not in_fence
                 continue
@@ -203,7 +408,8 @@ def scan(today: dt.date) -> list[Item]:
             m = TASK_RE.match(line)
             if not m:
                 continue
-            fields = {k: v.strip() for k, v in FIELD_RE.findall(line)}
+            pairs = FIELD_RE.findall(line)
+            fields = {k: v.strip() for k, v in pairs}
             if "status" not in fields:
                 continue
             status = fields["status"].lower()
@@ -217,6 +423,11 @@ def scan(today: dt.date) -> list[Item]:
                 owner=fields.get("owner") or owner,
                 assignee=fields.get("assignee") or "",
                 src=rel,
+                needs=fields.get("needs") or "",
+                after=[v.strip() for k, v in pairs if k == "after"],  # repeats; the dict keeps one
+                step=fields.get("step") or "",
+                title=fields.get("title") or "",
+                blocked_by=blockers(pairs),
             ))
     return dedupe(found)
 
@@ -235,23 +446,32 @@ def dedupe(items: list[Item]) -> list[Item]:
     return list(best.values())
 
 
-def sort_key(it: Item, today: dt.date):
+def sort_key(it: Item, today: dt.date, *, self_handle: str, me: str | None = None):
     """The one ordering rule, used by every view: blocked-and-ripe → overdue → due
     soonest → oldest `raised::`. Declared priority stays deliberately out of the schema,
     so this derivation is the only thing that says what to look at first."""
     age = it.age(today)
     return (
         1 if it.status == "done" else 0,          # done last, when shown at all
-        0 if (it.status == "blocked" and is_ripe(it, today)) else 1,
+        0 if (it.status == "blocked"
+              and is_ripe(it, today, self_handle=self_handle, me=me)) else 1,
         it.due or NO_DUE,
         -(age if age is not None else -1),
     )
 
 
-def why_ripe(it: Item, today: dt.date) -> str:
+def why_ripe(it: Item, today: dt.date, *, self_handle: str, me: str | None = None) -> str:
     """The one-line reason a disposition is owed — what you answer against."""
-    if lane_of(it) == "unrouted":
-        return "unrouted — needs an assignee"
+    if lane_of(it, self_handle=self_handle, me=me) == "unrouted":
+        if it.status != "blocked":
+            return "unrouted — needs an assignee"
+        # Blocked with nobody to hand it to: say so, and keep the date it is late against.
+        when = _due_text(it, today)
+        return "blocked, no owner configured" + (f" — {when}" if when else "")
+    return _due_text(it, today)
+
+
+def _due_text(it: Item, today: dt.date) -> str:
     if it.due_malformed():
         return f"unreadable due date (`{it.due}`) — fix it"
     due = it.due_date()
@@ -265,13 +485,17 @@ def why_ripe(it: Item, today: dt.date) -> str:
     return f"due in {-days}d ({it.due})"
 
 
-def lane_items(items, lane: str, today: dt.date, show_all: bool):
+def lane_items(items, lane: str, today: dt.date, show_all: bool, *, self_handle: str,
+               me: str | None = None):
     """Items in one lane, in derived order. Without --all, only the ripe ones."""
-    picked = [i for i in items if lane_of(i) == lane]
+    who = {"self_handle": self_handle, "me": me}
+    picked = [i for i in items if lane_of(i, **who) == lane]
     if not show_all:
-        ready = is_ready if lane == "agent" else is_ripe
-        picked = [i for i in picked if ready(i, today)]
-    picked.sort(key=lambda i: sort_key(i, today))
+        if lane == "agent":
+            picked = [i for i in picked if is_ready(i, today, items)]
+        else:
+            picked = [i for i in picked if is_ripe(i, today, **who)]
+    picked.sort(key=lambda i: sort_key(i, today, **who))
     return picked
 
 

@@ -9,7 +9,46 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Added
+
+- **MobileCarrier's vault tools, merged with chiron's** (#25). `aios/core` and `aios/vault`
+  now match MobileCarrier's file for file, with chiron's generalisations kept, so later
+  syncs are copies. New: open-item lanes for whoever is at the keyboard
+  (`assignees.people`), same-day claims, a dependency graph and frontier dispatch
+  (`open-items.py --dispatch`), closing an item from the PR that finishes it,
+  `finish-research.py` and `research.py show`, `wiki-find.py` with a warning for over-long
+  wiki notes, the wiki's `updated:` check, the API METHOD-vs-clipping contradiction, and
+  vault-lint's research-author and agent-lane checks, and its day-citation check where day
+  notes are scratch (`days` not in `calendar.cadence`). `commit_rules` joins
+  `aios/core`.
+- **The installer asks for the project's values, and an upgrade lists the ones a vault
+  lacks.** `--base-branch` (default: what `origin/HEAD` names) writes `baseBranch`; the
+  seeded `aios.config.json` carries every key. An upgrade's plan shows a **CONFIG** section
+  — each key the vault's own config lacks, with its default and what it does
+  (`newConfigKeys` in `--json`) — and bootstrap-vault asks the user for each.
+- **`commit_rules`** checks Conventional Commits types with any scope; `commits.types` and
+  `commits.scope` narrow it.
+- **New config keys, neutral by default:** `baseBranch` (`main`; read as `origin/<it>`),
+  `pathRoots` (`[]`), `calendar.cadence` (`["days", "briefings"]`), `clientOnlyMarkers`
+  (`[]`), `agentDocs.commandsRetired` (`false`). `code.*` keys keep chiron's rule: unset
+  means the check is off — no language defaults.
+
 ### Changed
+
+- **The open-items ledger is `open-items.local.md`, gitignored**, without the Dataview
+  block; the hand-written `open-items.md` holds the live view (seeded with #27). A new seed
+  adds `open-items.local.md` to the vault's `.gitignore` — merged by line into one that
+  exists, the repo's own lines kept. `open-items.py --check` is gone.
+- **A blocked open item goes to its assignee**, or to `assignees.self` when the agent or
+  nobody holds it — no longer always to the human. With no `self` configured it is
+  unrouted, so the human digest still shows it. With no `assignees.people`, the lane is
+  the owner's.
+- `verify-claims` waits up to 180 s by default (was 25 s; `--timeout`), and wiki-sync
+  ignores a frontmatter `updated:` bump when hashing sources (a 3.x baseline still reads as
+  in sync until the next `--update`).
+- **The pre-package tests retire** (migration 4.0.0): their cases moved to
+  `aiOS/tools/aios/vault/tests/`. `vault_lib`'s module-level names (`SOURCE_DIR`, `CONFIG`,
+  …) still resolve, so `local/` scripts and `archive-lint.py` run unchanged.
 
 - **One inspector scope hook** (#26, closes #20 and #23): chiron's strict command reader
   with MobileCarrier's confinements on top. A Write — the tool or a `>` redirect, now

@@ -1,6 +1,6 @@
-"""Git — one way to run git.
+"""Git — one way to run git, in place of four private `_git` helpers.
 
-Callers disagree on purpose in one respect, and both answers survive: most
+The helpers disagreed on purpose in one respect, and both answers survive: most
 callers need a failure to stop them (`run` raises), while a lookup that has a
 sensible fallback wants an empty answer instead (`try_run`).
 """

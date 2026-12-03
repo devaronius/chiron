@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 research-capture — validate and place a new note before it enters the vault.
 
@@ -24,9 +23,17 @@ from __future__ import annotations
 
 import argparse
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
-from aios.vault import vault_lib as V
+from aios.vault.vault_lib import (
+    Vault,
+    is_clipping,
+    kind_issue,
+    parse_frontmatter,
+    required_fields_for,
+    research_author_issue,
+)
 
 MIN_BODY_CHARS = 50
 DATE_BASENAME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -40,7 +47,7 @@ TAXONOMY: dict[str, list[str]] = {
         # How our code is designed is behaviour, not a document (vault-map → documents/).
         "architecture", "convention", "structure",
         # kind: behaviour — how the code works
-        "gotcha", "cubit", "state machine", "layering",
+        "gotcha", "state machine", "layering",
     ],
     # The last-resort folder: only its four kinds score here — external, process,
     # stakeholder reference, backend request. Generic words ("guide", "build",
@@ -79,13 +86,16 @@ TAXONOMY: dict[str, list[str]] = {
 # Domain vocabulary is per project, so it is configured rather than shipped: the entries
 # in `captureKeywords` EXTEND the framework taxonomy above instead of replacing it, so a
 # vault gains its own terms without forking this file.
-for _folder, _words in V.CONFIG["captureKeywords"].items():
-    TAXONOMY.setdefault(_folder, []).extend(str(w) for w in _words)
+def build_taxonomy(capture_keywords: Mapping) -> dict[str, list[str]]:
+    taxonomy = {folder: list(words) for folder, words in TAXONOMY.items()}
+    for _folder, _words in capture_keywords.items():
+        taxonomy.setdefault(_folder, []).extend(str(w) for w in _words)
+    return taxonomy
 
 
 # ── check ──────────────────────────────────────────────────────
 
-def _date_pair_exempt(abs_path: Path, others: list[Path]) -> bool:
+def _date_pair_exempt(abs_path: Path, others: list[Path], source: Path) -> bool:
     """One note per calendar subfolder per date is by design, not a duplicate.
 
     Mirrors `vault-lint.check_duplicate_basenames`: a date names both a
@@ -96,8 +106,8 @@ def _date_pair_exempt(abs_path: Path, others: list[Path]) -> bool:
     if not DATE_BASENAME_RE.match(abs_path.stem):
         return False
     try:
-        paths = [abs_path.relative_to(V.SOURCE_DIR).as_posix()] + [
-            p.relative_to(V.SOURCE_DIR).as_posix() for p in others
+        paths = [abs_path.relative_to(source).as_posix()] + [
+            p.relative_to(source).as_posix() for p in others
         ]
     except ValueError:
         return False  # checking a file outside the vault — no exemption applies
@@ -105,43 +115,49 @@ def _date_pair_exempt(abs_path: Path, others: list[Path]) -> bool:
     return len(folders) == len(paths) and all(f.startswith("calendar/") for f in folders)
 
 
-def check_note_ready(note_path: Path) -> list[str]:
+def check_note_ready(note_path: Path, vault: Vault) -> list[str]:
+    source = vault.source
     if not note_path.exists():
         return [f"[FATAL] File not found: {note_path}"]
 
     abs_path = note_path.resolve()
-    fm, body = V.parse_frontmatter(abs_path.read_text(encoding="utf-8"))
+    fm, body = parse_frontmatter(abs_path.read_text(encoding="utf-8"))
     note = {
         "path": abs_path.name, "abspath": abs_path, "basename": abs_path.stem,
         "frontmatter": fm, "body": body.strip(),
     }
     issues: list[str] = []
 
-    missing = V.required_fields_for(note) - set(fm.keys())
+    missing = required_fields_for(note) - set(fm.keys())
     if missing:
-        kind = "clipping" if V.is_clipping(note) else "note"
+        kind = "clipping" if is_clipping(note) else "note"
         issues.append(f"[FATAL] {kind} missing required frontmatter: {', '.join(sorted(missing))}")
 
     # Duplicate basename: any OTHER vault note already using this stem.
     others = [
-        p for p in V.SOURCE_DIR.rglob("*.md")
+        p for p in source.rglob("*.md")
         if p.stem == abs_path.stem and p.resolve() != abs_path
     ]
-    if others and not _date_pair_exempt(abs_path, others):
-        where = ", ".join(p.relative_to(V.SOURCE_DIR).as_posix() for p in others)
+    if others and not _date_pair_exempt(abs_path, others, source):
+        where = ", ".join(p.relative_to(source).as_posix() for p in others)
         issues.append(f"[DUPE] Basename '{abs_path.stem}' already used by: {where}")
 
     try:
-        rel_path = abs_path.relative_to(V.SOURCE_DIR.resolve()).as_posix()
+        rel_path = abs_path.relative_to(source.resolve()).as_posix()
     except ValueError:
         rel_path = ""  # checking a file outside the vault — the folder rule does not apply
     note["basename"] = abs_path.stem
-    problem = V.kind_issue(note, rel_path)
+    problem = kind_issue(note, rel_path)
     if problem:
         tag, reason = problem
         issues.append(f"[{tag}] {reason}")
 
-    for t in V.unresolved_targets(note, V.resolvable_basenames()):
+    problem = research_author_issue(note, rel_path)
+    if problem:
+        tag, reason = problem
+        issues.append(f"[{tag}] {reason}")
+
+    for t in vault.unresolved_targets(note, vault.resolvable_basenames()):
         issues.append(f"[BROKEN] Wikilink [[{t}]] resolves to nothing in the vault")
 
     if len(note["body"]) < MIN_BODY_CHARS:
@@ -152,11 +168,11 @@ def check_note_ready(note_path: Path) -> list[str]:
 
 # ── suggest ────────────────────────────────────────────────────
 
-def suggest_location(text: str) -> dict[str, int]:
+def suggest_location(text: str, taxonomy: Mapping[str, list[str]] = TAXONOMY) -> dict[str, int]:
     low = text.lower()
     scores = {
         folder: sum(1 for kw in kws if kw in low)
-        for folder, kws in TAXONOMY.items()
+        for folder, kws in taxonomy.items()
     }
     scores = {k: v for k, v in scores.items() if v > 0}
     if not scores:
@@ -172,7 +188,7 @@ def _normalise(text: str) -> str:
     return re.sub(r"[\s_-]+", " ", text.strip().lower())
 
 
-def check_existing_term(term: str) -> list[str]:
+def check_existing_term(term: str, vault: Vault) -> list[str]:
     """Notes already covering `term`, one line each, listing every axis that hit.
 
     Basenames are compared **after normalising separators**. Vault basenames are
@@ -191,7 +207,7 @@ def check_existing_term(term: str) -> list[str]:
         if reason not in reasons:
             reasons.append(reason)
 
-    for note in V.load_notes():
+    for note in vault.load_notes():
         rel = note["path"]
         if _normalise(note["basename"]) == wanted:
             record(rel, "basename match")
@@ -211,7 +227,8 @@ def check_existing_term(term: str) -> list[str]:
 
 # ── Main ───────────────────────────────────────────────────────
 
-def main() -> int:
+def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
+    vault = vault or Vault.default()
     ap = argparse.ArgumentParser(description="Validate and place a note before capture.")
     sub = ap.add_subparsers(dest="command", required=True)
 
@@ -224,10 +241,10 @@ def main() -> int:
     p_ex = sub.add_parser("exists", help="Check whether a term is already documented")
     p_ex.add_argument("term", type=str, help="Term to search for")
 
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     if args.command == "check":
-        issues = check_note_ready(args.path)
+        issues = check_note_ready(args.path, vault)
         if issues:
             print(f"❌ {args.path.name} is NOT ready to capture:\n")
             for i in issues:
@@ -238,11 +255,11 @@ def main() -> int:
 
     if args.command == "suggest":
         print("Suggested vault locations:\n")
-        for loc, score in suggest_location(args.text).items():
+        for loc, score in suggest_location(args.text, build_taxonomy(vault.config["captureKeywords"])).items():
             print(f"  {loc}/ (score: {score})")
         return 0
 
-    results = check_existing_term(args.term)
+    results = check_existing_term(args.term, vault)
     if results:
         print(f"Found {len(results)} match(es) for '{args.term}':\n")
         for r in results:
@@ -250,7 +267,3 @@ def main() -> int:
     else:
         print(f"No existing notes found for '{args.term}'.")
     return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
