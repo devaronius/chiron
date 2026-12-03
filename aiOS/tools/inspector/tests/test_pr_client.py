@@ -452,6 +452,18 @@ class GivenAPassThatGainedATicket(unittest.TestCase):
                 self.assertEqual([(p.id, r.split(' `')[0]) for p, r in plan.stale],
                                  [('10', core.SUPERSEDED)])
 
+    def test_WHEN_the_ticket_changes_again_THEN_the_superseded_thread_stays_closed(self):
+        reply = f'{core.SUPERSEDED} `old`.\n\n{core.signature(LOGIN)}'
+        closed = posted(finding(), ticket='', id='10', resolved=True, claimed_fixed=True,
+                        replies=[reply])
+        live = posted(finding(), id='11')
+        for mine in ([closed, live], [live, closed]):
+            with self.subTest(order=[p.id for p in mine]):
+                plan = core.plan_sync(report(finding(), ticket='7'), 7, LOGIN, mine,
+                                      anchor(commentable_lines(DIFF)), RULES)
+                self.assertEqual((plan.reopen, plan.stale), ([], []))
+                self.assertEqual([p.id for p, _ in plan.edits], ['11'])
+
     def test_WHEN_a_human_reopened_the_superseded_thread_THEN_it_is_not_closed_again(self):
         reply = f'{core.SUPERSEDED} `old`.\n\n{core.signature(LOGIN)}'
         old = posted(finding(), ticket='', id='10', replies=[reply])

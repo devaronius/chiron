@@ -915,6 +915,10 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
                         'make --pref=/x install'):
             self.assertIsNotNone(self.run_in(command, self.wt), command)
         self.assertIsNone(self.run_in('make -s test', self.wt))
+        # A capital C in an ordinary flag is not a cluster (#26 QA round 2).
+        for command in ("make -ldflags '-X main.Commit=abc'", 'make -DCMAKE_BUILD_TYPE=Debug',
+                        'make -j4 -k'):
+            self.assertIsNone(self.run_in(command, self.wt), command)
 
     def test_the_toolchain_starts_only_in_the_repo_or_a_registered_worktree(self):
         # Outside both, the scratchpad rule did not apply and nothing else did (#26 QA).

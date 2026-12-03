@@ -214,9 +214,12 @@ def plan_sync(report: dict, pr: int | str, login: str, mine: list[Posted],
     groups: dict[str, list[Posted]] = {}
     for p in mine:
         groups.setdefault(identity(p.key), []).append(p)
+    # With none under this run's key, the open thread wins over one already closed, the
+    # superseded one above all — reopening that one would say a live finding had gone.
     existing = {
         ident: next((p for p in group if p.key == f'qa:{ticket or "none"}:{ident[3:]}'),
-                    group[0])
+                    None)
+        or min(group, key=lambda p: (p.resolved or last_action(p, login) == 'closed'))
         for ident, group in groups.items()}
     live, unanchored = set(), []
     commit = report.get('commit') or 'the latest push'
