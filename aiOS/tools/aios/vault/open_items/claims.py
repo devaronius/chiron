@@ -17,8 +17,8 @@ def _git(args: list[str]) -> str:
 def claims_dir() -> Path:
     """Where this machine's claims live — beside the handoffs, never committed.
 
-    Derived exactly as the `session-handoff` skill derives `$HANDOFFS`, from the
-    **main** checkout's path: every agent session may run in its own worktree, and a folder
+    Derived from the **main** checkout's path (as a session-handoff tool would find its
+    handoffs, where a project has one): every agent session may run in its own worktree, and a folder
     named after the worktree is one no sibling thread ever looks in.
     `--git-common-dir` is what points at the main repository from inside one.
     """

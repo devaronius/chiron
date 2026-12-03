@@ -104,6 +104,10 @@ def lane_of(it: Item, *, self_handle: str, me: str | None = None) -> str:
         return "done"
     who = it.assignee.strip().lower()
     if it.status == "blocked" and who in ("", AGENT):
+        # With no owner configured (the seeded default) there is nobody to hand it to,
+        # and `other` would hide it from every digest: it is owed a person, so unrouted.
+        if not self_handle:
+            return "unrouted"
         who = self_handle
     elif not who:
         return "unrouted"

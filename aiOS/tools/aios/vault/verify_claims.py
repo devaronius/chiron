@@ -16,7 +16,7 @@ Mark a measured value with the **name of a measurement**, not with a command:
 Exit 1 if any claim disagrees, so a hook or CI step can gate on it.
 
 **Note text never names a program.** An earlier version ran the marker as a shell
-command, which made any note body arbitrary execution — the Stop hook runs this
+command, which made any note body arbitrary execution — a hook may run this
 unattended, and research notes carry pasted clippings. Removing the shell was not
 enough: `find -exec` and `git -c alias.x=!…` execute on their own, and a path
 pattern admitted `../..`. Two allowlists failed in a row, so the tool no longer

@@ -692,6 +692,14 @@ check "a second apply leaves it alone" "$(shasum < "$T21/.gitignore")" "$before"
 grep -q "Nothing to do" <<<"$out" && ok "and has nothing to do" || bad "and has nothing to do"
 ( cd "$T21" && git check-ignore -q open-items.local.md ) && ok "git ignores the ledger" \
                                                          || bad "git ignores the ledger"
+T22=$(new_repo gitignore-crlf)
+printf '.obsidian/\r\n' > "$T22/.gitignore"
+inst --target "$T22" --apply --at-repo-root --project-name "Crlf" >/dev/null 2>&1
+check "a CRLF file keeps CRLF"        "$(grep -c $'\r$' "$T22/.gitignore")" "2"
+T23=$(new_repo gitignore-covered)
+printf '*.local.md\n' > "$T23/.gitignore"
+inst --target "$T23" --apply --at-repo-root --project-name "Covered" >/dev/null 2>&1
+check "a rule that already covers it adds nothing" "$(cat "$T23/.gitignore")" "*.local.md"
 
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

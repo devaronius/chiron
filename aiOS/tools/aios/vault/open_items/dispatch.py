@@ -2,7 +2,7 @@
 
 After charting, or a resolution that grows the frontier, the wayfinder skill offers to
 dispatch it (fog_question.md, *Dispatch*): a `research` item to a `researcher` agent in
-the background, an item for a person to a T3 thread of its own, an `agent` item to the
+the background, an item for a person to an agent session of its own, an `agent` item to the
 queue. This module decides the route and prepares what each route needs; starting the
 agent or the thread is the skill's, after the human confirms.
 """
@@ -75,7 +75,7 @@ def thread_prompt(ref: str, it, source_rel: str) -> str:
 
 ROUTE_LABEL = {
     'researcher': 'claim it, then a researcher agent in the background',
-    'thread': 'a new T3 thread, which claims it first',
+    'thread': 'a new agent session, which claims it first',
     'queue': "the agent queue's — nothing to do",
     'skip': "a colleague's — not taken",
     'untyped': 'no needs:: yet — type it before it goes anywhere',

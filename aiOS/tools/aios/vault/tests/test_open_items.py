@@ -105,6 +105,15 @@ class TestLaneOf(unittest.TestCase):
         # An unconfigured vault must show items as someone else's, not silently as mine.
         self.assertEqual(oi.lane_of(item(assignee='stefan'), self_handle=''), 'other')
 
+    def test_unconfigured_self_still_surfaces_a_blocked_item_nobody_holds(self):
+        # The seeded config leaves `self` empty. A blocked item with no person on it must
+        # still reach a human digest, as it did in chiron 3.1 — not fall into `other` (#25 QA).
+        for who in ('', 'agent'):
+            with self.subTest(assignee=who):
+                blocked = item(assignee=who, status='blocked')
+                self.assertEqual(oi.lane_of(blocked, self_handle=''), 'unrouted')
+                self.assertTrue(oi.is_ripe(blocked, TODAY, self_handle=''))
+
 
 class TestLaneOfFollowsThePerson(unittest.TestCase):
     """The digest is the lane of whoever is at the keyboard, not of the vault's owner."""
@@ -406,7 +415,7 @@ class TestClaimedItemsAreDemotedToTheCount(unittest.TestCase):
 class TestClaimsLiveBesideTheHandoffs(unittest.TestCase):
     """The drop point is derived, never hard-coded — it differs per machine and per user.
 
-    Every T3 thread runs in its own worktree, and a folder named after the *worktree* is
+    Every agent session may run in its own worktree, and a folder named after the *worktree* is
     one no sibling thread ever looks in. `--git-common-dir` points at the main
     checkout's `.git` from inside any worktree, which is the whole reason it is asked
     for. Same derivation as the session-handoff skill.

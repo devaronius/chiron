@@ -227,6 +227,30 @@ class TestInboxLinks(unittest.TestCase):
 
 
 
+class TestDayCitationsFollowTheCadence(unittest.TestCase):
+    """chiron keeps a day note per working day and its briefing cites today's: there, a
+    citation is the point. Only a vault whose cadence drops `days` lints them (#25 QA)."""
+
+    def run_with(self, cadence):
+        vault = empty_vault(self)
+        if cadence is not None:
+            vault.config = {**DEFAULT_CONFIG, 'calendar': {'absences': [], 'cadence': cadence}}
+        briefing = {'path': 'calendar/briefings/2026-12-01.md', 'basename': '2026-12-01',
+                    'frontmatter': {'sources': ['calendar/days/2026-12-01.md'], 'up': ['x'],
+                                    'related': [], 'created': '2026-12-01'},
+                    'body': 'x' * 100}
+        return [i for i in lint.run_checks([briefing], vault, with_wiki=False)
+                if i.startswith('[DAY-CITE]')]
+
+    def test_a_vault_that_keeps_day_notes_may_cite_them(self):
+        self.assertEqual(self.run_with(None), [])
+        self.assertEqual(self.run_with(['days']), [])
+
+    def test_a_vault_whose_day_notes_are_scratch_is_told(self):
+        self.assertEqual(len(self.run_with([])), 1)
+        self.assertEqual(len(self.run_with(['briefings'])), 1)
+
+
 class TestDayCitations(unittest.TestCase):
     """[DAY-CITE]: day notes are optional scratch, so nothing durable may cite one.
 

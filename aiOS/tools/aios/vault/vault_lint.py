@@ -11,7 +11,8 @@ Runs structural checks over vault/ and reports issues:
   [DOC-KIND] — an atlas/documents/ note has no allowed `kind:` (see vault-map)
   [CONCEPT-KIND] — an atlas/concepts/ note is not `kind: domain` or `kind: behaviour`
   [RESEARCH-AUTHOR] — a calendar/research/ note has no `author:`, or an empty one
-  [DAY-CITE] — a note outside calendar/days/ cites a day note (see vault-map)
+  [DAY-CITE] — a note outside calendar/days/ cites a day note, where day notes are
+               scratch (`days` not in `calendar.cadence`)
   [STALE]   — wiki is out of sync with the vault (delegates to wiki-sync)
   [AGENT-LANE] — an agent-lane open item the project's queue selector would skip for a
               reason only a person clears. Runs only where a selector is installed at
@@ -55,6 +56,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from aios.vault.vault_lib import (
+    DEFAULT_CONFIG,
     MIN_BODY_CHARS,
     WIKILINK_RE,
     Vault,
@@ -203,6 +205,19 @@ DAY_NAME_RE = re.compile(r"^(?:(?:.*/)?calendar/days/|days/)?(\d{4}-\d{2}-\d{2})
 # from where the note came from, not a link into this vault's days. A URL scheme
 # (`https://`) is not a vault name.
 OTHER_VAULT_RE = re.compile(r"^[A-Za-z][\w.-]*:(?!//)")
+
+
+def day_notes_are_scratch(vault: Vault) -> bool:
+    """Whether day notes are optional scratch here, so citing one is a fault.
+
+    A vault that keeps a day note for every working day (`days` in `calendar.cadence`,
+    chiron's default) cites them on purpose — the daily briefing names today's day note
+    as its primary source. One that dropped them from the cadence (MobileCarrier) builds
+    its records elsewhere, and a citation breaks when the day is deleted.
+    """
+    calendar = vault.config.get("calendar") or {}
+    cadence = calendar.get("cadence", DEFAULT_CONFIG["calendar"]["cadence"])
+    return "days" not in cadence
 
 
 def check_day_citations(notes: list[dict]) -> list[str]:
@@ -409,7 +424,8 @@ def run_checks(notes: list[dict], vault: Vault, with_wiki: bool = True) -> list[
     issues += check_inbox_links(notes)
     issues += check_note_kinds(notes)
     issues += check_research_authors(notes)
-    issues += check_day_citations(notes)
+    if day_notes_are_scratch(vault):
+        issues += check_day_citations(notes)
     issues += check_empty_notes(notes)
     issues += check_duplicate_basenames(notes)
     if with_wiki:  # the checks that run another script, as a subprocess

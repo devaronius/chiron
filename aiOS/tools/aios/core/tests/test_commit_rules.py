@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
@@ -66,6 +67,34 @@ class SubjectProblems(unittest.TestCase):
                         'Revert "feat: add the claim subcommand"',
                         'fixup! feat: add the claim subcommand',
                         'squash! feat: add the claim subcommand'):
+            with self.subTest(subject=subject):
+                self.assertEqual(commit_rules.subject_problems(subject), [])
+
+
+class TheCommitMsgHook(unittest.TestCase):
+    """`main(['subject', file])` is what the hook runs: it reads the repo's `commits`."""
+
+    def run_hook(self, subject: str, config: dict) -> tuple[int, str]:
+        with tempfile.NamedTemporaryFile('w', suffix='.msg', delete=False) as fh:
+            fh.write(subject + '\n')
+        self.addCleanup(os.unlink, fh.name)
+        out = io.StringIO()
+        with unittest.mock.patch.object(commit_rules.Config, 'load', return_value=config), \
+                contextlib.redirect_stdout(out):
+            return commit_rules.main(['subject', fh.name]), out.getvalue()
+
+    def test_the_repos_scope_is_applied(self):
+        self.assertEqual(self.run_hook('chore(skills): base setup', {})[0], 0)
+        code, out = self.run_hook('chore(skills): base setup', {'commits': {'scope': r'\d+'}})
+        self.assertEqual(code, 1, out)
+
+    def test_a_bad_scope_pattern_is_a_config_error_not_a_crash(self):
+        code, out = self.run_hook('chore(x): y', {'commits': {'scope': '('}})
+        self.assertEqual(code, 2)
+        self.assertIn('commits.scope', out)
+
+    def test_a_breaking_change_marker_passes(self):
+        for subject in ('feat!: drop the old flag', 'feat(api)!: drop the old flag'):
             with self.subTest(subject=subject):
                 self.assertEqual(commit_rules.subject_problems(subject), [])
 

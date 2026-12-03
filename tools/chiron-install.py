@@ -354,6 +354,30 @@ def seed_lines(data: bytes) -> list[str]:
             if l.strip() and not l.lstrip().startswith("#")]
 
 
+def missing_rules(dest: Path, rules: list[str], target: Path) -> list[str]:
+    """The seed rules an existing .gitignore still lacks.
+
+    A rule is not missing when the file already holds it, when the consumer negated it
+    (`!rule` — a deliberate choice to track the file), or when git already ignores the
+    path it names through some other rule (`*.local.md`, `/rule`). Without the last two,
+    every upgrade would append a redundant line or override the consumer's own.
+    """
+    have = {l.strip() for l in dest.read_bytes().decode("utf-8", "replace").splitlines()}
+    out = []
+    for rule in rules:
+        if rule in have or f"!{rule}" in have or f"!/{rule}" in have:
+            continue
+        path = (dest.parent / rule).relative_to(target).as_posix()
+        try:
+            ignored = subprocess.run(["git", "-C", str(target), "check-ignore", "-q", path],
+                                     capture_output=True, timeout=10).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ignored = False
+        if not ignored:
+            out.append(rule)
+    return out
+
+
 def seed_destinations(vault_prefix: str, briefing: str) -> dict:
     """Seeds whose destination is not a straight mirror of their payload path."""
     return {
@@ -488,11 +512,10 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
         want_sha = sha(want)
         upstream_sha = sha(item.abs_src.read_bytes())
 
-        if item.src in LINE_SEEDS and dest.exists():
-            have = {l.strip() for l in dest.read_text(encoding="utf-8").splitlines()}
-            missing = [l for l in seed_lines(want) if l not in have]
+        if item.src in LINE_SEEDS and dest.exists() and not dest.is_symlink():
+            missing = missing_rules(dest, seed_lines(want), target)
             if missing:
-                actions.append(dict(action="update", dest=dest_rel, src=item.src, cls=item.cls,
+                actions.append(dict(action="merge", dest=dest_rel, src=item.src, cls=item.cls,
                                     sha="", lines=missing,
                                     note=f"adds {', '.join(missing)} — your lines stay"))
             continue
@@ -711,13 +734,18 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             files[item.dest] = files.pop(old)
     for a in actions:
         dest = target / a["dest"]
-        if a["action"] in ("add", "update"):
+        if a["action"] == "merge":                  # a line-merged seed: append, keep theirs
+            item = by_src[a["src"]]
+            have = dest.read_bytes()
+            eol = b"\r\n" if b"\r\n" in have else b"\n"     # in the file's own line endings
+            sep = b"" if not have or have.endswith(b"\n") else eol
+            data = have + sep + b"".join(l.encode("utf-8") + eol for l in a["lines"])
+            dest.write_bytes(data)
+            files[item.dest] = dict(sha256=sha(data), shipped=version(), cls=item.cls,
+                                    src=item.src)
+        elif a["action"] in ("add", "update"):
             item = by_src[a["src"]]
             data = content_for(item, tokens)
-            if a.get("lines"):                          # a line-merged seed: append, keep theirs
-                text = dest.read_text(encoding="utf-8")
-                sep = "" if not text or text.endswith("\n") else "\n"
-                data = (text + sep + "".join(f"{l}\n" for l in a["lines"])).encode("utf-8")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
             copy_exec(item.abs_src, dest)
@@ -786,7 +814,8 @@ def detect_mode(target: Path, vault_prefix: str, manifest: dict) -> str:
 
 
 def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool) -> int:
-    order = ["move", "blocked", "add", "update", "chmod", "conflict", "review", "retire", "keep"]
+    order = ["move", "blocked", "add", "update", "merge", "chmod", "conflict", "review",
+             "retire", "keep"]
     groups = {k: [a for a in actions if a["action"] == k] for k in order}
 
     verb = "Applied" if applied else "Plan"
@@ -812,6 +841,7 @@ def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool
         "blocked": "BLOCKED   (old and new directory both hold files — not moved)",
         "add": "ADD       (missing here)",
         "update": "UPDATE    (pristine — safe to overwrite)",
+        "merge": "MERGE     (yours — the missing lines appended, nothing else touched)",
         "chmod": "CHMOD     (executable bit missing — mode only)",
         "conflict": "CONFLICT  (you edited it — left alone)",
         "review": "REVIEW    (seeded — yours; upstream differs)",

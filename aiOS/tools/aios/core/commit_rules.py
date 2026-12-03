@@ -25,8 +25,9 @@ SCOPE = r'[\w./-]+'
 
 
 def subject_re(types=TYPES, scope: str = SCOPE) -> re.Pattern:
-    """`<type>(<scope>): <description>`, plus the ` #<pr>` a squash merge appends."""
-    return re.compile(rf'^(?:{"|".join(map(re.escape, types))})(?:\((?P<ticket>{scope})\))?: '
+    """`<type>(<scope>)!: <description>` — scope and `!` (a breaking change) optional —
+    plus the ` #<pr>` a squash merge appends."""
+    return re.compile(rf'^(?:{"|".join(map(re.escape, types))})(?:\((?P<ticket>{scope})\))?!?: '
                       rf'(?P<desc>.+?)(?: #\d+)?$')
 
 
@@ -69,7 +70,11 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ['subject'] and len(argv) == 2:
         lines = pathlib.Path(argv[1]).read_text(encoding='utf-8').splitlines()
         subject = next((line for line in lines if line.strip() and not line.startswith('#')), '')
-        found = subject_problems(subject, *rules(Config.load(defaults={})))
+        try:
+            found = subject_problems(subject, *rules(Config.load(defaults={})))
+        except re.error as exc:
+            print(f'commit-msg: `commits.scope` in aios.config.json is not a valid pattern ({exc})')
+            return 2
         if found:
             print(f'commit-msg: {subject!r}')
             for reason in found:
