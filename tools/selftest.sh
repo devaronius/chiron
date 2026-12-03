@@ -763,6 +763,25 @@ check "a quote in a name still makes valid JSON" \
 grep -q "Nothing to do" <<<"$(inst --target "$T31" --plan 2>&1)" \
   && ok "and a re-run keeps the names it was installed with" \
   || bad "and a re-run keeps the names it was installed with"
+python3 - "$T31/aiOS/aios.config.json" <<'PY2'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p)); c["baseBranch"] = "a b"; json.dump(c, open(p, "w"))
+PY2
+grep -q "sets baseBranch to \"a b\", which chiron cannot use (the tools still read it); using 'main'" \
+  <<<"$(inst --target "$T31" --plan 2>&1)" \
+  && ok "a config baseBranch chiron cannot use is said, with what is used instead" \
+  || bad "a config baseBranch chiron cannot use is said, with what is used instead"
+# chiron's own seed broken (a bug, never the vault's): the plan says so and goes on.
+BROKEN="$WORK/chiron-broken-seed"; mkdir -p "$BROKEN"
+( cd "$CHIRON" && tar cf - --exclude=./.git --exclude=./.git/* . ) | ( cd "$BROKEN" && tar xf - )
+python3 - "$BROKEN/seeds/aios.config.json" <<'PY2'
+import sys
+p = sys.argv[1]; s = open(p).read(); open(p, "w").write(s.replace('"rootNotes": [],', '"rootNotes": [],,', 1))
+PY2
+out=$(python3 "$BROKEN/tools/chiron-install.py" --target "$T31" --plan 2>&1)
+grep -q "chiron's seeded aios.config.json does not render" <<<"$out" && ! grep -q Traceback <<<"$out" \
+  && ok "a seed of ours that does not parse is said, and the plan goes on" \
+  || bad "a seed of ours that does not parse is said, and the plan goes on"
 T30=$(new_repo config-adopt)
 ( cd "$T30" && git commit -q --allow-empty -m init )
 inst --target "$T30" --apply --project-name "Adopt" --base-branch development >/dev/null 2>&1

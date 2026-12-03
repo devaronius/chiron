@@ -1132,13 +1132,6 @@ def main() -> int:
             configured = have.get("baseBranch") if isinstance(have, dict) else None
         except (OSError, ValueError):
             configured = None
-        if configured is not None:
-            try:
-                clean_branch(str(configured)) if isinstance(configured, str) else int("x")
-            except ValueError:
-                print(f"⚠ aiOS/aios.config.json sets baseBranch to {json.dumps(configured)}, "
-                      "which chiron cannot use; the tools still read it. Proposing another "
-                      "below.", file=sys.stderr)
         candidates = [(configured, "aiOS/aios.config.json"),
                       (stored.get("BASE_BRANCH"), "the manifest"),
                       default_base_branch(target)]
@@ -1151,6 +1144,13 @@ def main() -> int:
                 break
             except ValueError:
                 continue
+        if configured is not None and base_from != "aiOS/aios.config.json":
+            # The config names one chiron cannot use; the tools still read it. Say so, and
+            # name what the plan uses instead — in every mode, since only install and adopt
+            # print the base-branch line.
+            print(f"⚠ aiOS/aios.config.json sets baseBranch to {json.dumps(configured)}, which "
+                  f"chiron cannot use (the tools still read it); using {base!r} from "
+                  f"{base_from}.", file=sys.stderr)
     tokens["BASE_BRANCH"] = base
     tracker = args.tracker or stored.get("INSPECTOR_TRACKER", "")
     ado = {key: getattr(args, f"ado_{key}") or stored.get(f"ADO_{key.upper()}", "")
