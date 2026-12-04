@@ -920,17 +920,37 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                 entry.update(cls=item.cls, src=item.src, installedAs=a["dest"])
 
     # Record every in-sync file too, so the next run has the third fact for all of them.
+    #
+    # A hash is recorded only for bytes chiron ships — the current payload, as written. A
+    # file the plan just left as CONFLICT or REVIEW is new to the manifest too, and its
+    # on-disk hash is the consumer's edit: recorded, it reads as "unchanged since install"
+    # and the next upstream change overwrites it. Such a file is recorded without a hash
+    # (src/cls, as a renamed conflict is), so the next plan falls back to the shipped-hash
+    # history, where an edit matches nothing and stays a CONFLICT.
     for item in payload(vault_prefix, seed_dests, modules_of(tokens)):
         rec = files.get(item.dest)
         d = target / (rec.get("installedAs") if rec and rec.get("installedAs") else item.dest)
-        if d.exists() and item.dest not in files:
-            files[item.dest] = dict(sha256=sha(d.read_bytes()), shipped=version(),
-                                    cls=item.cls, src=item.src)
-        elif rec is not None:
+        if rec is not None:
             # Where the file came from is chiron's fact, not the consumer's, so refresh it
             # even when the file itself is untouched: a payload path that moved upstream
             # would otherwise sit in the manifest pointing at nothing forever.
             rec["src"] = item.src
+        if not d.is_file():
+            continue
+        want_sha = sha(content_for(item, tokens))
+        if sha(d.read_bytes()) != want_sha:
+            if rec is None:
+                files[item.dest] = dict(cls=item.cls, src=item.src)
+            continue
+        if rec is None:
+            files[item.dest] = dict(sha256=want_sha, shipped=version(),
+                                    cls=item.cls, src=item.src)
+        elif rec.get("sha256") != want_sha:
+            # Already exactly what we ship, but recorded as something else — a stale hash,
+            # or none at all after a conflict the consumer has since resolved to ours. Left
+            # stale, the next upstream change would read as "edited since install" and stay
+            # a CONFLICT for good; recording what is on disk now heals it.
+            rec.update(sha256=want_sha, shipped=version(), cls=item.cls)
 
     return {
         "chironVersion": version(),

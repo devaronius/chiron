@@ -93,6 +93,24 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   a recorded file you deleted is still only reported. Verify already wrote UPDATEs, so a
   checkout between releases could write the shims without the package they import.
 
+### Fixed
+
+- **A CONFLICT new to the manifest no longer records your edit's hash** (#22). The
+  installer recorded the on-disk hash of every payload file the manifest did not know yet,
+  including one it had just left as CONFLICT (or a seed left as REVIEW). That made a
+  local edit read as "unchanged since install", so the next `--apply` — any version,
+  upstream change or not — listed it as UPDATE and overwrote it. Such a file is now recorded with `src`/`cls` only; with no hash, the next
+  plan checks it against every version chiron ever shipped, so an edit stays a CONFLICT.
+  A hash is recorded only for a file byte-identical to what this version ships.
+- **A stale recorded hash heals itself.** A file already identical to the payload whose
+  manifest entry holds some other hash (or none, after you resolved a conflict by taking
+  upstream's version) is recorded with the payload's hash on `--apply`. Before, the next
+  upstream change read it as "edited since install" and reported CONFLICT for good. **A hash
+  the bug already recorded is not repaired**, and it cannot be told apart from a real install
+  record. Run `--plan` before your next `--apply`: an edited file listed under UPDATE as
+  "unchanged since install" carries one. Delete that entry's `sha256` from
+  `aiOS/.chiron-install.json`, and the plan reports it as CONFLICT instead.
+
 ## [3.1.0] — 2026-12-02
 
 ### Added
