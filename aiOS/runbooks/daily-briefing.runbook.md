@@ -66,7 +66,7 @@ If writing the briefing changed any `[status::]` or `[assignee::]` on an [[open_
 python3 aiOS/tools/vault/open-items.py
 ```
 
-The owning note stays canonical; `open-items.md` is a generated view and is never hand-edited. Skip this only if the briefing raised or closed nothing.
+The owning note stays canonical; the ledger (`open-items.local.md`) is a generated, gitignored view, so there is nothing to commit. Skip this only if the briefing raised or closed nothing.
 
 ## Rules
 

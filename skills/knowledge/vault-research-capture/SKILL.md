@@ -22,7 +22,7 @@ python3 aiOS/tools/vault/research-capture.py exists  "<term>"
 ### 1. `exists` — before you write anything
 
 ```bash
-python3 aiOS/tools/vault/research-capture.py exists "guest driver"
+python3 aiOS/tools/vault/research-capture.py exists "retry budget"
 ```
 
 Matches basename, first heading and `aliases:` across the vault. The vault's rule is one concept per note with a unique basename — wikilinks resolve *by basename*, so a duplicate silently breaks link resolution. If something already covers the term, **extend that note** instead.
@@ -30,20 +30,10 @@ Matches basename, first heading and `aliases:` across the vault. The vault's rul
 ### 2. `suggest` — where does it belong?
 
 ```bash
-python3 aiOS/tools/vault/research-capture.py suggest "GetTripPalletDetailMobileViewModel gained a required tripType field"
+python3 aiOS/tools/vault/research-capture.py suggest "the order response gained a required deliveryWindow field"
 ```
 
-Scores the real vault taxonomy and prints the ranked folders:
-
-| Folder | Holds |
-|---|---|
-| `atlas/concepts/` | domain terms, enums, states, taxonomies — the ubiquitous language |
-| `atlas/documents/` | guides, architecture, conventions, onboarding |
-| `atlas/apis/` | raw swagger/OpenAPI clippings (different frontmatter: `title`/`source`/`created`) |
-| `atlas/personas/` | driver/planner personas |
-| `efforts/projects/` | client-facing projects with deadlines |
-| `efforts/works/` | epics and works-in-progress |
-| `calendar/meetings/`, `research/`, `releases/`, `sprints/`, `days/` | dated records |
+Scores the vault's taxonomy and prints the ranked folders. The vocabulary is the `TAXONOMY` table in `aios/vault/research_capture.py`, extended (never replaced) by the project's own terms in `captureKeywords` in `aios.config.json`; the human version is the [vault-map](../../../aiOS/maps/vault-map.md)'s *Which atlas folder does this go in?*
 
 Treat the score as a hint. If content spans two folders, that usually means it should be **two single-purpose notes** — `wiki-sync` mines by heading, so a mixed note compiles badly.
 
@@ -55,54 +45,33 @@ python3 aiOS/tools/vault/research-capture.py check vault/atlas/concepts/foo.md
 
 Verifies:
 - **Frontmatter for the note's flavour** — standard notes need `up`/`related`/`created`; `atlas/apis/` clippings need `title`/`source`/`created`
+- **A `kind:` the folder allows** — `domain` or `behaviour` in `atlas/concepts/`; `external`, `process`, `stakeholder-reference` or `backend-request` in `atlas/documents/`
+- **An `author:`** on a `calendar/research/` note
 - **Wikilinks resolve** anywhere in the vault (so the briefing note and compiled `wiki/` notes count as valid targets)
 - **Basename is unique** against every other vault note
 - **Body has substance** (≥50 chars)
 
+Exit `1` while any of these fails, `0` once the note is ready.
+
 ## Note structure
 
-Start from `aiOS/templates/concept.template.md` (or `api-note.template.md` for a clipping):
-
-```yaml
----
-up: ["[[parent-note]]"]
-tags: ["tag1", "tag2"]
-related: ["[[related-1]]", "[[related-2]]"]
-created: YYYY-MM-DD
-updated: YYYY-MM-DD
-sources: ["url / note / commit ref"]
-aliases: ["Alias 1"]
----
-
-# Title
-
-**Bold one-line definition.**
-
-## Sections…
-
-## Not to be confused with
-
-- **Term A** vs **Term B** — disambiguation.
-
-> [!open] Open questions
-- Question 1?
-```
+Start from `aiOS/templates/concept.template.md` (or `api-note.template.md` for a clipping). The template carries the frontmatter and skeleton, including `kind:` (`domain` or `behaviour`), which `check` requires on a concept note.
 
 Two conventions worth stating because they are easy to get wrong:
 
-- **`sources:` is mandatory in spirit** — every figure, decision and deadline traces to a source. `note-review` flags a note that asserts versions, tickets, commits or dates while `sources:` is empty.
+- **`sources:` is mandatory in spirit** — every figure, decision and deadline traces to a source. `vault-note-review` flags a note that asserts versions, tickets, commits or dates while `sources:` is empty.
 - **A source is a pointer, not a sentence.** One entry = one locator (a URL, `commit <sha> — <subject>`, `[[note]]`, a work-item id, a chat id + date, a command). Keep just enough label to know which thing it is. Do **not** narrate *how* you obtained it, *when you re-checked it*, *what it proved*, or *what was wrong before* — that belongs in the note body, not in `sources:`. A reader scans this list to go look something up; prose makes it unscannable and quietly turns the frontmatter into a changelog.
 
   ```yaml
   # good
   sources:
     - "commit 0c306c28 — feat(45428): autocomplete carrier ui added"
-    - "[[atlas_taxonomy]]"
+    - "[[open_item]]"
   # bad — narration, not a locator
   sources:
     - "commit 0c306c28 (16:12) — feat(45428) (87 files: 17 code + the atlas push); confirmed 2026-07-30 via git log after the local branch was found to be behind"
   ```
-- **A "Not to be confused with" section earns its place** whenever a name collides. The vault has three different things called some variant of *trip type*; that section is what stops a later reader conflating them.
+- **A "Not to be confused with" section earns its place** whenever a name collides. When a vault ends up with three different things called some variant of *order type*, that section is what stops a later reader conflating them.
 
 ## After capture
 

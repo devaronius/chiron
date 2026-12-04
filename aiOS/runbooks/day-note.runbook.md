@@ -42,29 +42,29 @@ The day note leads with a scannable layer, then the rich prose below it (skim fi
 - **Open-item schema.** Every Deadline/Task is an [[open_item]] carrying Dataview inline fields, regex-parseable by `open-items.py`:
 
   ```
-  - [ ] ⏳ <desc> [status:: open|blocked|done] [due:: <YYYY-MM-DD>?] [raised:: <YYYY-MM-DD>]
+  - [ ] ⏳ <desc> [status:: open|blocked|done] [assignee:: <who>?] [due:: <YYYY-MM-DD>?] [raised:: <YYYY-MM-DD>]
   ```
 
-  `status::` — `open`/`blocked`/`done` (a checked box implies `done`); `due::` — only for dated commitments (its presence makes the item a Deadline); `raised::` — the date the item first appeared, **stamped once, never changed** (it drives aging).
+  `status::` — `open`/`blocked`/`done` (a checked box implies `done`); `assignee::` — who must act next, and what routes the item to a lane; `due::` — only for dated commitments (its presence makes the item a Deadline); `raised::` — the date the item first appeared, **stamped once, never changed** (it drives aging). The full schema — `after::`, `blocked-by::`, `needs::` and the rest — is in [[open_item]].
 - **Ownership.** Recurring/unowned items don't get re-typed each day — they live in a standing effort/project note; reference them. Work tied to an effort/project links its `[[note]]`.
 
 ## Output
 
 Write or merge into `vault/calendar/days/<today>.md`. One file per day; never overwrite a prior day. Set `created`/`updated`, add relevant `[[project]]`s to `related`, and list every source used in `sources`.
 
-Then refresh the cross-note **[open-items ledger](../../open-items.md)**:
+Then refresh the cross-note open-items ledger:
 
 ```bash
 python3 aiOS/tools/vault/open-items.py --today <today>
 ```
 
-It re-scans every [[open_item]] in the vault, recomputes aging from `raised::`, and rewrites `vault/open-items.md`. `--check` prints without writing and exits non-zero if the ledger is stale — handy in CI.
+It re-scans every [[open_item]] in the vault, recomputes aging from `raised::`, and rewrites `open-items.local.md` at the vault root — gitignored, so there is nothing to commit. The committed `open-items.md` is the hand-written live view and needs no refresh.
 
 ## Rules
 
 - **Tasks & deadlines under their category** — lift them out of prose into Tasks / Deadlines, each with glyph + [[open_item]] schema.
 - **Don't track commit/push/PR as open items** — those are part of *finishing* a task, not separately-tracked work. Track only genuine forward work (deferred phases, pending verification, rollout).
-- **Close superseded/resolved items in their owning note** — flip `[status::]` → `done` (glyph → ✅) and append a short `→ resolved <date>: …` in place, then re-run `open-items.py` so the ledger clears the stale entry.
+- **Close superseded/resolved items in their owning note** — flip `[status::]` → `done` (glyph → ✅) and append a short `→ <date> resolved: …` under it, naming who verified anything off-repo; never reword the item, because its id is its description. Then re-run `open-items.py` so the ledger clears the stale entry.
 - **Summarise, don't transcribe** — gist + decision + who; no message-by-message replay.
 - **Source-traceable** — every figure / decision / deadline traces to a source; `[[wikilinks]]` inline, links in `sources`. No source → say so.
 - **Don't fabricate.**

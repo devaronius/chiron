@@ -4,7 +4,7 @@ description: A relentless interview to sharpen a plan or design, which also crea
 disable-model-invocation: true
 ---
 
-Run a `grilling` session, capturing what it settles with the `domain-modeling` skill as you go.
+Run a `grilling` session, capturing what it settles with the `vault-modeling` skill as you go.
 
-If this repo has no vault — no `domain-modeling` skill, no vault to write into — say so
+If this repo has no vault — no `vault-modeling` skill, no vault to write into — say so
 and run a plain grilling session. Do not invent a place to put the notes.

@@ -1,6 +1,6 @@
 ---
 name: vault-coverage-gap
-description: Find what the vault does not document — repo packages, API classes and features with no note, plus missing day notes, briefings and sprint parents. Use to decide what to write next, or on a 'coverage' / 'what's missing' trigger.
+description: Find what the vault does not document — repo packages, API classes and features with no note, plus missing sprint parents and, where the cadence keeps them, day notes and briefings. Use to decide what to write next, or on a 'coverage' / 'what's missing' trigger.
 ---
 
 # Coverage Gap Analysis
@@ -15,6 +15,8 @@ python3 aiOS/tools/vault/coverage-gap.py --code      # code-anchored only
 python3 aiOS/tools/vault/coverage-gap.py --calendar  # calendar only
 python3 aiOS/tools/vault/coverage-gap.py --json      # machine-readable
 ```
+
+Exit `0` with no gaps, `1` with any.
 
 ### Class 1 — code-anchored (the vault drifting behind the repo)
 
@@ -32,11 +34,13 @@ The code is the final authority over the vault — so code with no note is the d
 
 ### Class 2 — calendar-completeness (holes in the framework's own cadence)
 
-| Gap | Meaning |
-|---|---|
-| `day-note-missing` | a working day (Mon–Fri) with no `calendar/days/<date>.md` |
-| `sprint-note-missing` | day/briefing notes link a sprint note that doesn't exist — stub it at sprint start |
-| `briefing-missing` | a working day with no `calendar/briefings/<date>.md` |
+| Gap | Meaning | Checked when |
+|---|---|---|
+| `day-note-missing` | a working day (Mon–Fri) with no `calendar/days/<date>.md` | `days` is in `calendar.cadence` |
+| `briefing-missing` | a working day with no `calendar/briefings/<date>.md` | `briefings` is in `calendar.cadence` |
+| `sprint-note-missing` | day/briefing notes link a sprint note that doesn't exist — stub it at sprint start | always |
+
+`calendar.cadence` in `aios.config.json` names the notes the project means to keep for every working day; both by default. A project whose day notes are optional scratch, or which has retired the briefing, drops that kind from the list — a note nobody means to write is not a gap.
 
 Each is **bounded by the earliest existing note of that kind**, so the script reports holes in the period actually being kept — it will never claim you're missing 2019.
 

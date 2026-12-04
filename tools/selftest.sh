@@ -88,6 +88,23 @@ out=$( cd "$T" && python3 aiOS/tools/vault/open-items.py --lane 2>&1 ); rc=$?
 check "open-items --lane exits 0 on an empty vault" "$rc" "0"
 out=$( cd "$T" && python3 .claude/hooks/open-items-lane.py 2>&1 ); rc=$?
 check "session hook exits 0 with nothing ripe" "$rc" "0"
+# The live view is a hand-written seed; the ledger table goes to the gitignored .local.md.
+grep -q '^FROM "docs/vault"$' "$T/docs/open-items.md" 2>/dev/null \
+  && ok "open-items.md seeded, its Dataview reading the notes folder" \
+  || bad "open-items.md seeded, its Dataview reading the notes folder"
+view=$(shasum < "$T/docs/open-items.md" 2>/dev/null)
+( cd "$T" && python3 aiOS/tools/vault/open-items.py >/dev/null 2>&1 )
+[ -f "$T/docs/open-items.local.md" ] && ok "open-items.py writes open-items.local.md" \
+                                     || bad "open-items.py writes open-items.local.md"
+check "open-items.py leaves the hand-written open-items.md alone" \
+  "$(shasum < "$T/docs/open-items.md" 2>/dev/null)" "$view"
+out=$( cd "$T" && python3 aiOS/tools/vault/vault-report.py --stdout 2>&1 )
+check "a fresh install's skill-map has a correct row for every skill (no [MAP])" \
+  "$(grep -c '\[MAP\]' <<<"$out")" "0"
+for skill in wayfinder writing-for-agents c4-diagrams; do
+  [ -f "$T/.claude/skills/$skill/SKILL.md" ] && ok "$skill installed flat from skills/aios/" \
+                                             || bad "$skill installed flat from skills/aios/"
+done
 [ -f "$T/.claude/skills/pdf-builder/md2pdf.py" ] && ok "pdf-builder installed with its script" \
                                                  || bad "pdf-builder installed with its script"
 for agent in librarian researcher inspector; do
@@ -686,6 +703,8 @@ grep -q "REVIEW" <<<"$out" && bad "an existing .gitignore is not a REVIEW" \
                           || ok "an existing .gitignore is not a REVIEW"
 check "its own lines stay"            "$(grep -cE '^(\.obsidian/|node_modules)$' "$T21/.gitignore")" "2"
 check "the ledger line is added once" "$(grep -c '^open-items.local.md$' "$T21/.gitignore")" "1"
+grep -q '^FROM "vault"$' "$T21/open-items.md" 2>/dev/null \
+  && ok "at the repo root the live view reads vault/" || bad "at the repo root the live view reads vault/"
 before=$(shasum < "$T21/.gitignore")
 out=$(inst --target "$T21" --apply --at-repo-root 2>&1)
 check "a second apply leaves it alone" "$(shasum < "$T21/.gitignore")" "$before"
