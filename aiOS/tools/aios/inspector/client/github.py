@@ -163,7 +163,7 @@ class GitHub:
 
     def worktree_hint(self, pr: dict) -> str:
         return (f'git fetch origin pull/{pr["number"]}/head && '
-                f'git worktree add <scratchpad>/wt {pr["head_sha"][:12]}')
+                f'git worktree add --detach <scratchpad>/wt {pr["head_sha"][:12]}')
 
     def _threads(self, pr: int) -> dict[int, tuple[str, bool, list[str]]]:
         """First comment id → (thread node id, resolved?, every comment body in order)."""

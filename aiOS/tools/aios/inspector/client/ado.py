@@ -320,7 +320,7 @@ class Ado:
         return {**out, 'current': True}
 
     def worktree_hint(self, pr: dict) -> str:
-        return f'git worktree add <scratchpad>/wt refs/inspector/{pr["head"]}'
+        return f'git worktree add --detach <scratchpad>/wt refs/inspector/{pr["head"]}'
 
     def mine(self, pr: int) -> list[core.Posted]:
         """Our own threads: the first real comment carries our key and is by our login.
