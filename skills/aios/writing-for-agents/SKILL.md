@@ -4,7 +4,7 @@ description: "Writing any document an agent reads — a skill, the project instr
 metadata:
   last_modified: "Fri, 04 Dec 2026 00:00:00 GMT"
   ported_from: "https://github.com/mattpocock/skills/blob/main/skills/productivity/writing-for-agents/SKILL.md"
-  license: "MIT — © 2026 CtrlChain; ported sections © 2026 Matt Pocock (see LICENSE)"
+  license: "MIT — © 2026 the chiron contributors; ported sections © 2026 Matt Pocock (see LICENSE)"
 ---
 # Writing for agents
 
