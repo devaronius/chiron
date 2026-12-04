@@ -124,6 +124,9 @@ ALLOWED_HEADS = {
     'sort', 'uniq', 'cut', 'tr', 'jq', 'shasum', 'sha256sum', 'stat',
     'basename', 'dirname', 'echo', 'printf', 'true', 'diff', 'date', 'pwd', 'sed',
 }
+# The command reader and the read-only heads' option lists below are copied, unchanged,
+# into researcher-scope.py (#19); `test_researcher_scope.TestTheReaderIsTheInspectors`
+# lists them and fails when the copies differ. Change both, or neither.
 # Options that make an otherwise read-only head run a program or write a file. Matched
 # by prefix, because GNU long options accept any unambiguous abbreviation.
 HEAD_REFUSED_OPTIONS = {

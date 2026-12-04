@@ -38,7 +38,7 @@ import os
 import pathlib
 import re
 import sys
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 AGENT = 'researcher'
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -115,6 +115,10 @@ CURL_VALUES_LONG = {'--header', '--max-time', '--connect-timeout', '--user-agent
                     '--write-out', '--dump-header', '--output', '--referer', '--range'}
 #: The value options that name a file curl writes; the Write rule judges it.
 CURL_WRITES = {'-D', '-o', '--dump-header', '--output'}
+#: `-w` prints transfer variables (`%{size_download}`), and nothing else is let through:
+#: since curl 8.3 its `%output{file}` writes any file, and `-w @file` reads the format
+#: from a file the hook never sees.
+WRITE_OUT_VARIABLE = re.compile(r'%\{[a-z_.]+\}|%%')
 
 #: `gzip` measures what compression saves (`gzip -c f | wc -c`). Bare, it replaces the
 #: file with `f.gz`, so it must write to stdout: `-c`, a listing, or a pipe in.
@@ -513,6 +517,9 @@ def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
             "repository's own copy. Use jq / wc / shasum / sort / uniq for computation.")
 
 
+DEFAULT_PORTS = {'http': 80, 'https': 443}
+
+
 def _curl_target(url: str) -> bool:
     """[url] is on a configured host: same scheme, host and port, under its path."""
     def parts(text: str):
@@ -525,17 +532,25 @@ def _curl_target(url: str) -> bool:
     got = parts(url)
     if got is None or not got[1]:
         return False
+    # curl removes dot segments before it sends the path (`/v1/../admin` is `/admin`), and
+    # a percent-encoded dot may be decoded on the way. Neither is ever a probe's path.
+    if any(segment in ('.', '..') for segment in unquote(got[3]).split('/')):
+        return False
     for allowed in CURL_HOSTS:
         want = parts(allowed)
         if want is None:
             continue
-        bare = '://' not in allowed
-        if got[1] != want[1] or (not bare and (got[0], got[2]) != (want[0], want[2])):
+        if got[1] != want[1]:
             continue
-        if bare and got[0] not in ('http', 'https'):
+        if '://' in allowed:
+            if (got[0], got[2]) != (want[0], want[2]):
+                continue
+        elif got[0] not in ('http', 'https') or got[2] not in (
+                (want[2],) if want[2] is not None else (None, DEFAULT_PORTS[got[0]])):
+            # A bare host name allows either scheme, on its default port or the one named.
             continue
-        prefix = want[3] if want[3].endswith('/') else want[3] + '/'
-        if bare or got[3] == want[3] or got[3].startswith(prefix):
+        base = want[3].rstrip('/')
+        if not base or got[3] == base or got[3].startswith(base + '/'):
             return True
     return False
 
@@ -548,19 +563,22 @@ def refuse_curl(words: list[str], cwd: pathlib.Path) -> str | None:
     readonly = ('curl is read-only here: the reading options are -sS, -L, -I, -i, -f, -v, '
                 '-H, -m, -A, -w, -D, -o, -e, -r and their long names, and `{}` is not one '
                 'of them — -X, -d, -T, -F, -K and --next send or reach further.')
-    urls, files, pending = [], [], None
+    urls, files, values, pending = [], [], [], None
     for word in words[1:]:
         if pending:
             if pending in CURL_WRITES:
                 files.append(word)
+            values.append((pending, word))
             pending = None
         elif word.startswith('--'):
             name, _, value = word.partition('=')
             if name in CURL_VALUES_LONG:
                 if '=' not in word:
                     pending = name
-                elif name in CURL_WRITES:
-                    files.append(value)
+                else:
+                    values.append((name, value))
+                    if name in CURL_WRITES:
+                        files.append(value)
             elif name not in CURL_FLAGS_LONG or '=' in word:
                 return readonly.format(name)
         elif word.startswith('-') and len(word) > 1:
@@ -569,16 +587,26 @@ def refuse_curl(words: list[str], cwd: pathlib.Path) -> str | None:
                     continue
                 if letter in CURL_VALUES_SHORT:
                     rest = word[index + 1:]
-                    if rest and '-' + letter in CURL_WRITES:
-                        files.append(rest)
-                    elif not rest:
+                    if not rest:
                         pending = '-' + letter
+                    else:
+                        values.append(('-' + letter, rest))
+                        if '-' + letter in CURL_WRITES:
+                            files.append(rest)
                     break
                 return readonly.format('-' + letter)
         else:
             urls.append(word)
     if pending:
         return f'`{pending}` needs a value'
+    for option, value in values:
+        if option in ('-w', '--write-out') and (
+                value.startswith('@') or '%' in WRITE_OUT_VARIABLE.sub('', value)):
+            return ('`-w` prints transfer variables only (`%{size_download}`, '
+                    "`%{http_code}`): `%output{…}` writes a file and `@file` reads the format "
+                    'from one the hook never sees')
+        if option in ('-H', '--header') and value.startswith('@'):
+            return '`-H @file` sends a local file to the host; spell the header out'
     if not urls:
         return 'curl needs a URL'
     for url in urls:

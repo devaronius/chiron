@@ -173,11 +173,13 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `find … -exec`, `sort -o`, `gzip <file>` (which replaces the file), `curl -o` and any `>`
   redirect wrote or ran past it. It now carries the inspector's reader and its read-only
   option lists, copied unchanged, and a test fails when the two copies differ. On top:
-  a redirect and a file `curl` writes get the Write rule (the note or a scratchpad);
+  a redirect and a file `curl` writes get the Write rule (the note or a scratchpad), and
+  `curl -w` prints `%{…}` variables only (`%output{file}` writes any file since curl 8.3);
   `gzip` writes to stdout only; `research-capture.py` and the configured scripts must be
   this repository's own copies, not a file of that name in the scratchpad; a `curl` URL
-  must be on a configured host by scheme, host and port, where the old check was a
-  substring of the whole line; and a crash refuses the call instead of letting it run.
+  must be on a configured host by scheme, host, port and path, with no dot segment,
+  where the old check was a substring of the whole line (a bare host name allows http and
+  https on their default ports); and a crash refuses the call instead of letting it run.
   `file` is off the list, as it is for the inspector (`file -C` writes).
 
 ### Upgrading to 4.0.0 — known, not addressed
@@ -215,7 +217,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   route as "a colleague's" and their claim is dropped by the next ledger run. `wayfinder`
   says so.
 - **The researcher hook refuses shapes it used to wave through** (#19): `;`, `||`, a
-  leading `NAME=value`, an unquoted `?` or `*` (quote a URL with a query string),
+  lone `&`, a leading `NAME=value`, `$` or a backtick inside double quotes, an unquoted
+  `?`, `*`, `[` or brace (quote a URL with a query string), `curl -w` beyond `%{…}`,
   `gzip <file>` without `-c`, `file`, and any redirect outside the note and the scratchpad.
   A dispatch prompt or project runbook that relies on one needs rewording. A local edit
   of `.claude/hooks/researcher-scope.py` is CONFLICT.

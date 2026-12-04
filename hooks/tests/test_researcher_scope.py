@@ -333,6 +333,51 @@ class TestCurl(ScopeCase):
             self.assertRefused('curl -s https://dev.example.test.evil/x')
             self.assertRefused('curl -s file://dev.example.test/etc/passwd')
 
+    def test_write_out_prints_variables_and_writes_nothing(self):
+        # Since curl 8.3, `-w '%output{file}…'` writes any file; QA overwrote
+        # .claude/settings.json with one the old allowlist let through (#39).
+        url = 'https://dev.example.test/api'
+        for value in ("'%output{.claude/settings.json}{}'", "'%output{>>/tmp/x}x'",
+                      "'%header{x}'", '@/tmp/s/scratchpad/fmt', "'%{json}%output{x}'"):
+            for spelling in (f'-w {value}', f'-w{value}', f'--write-out={value}',
+                             f'-sSw {value}'):
+                with self.subTest(spelling=spelling):
+                    self.assertIn('-w', self.assertRefused(
+                        f'curl -s {url} -o /dev/null {spelling}'))
+        for value in ("'%{size_download}\\n'", "'%{http_code} %{time_total}'", "'100%%'"):
+            with self.subTest(value=value):
+                self.assertAllowed(f'curl -s {url} -o /dev/null -w {value}')
+
+    def test_a_header_is_spelled_out_never_read_from_a_file(self):
+        self.assertRefused('curl -s https://dev.example.test/api -H @/etc/hosts')
+        self.assertAllowed("curl -s https://dev.example.test/api -H 'Accept: */*'")
+
+    def test_a_url_stays_under_the_configured_path(self):
+        with mock.patch.object(scope, 'CURL_HOSTS', ('https://api.example.test/v1/',)):
+            self.assertAllowed('curl -s https://api.example.test/v1/items')
+            self.assertAllowed('curl -s https://api.example.test/v1')
+            for url in ('https://api.example.test/admin', 'https://api.example.test/v10/x',
+                        'https://api.example.test/v1/../admin',
+                        'https://api.example.test/v1/%2e%2e/admin',
+                        'https://api.example.test/v1/./x'):
+                with self.subTest(url=url):
+                    self.assertIn('limited to', self.assertRefused(f'curl -s {url}'))
+
+    def test_a_bare_host_name_allows_only_its_default_ports(self):
+        with mock.patch.object(scope, 'CURL_HOSTS', ('good.example.test',)):
+            for url in ('http://good.example.test:22/', 'https://good.example.test:6379/',
+                        'good.example.test:22', 'https://good.example.test:80/'):
+                with self.subTest(url=url):
+                    self.assertRefused(f'curl -s {url}')
+            for url in ('http://good.example.test:80/', 'https://good.example.test:443/x',
+                        'good.example.test/x'):
+                with self.subTest(url=url):
+                    self.assertAllowed(f'curl -s {url}')
+        with mock.patch.object(scope, 'CURL_HOSTS', ('good.example.test:8080/api',)):
+            self.assertAllowed('curl -s http://good.example.test:8080/api/x')
+            self.assertRefused('curl -s http://good.example.test/api/x')
+            self.assertRefused('curl -s http://good.example.test:8080/other')
+
     def test_with_no_host_configured_curl_is_refused_entirely(self):
         with mock.patch.object(scope, 'CURL_HOSTS', ()):
             reason = self.assertRefused('curl -s https://dev.example.test/api')
