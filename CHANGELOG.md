@@ -11,6 +11,21 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Added
 
+- **Three skills, filed under the new `skills/aios/`** (#27). **`wayfinder`** charts the
+  decisions between an effort and its destination as typed open items (`needs::`,
+  `after::`, `title::`, `step::`), works them one at a time, and dispatches the frontier;
+  it is the skill the `open-items.py` flags `--frontier`, `--flow`, `--coverage`,
+  `--dispatch`, `--claim` and `--panel` were written for, and it ships an effort-note
+  template and the backbone reference for refining a Feature into stories.
+  **`writing-for-agents`** (MIT, ported from Matt Pocock's) says which container a document
+  an agent reads belongs in and how to write it, and names what `vault-report` §5 checks.
+  **`c4-diagrams`** draws C4 context, container and component views as hand-placed SVG with
+  `c4svg.py`, from an invented worked example (`example_shop.py`) with tests. None is a
+  plugin: each needs the installed layout.
+- **The skill-map lists every shipped skill.** `grill-me` and `grill-with-docs` (user
+  only) had no row, so `vault-report` reported `[MAP]` for both in every installed vault;
+  the three new skills join them, with a line on when `wayfinder` beats `grilling`.
+
 - **MobileCarrier's vault tools, merged with chiron's** (#25). `aios/core` and `aios/vault`
   now match MobileCarrier's file for file, with chiron's generalisations kept, so later
   syncs are copies. New: open-item lanes for whoever is at the keyboard
@@ -93,6 +108,38 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   a recorded file you deleted is still only reported. Verify already wrote UPDATEs, so a
   checkout between releases could write the shims without the package they import.
 
+- **The prose describes the tools as they are now** (#27). The vault skills: `vault-health`
+  lists every lint tag (INBOX-LINK, DOC-KIND, CONCEPT-KIND, RESEARCH-AUTHOR, DAY-CITE,
+  AGENT-LANE, `[INFO] RETIRE`) and which exit 1; `vault-contradiction-check` the `method`
+  detector and `--changed-since`; `vault-coverage-gap` the calendar gaps per
+  `calendar.cadence`; `vault-wiki-sync` the `⚠ LONG` bucket and how to split a note;
+  `vault-research-capture` the `kind:` and `author:` checks; `vault-note-review` its
+  process-voice and persona-source checks; and `vault-modeling` gains `retire-effort.md`,
+  the procedure behind `[INFO] RETIRE`.
+- **The agents' runbooks and adapters follow the ported tools** (#27). The **inspector**
+  describes the merged scope hook (writes in the session's scratchpad, judged where
+  symlinks land; `worktree add --detach`, one scratchpad worktree per `remove`, no
+  `prune`; where a `buildCommands` tool may start), `contradiction-check.py` among the docs
+  reporters, and `sync` reopening a fixed finding. It gains a review rule: a script that
+  rewrites git history needs fixtures with a merge commit, two commits editing one line,
+  and local equal to remote, and a missing shape is a medium finding. The **researcher** works a
+  `needs:: research` open item: `research.py show` for the question, `research.py publish`
+  where the project's entry script joins a tracker, `author:` and `up:` set, and the
+  review item never reworded. The **librarian** finishes researchers' branches with
+  `finish-research.py`, splits a LONG wiki note as a tier-1 fix, and treats
+  `open-items.local.md` as the generated ledger.
+- **The open-item convention ships through the seed** (#27): `open_item.md` carries the
+  whole field set (`needs::`, `after::`, `blocked-by::`, `title::`, `step::`, `owner::`,
+  `completed::`), why an item is corrected under a `→` line rather than reworded (its id is
+  a hash of the text), lanes by person (`assignees.people`), same-day claims, the frontier
+  and dispatch, and closing an item in the PR that finishes it — a convention, since chiron
+  ships no closing tool. **`open-items.md` is now a seed**: the hand-written live view, a
+  Dataview block over the vault and a pointer to `open-items.py`.
+- No runbook, template or schedule mentions `open-items.py --check` or a committed,
+  generated `open-items.md` any more.
+- `grilling` ends a session when every branch has an agreed decision, or the user says
+  stop, and restates the decisions.
+
 ### Fixed
 
 - **A CONFLICT new to the manifest no longer records your edit's hash** (#22). The
@@ -110,6 +157,51 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   record. Run `--plan` before your next `--apply`: an edited file listed under UPDATE as
   "unchanged since install" carries one. Delete that entry's `sha256` from
   `aiOS/.chiron-install.json`, and the plan reports it as CONFLICT instead.
+- `grill-with-docs` named a `domain-modeling` skill, renamed in 2.0.0 (to `ideaverse-modeling`,
+  since `vault-modeling`), so
+  it always fell back to a plain grilling session.
+- The doc-paths test (`aiOS/tools/vault/tests/test_doc_paths.py`) listed `open-items.md` as
+  the generated file; it is `open-items.local.md`.
+
+### Upgrading to 4.0.0 — known, not addressed
+
+- **Seeds are never overwritten, and most of #27 is in seeds.** These arrive as REVIEW and
+  need a hand merge: `.claude/agents/{inspector,librarian,researcher}.md`,
+  `aiOS/maps/{skill,vault}-map.md`, the vault's `CLAUDE.md`, `open_item.md` and the wiki's
+  `open-item.md` with its catalog row. Until the skill-map is merged, `vault-report` reports
+  `[MAP]` for `wayfinder`, `writing-for-agents` and `c4-diagrams` (and for `grill-me` and
+  `grill-with-docs`, which it already did).
+- **An existing vault's `open-items.md` is the old generated table**, committed. The
+  upgrade writes the new ledger to `open-items.local.md` and reports the seeded
+  `open-items.md` as REVIEW, leaving the old table in place and stale. Replace it with the
+  seed by hand (`git rm` is fine: nothing generates it any more).
+- **A managed file you edited is CONFLICT and keeps your copy:** the seven `vault-*`
+  skills, `grilling`, `grill-with-docs`, the inspector, librarian, researcher, day-note,
+  daily-briefing and sprint-note runbooks, the day-note template and the `daily-day-note`
+  schedule. GCMS carries local edits of `vault-health`, `vault-modeling`,
+  `vault-note-review` and `vault-research-capture`. Merge upstream into your copy; once it
+  matches a shipped version, the next upgrade reads it as in sync.
+- **A skill of your own with a new skill's name collides with it.** GCMS already has a
+  `.claude/skills/wayfinder/` of its own. The upgrade reports its `SKILL.md` as CONFLICT and
+  leaves it, but ADDs chiron's `backbone.md` and `effort-note.template.md` into that folder.
+  Before #22's fix (in this release) the installer also recorded the CONFLICT file's hash
+  as chiron's, so the *next* upgrade overwrote the consumer's skill; now it stays CONFLICT. Decide before upgrading: rename your own skill (its folder and its
+  `name:`), or take chiron's and merge your changes into it. (`--map` moves chiron's folder
+  but not its `name: wayfinder`, so two skills would still share a name.) If yours is user-only (`disable-model-invocation: true`), the seeded
+  skill-map row ("model") will be reported as `[MAP]` until it says `user only`.
+- **`research.py publish` publishes nothing as shipped**: its entry script joins no tracker,
+  so it exits 1 until the project wires one in, and the researcher hook allows it (and
+  `wiki-find.py`) only when `agents.researcher.scripts` names it — the seeded config names
+  none. The researcher runbook says the dispatcher supplies the publish command meanwhile.
+- **In a vault shared by several people, only the owner can dispatch** (#34): `--dispatch`
+  and the ledger run's claim sweep read lanes as `assignees.self`, so a colleague's own items
+  route as "a colleague's" and their claim is dropped by the next ledger run. `wayfinder`
+  says so.
+- **The inspector's `tree` hint still lacks `--detach`** (#21), so the scope hook refuses
+  the command as printed; the runbook tells the inspector to add it.
+- **`note-review`'s process-voice check and the research template still assume a team
+  audience called `mobile`** — a MobileCarrier value that came in with #25. A project whose
+  own audience is called something else sees every note of its own flagged as outside-facing.
 
 ## [3.1.0] — 2026-12-02
 

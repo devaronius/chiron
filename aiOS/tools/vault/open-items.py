@@ -4,9 +4,8 @@
 Entry script for `aios.vault.open_items`, which documents it.
 
 Usage:
-  python3 aiOS/tools/vault/open-items.py                 # write open-items.md
+  python3 aiOS/tools/vault/open-items.py                 # write open-items.local.md (gitignored)
   python3 aiOS/tools/vault/open-items.py --today 2026-07-08   # pin "today" (aging)
-  python3 aiOS/tools/vault/open-items.py --check         # print, don't write (exit 1 if changed)
   python3 aiOS/tools/vault/open-items.py --include-done   # also list done items
   python3 aiOS/tools/vault/open-items.py --lane           # ripe items owed a disposition
   python3 aiOS/tools/vault/open-items.py --lane --all     # the whole human lane

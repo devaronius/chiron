@@ -39,7 +39,7 @@ _Actionable to-dos. Every task **or** deadline raised anywhere today is lifted u
 - [ ] 🔴 <blocked task>. [status:: blocked] [raised:: <YYYY-MM-DD>]
 
 > [!note] Standing backlog lives in its owning effort/project note
-> Recurring/unowned items live in a standing effort note, not here. Reference them; don't re-type them. The live cross-note view is the [open-items ledger](../../open-items.md) (`open-items.py`).
+> Recurring/unowned items live in a standing effort note, not here. Reference them; don't re-type them. The live cross-note view is [[open-items]]; the full table is `open-items.local.md`, written by `open-items.py`.
 
 # Chats / discussions — {{date}}
 
@@ -61,4 +61,4 @@ _Anything that should outlive the day: new conventions, note updates, wiki compi
 
 ---
 
-> **Building this note:** see [[day-note.runbook]] for the full how-to. In short: fill the at-a-glance callout, lift every task/deadline into its own section with glyph + [[open_item]] schema, summarise discussions (gist + decision + who), keep it source-traceable. After writing, re-run `python3 aiOS/tools/vault/open-items.py --today {{date}}` to refresh the [open-items ledger](../../open-items.md).
+> **Building this note:** see [[day-note.runbook]] for the full how-to. In short: fill the at-a-glance callout, lift every task/deadline into its own section with glyph + [[open_item]] schema, summarise discussions (gist + decision + who), keep it source-traceable. After writing, re-run `python3 aiOS/tools/vault/open-items.py --today {{date}}` to refresh the ledger (`open-items.local.md`, gitignored).

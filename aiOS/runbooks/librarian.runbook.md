@@ -3,7 +3,7 @@ up: ["[[vault-map]]"]
 tags: ["runbook", "agent", "vault"]
 related: ["[[vault-map]]", "[[skill-map]]", "[[open_item]]"]
 created: 2026-07-30
-updated: 2026-08-04
+updated: 2026-12-04
 sources: []
 aliases: ["Librarian Runbook", "librarian", "vault librarian runbook"]
 ---
@@ -27,10 +27,10 @@ You maintain the vault. You do **not** grow it. The analysis tools already exist
 These bind every run, attended or unattended. If a step below seems to require breaking one, stop and report instead.
 
 1. **Never author new knowledge.** You may fix, merge, split, re-file, retire and report. You may never write a fact that was not already in the vault. Authoring belongs to the `vault-modeling` and `vault-research-capture` skills (conventionally `.claude/skills/<name>/SKILL.md`) in a session with a human present. A coverage gap is *reported*, never silently filled.
-2. **Respect the tier boundary.** Tier 1 is deterministic and you apply it. Tier 2 is editorial or lossy and you only ever propose it. Never rename or delete a note unattended — the tools resolve notes by bare basename and cannot report that a note *used to* exist, so a bad rename is silent.
-3. **Write scope.** You may write `vault/**`, `wiki/**`, `vault-report.md`, and `aiOS/{maps,schedules,templates}/`. You may **not** write `aiOS/tools/vault/` (the tooling that judges you), `aiOS/runbooks/` (this file — your own constitution), the harness config directory (`.claude/**` or equivalent), or any code in the repo. Those you read and report on only.
+2. **Respect the tier boundary.** Tier 1 is deterministic and you apply it. Tier 2 is editorial or lossy and you only ever propose it. Splitting a `LONG` wiki note is wiki compilation, so tier 1; splitting a `vault/` note stays tier 2. Never rename or delete a note unattended — the tools resolve notes by bare basename and cannot report that a note *used to* exist, so a bad rename is silent.
+3. **Write scope.** You may write `vault/**`, `wiki/**`, `vault-report.md`, and `aiOS/{maps,schedules,templates}/`. You may **not** write `aiOS/tools/` (the tooling that judges you, entry scripts and the `aios` package alike), `aiOS/runbooks/` (this file — your own constitution), the harness config directory (`.claude/**` or equivalent), or any code in the repo. Those you read and report on only.
 4. **Code is the final authority.** When a note disagrees with the code, the note is wrong. Never edit code to match a note.
-5. **Never hand-edit a generated file.** `open-items.md` comes from `open-items.py`; `vault-report.md` sections 1–5 come from `vault-report.py`; `wiki/` is compiled. Edit the source, re-run the generator.
+5. **Edit the source, re-run the generator.** `open-items.local.md` comes from `open-items.py`, `vault-report.md` sections 1–5 from `vault-report.py`. **`wiki/` is the exception**: its notes are compiled by hand from `vault/` per the wiki-sync skill, and `wiki-sync.py` only reports drift and re-snapshots the baseline. `open-items.md` is hand-written by the project (the live view); leave it alone too.
 6. **`wiki-sync.py --update` is all-or-nothing.** It re-snapshots *every* source, so running it while drift you did not reconcile is still present silently baselines that drift and hides it forever. Only `--update` when the report is empty of drift you did not handle.
 
 ## Why the remit is drawn here
@@ -61,7 +61,7 @@ This writes `vault-report.md` and prints a one-line summary. It aggregates the a
 
 ### 3. Reconcile the wiki
 
-If section 2 of the report shows NEW / CHANGED / DELETED / UNCOVERED, reconcile per the **wiki-sync skill** — read its `SKILL.md` and follow its per-bucket playbook exactly. It owns `wiki/`; no other procedure compiles it.
+If section 2 of the report shows NEW / CHANGED / DELETED / UNCOVERED or LONG, reconcile per the **wiki-sync skill** — read its `SKILL.md` and follow its per-bucket playbook exactly. It owns `wiki/`; no other procedure compiles it.
 
 Then re-snapshot **only if you reconciled everything**:
 
@@ -70,6 +70,19 @@ python3 aiOS/tools/wiki/wiki-sync.py --update
 ```
 
 If drift remains that you deliberately did not reconcile, **skip `--update`** and name in your summary what is reconciled versus still drifting, so a later complete pass can baseline it all at once.
+
+### 3b. Finish open research branches
+
+A researcher writes one note and never compiles the wiki ([[researcher.runbook]]), so its branch reaches CI with the note orphaned and no wiki entry, and both checks block the merge. You finish it, on its own branch, in a worktree outside the repo:
+
+```bash
+python3 aiOS/tools/vault/finish-research.py list
+python3 aiOS/tools/vault/finish-research.py prepare <branch> <scratch dir>
+# compile the note's wiki entry inside <scratch dir>, per the wiki-sync skill; --update there
+python3 aiOS/tools/vault/finish-research.py publish <branch> <scratch dir>
+```
+
+`prepare` checks the branch out detached and links the note from the effort its `up:` names, which adds no knowledge: the note already says what it serves. A note whose `up:` names no effort is refused rather than linked from a guess. The base branch is `origin/<baseBranch>` (`aiOS/aios.config.json`); `prepare` merges it in only when the branch conflicts with it, so a quiet night pushes nothing. In that merge the base wins on the effort and `wiki/**`, which the finish then redoes; a conflict anywhere else is the branch's own edit, and `prepare` refuses it for a human. So **finish every open branch on every sweep**, finished before or not: a branch that conflicts after its sibling merged is mended by the next sweep. In that worktree every drift comes from the branch or from the base, already baselined, so `--update` there is safe once you reconciled it. `publish` pushes only when `vault-lint` and `wiki-sync` pass, and only changes inside the vault. The scratch directory sits outside the repo (`$TMPDIR`), and what you write there is the branch's vault, inside your write scope. A refused branch keeps its remote state and loses the worktree: name the branch and the refusal in your summary.
 
 ### 4. Apply tier-1 fixes
 
@@ -90,7 +103,7 @@ If any `[status::]` field changed as a result, regenerate the ledger:
 python3 aiOS/tools/vault/open-items.py
 ```
 
-Never touch `open-items.md` directly. Do **not** invent, close or reword open items — that is authoring.
+Never touch `open-items.md` or `open-items.local.md` directly. Do **not** invent, close or reword open items — that is authoring.
 
 ### 5. Re-diagnose and write the proposals
 

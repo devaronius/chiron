@@ -155,13 +155,13 @@ Run `python3 aiOS/tools/vault/vault-lint.py` after adding notes — it reports b
 
 ## Generated files, and lint tuning
 
-`wiki-sync.py` is the **sole writer** of `wiki/`, and `open-items.py` the sole writer of `open-items.md`. Never hand-edit either. `vault-report.py` regenerates sections 1–5 of `vault-report.md` and **replaces §6** — do not run it while a librarian's proposals stand there unrecorded.
+`wiki-sync.py` is the **sole writer** of `wiki/`, and `open-items.py` the sole writer of the ledger table `open-items.local.md` (gitignored). Never hand-edit either. `open-items.md` is the opposite: the hand-written live view, which no tool writes. `vault-report.py` regenerates sections 1–5 of `vault-report.md` and **replaces §6** — do not run it while a librarian's proposals stand there unrecorded.
 
 **Every exemption in `vault-lint.py` / `contradiction-check.py` was added to kill a measured class of false positive.** Reverting one brings that class back. Record why each exists, and read that record before relaxing any checker.
 
 ## Leave is declared, not backfilled
 
-`coverage-gap.py` wants a day note and a briefing for every Mon–Fri since the first one exists. Across a holiday that is dozens of gaps for days nobody worked, and both instinctive answers are wrong: writing empty notes to satisfy a checker, or learning to scroll past the section — which is how a real gap gets missed.
+`coverage-gap.py` wants a note of each kind listed in `calendar.cadence` (`days`, `briefings`) for every Mon–Fri since the first one exists; a kind left out of the list is scratch and never reported. Across a holiday that is dozens of gaps for days nobody worked, and both instinctive answers are wrong: writing empty notes to satisfy a checker, or learning to scroll past the section — which is how a real gap gets missed.
 
 Declare the absence instead, in `aios.config.json` → `calendar.absences`:
 

@@ -16,7 +16,7 @@ This is your catalog of every skill you can use on the {{PROJECT_NAME}} project.
 
 **This map routes; it never explains.** Each skill's `SKILL.md`, and each agent's runbook under `/aiOS/runbooks/`, is authoritative on *how*. Do not restate their behaviour here — a summary that drifts is worse than a pointer.
 
-Skills live in `.claude/skills/<name>/SKILL.md`. Commands live in `.claude/commands/<name>.md` and are invoked as `/<name>`.
+Skills live in `.claude/skills/<name>/SKILL.md`. Commands, where the project still has them, live in `.claude/commands/<name>.md` and are invoked as `/<name>`.
 
 ## How to use this map
 
@@ -30,7 +30,7 @@ Skills live in `.claude/skills/<name>/SKILL.md`. Commands live in `.claude/comma
 - **A project skill beats a general-knowledge skill.** For work inside this repo the project's own conventions win; general framework skills are for greenfield or how-does-this-work questions.
 - **Vault reads before vault writes.** Diagnose with `vault-health` / `vault-contradiction-check` before creating notes with `vault-research-capture` or `vault-modeling`.
 - **`vault-wiki-sync` owns `wiki/`.** No other skill compiles or edits the wiki. If a vault skill reports wiki drift, hand off to `vault-wiki-sync`.
-- **Never hand-edit generated files.** `open-items.md` comes from `open-items.py`; `wiki/` comes from `wiki-sync.py`; `vault-report.md` sections 1–5 come from `vault-report.py`.
+- **Never hand-edit generated files.** `open-items.local.md` comes from `open-items.py`; `wiki/` comes from `wiki-sync.py`; `vault-report.md` sections 1–5 come from `vault-report.py`. (`open-items.md` is the hand-written live view, and yours to edit.)
 
 ## Project skills
 
@@ -109,6 +109,13 @@ It renders markdown → HTML → headless Chrome, so Obsidian is never involved,
 | Intent | Skill | Invoke |
 |---|---|---|
 | Stress-test a plan before building; any "grill" phrasing | **grilling** | model |
+| A plain interview on a plan, typed by name | **grill-me** | user only |
+| An interview on a plan that writes what it settles into the vault, typed by name | **grill-with-docs** | user only |
+| Chart the open decisions between an effort and its destination as typed open items, work them, or refine a Feature into stories | **wayfinder** | model |
+| Write or edit a skill, map, runbook, schedule, template or the instruction file — and decide which container it belongs in | **writing-for-agents** | model |
+| Draw a C4 system context, container or component diagram into a note | **c4-diagrams** | model |
+
+**Disambiguation:** `grilling` settles a plan in one sitting. `wayfinder` is for when the decisions outlive the sitting: each becomes an open item in the effort note, typed by who works it, and the effort is done when none is left.
 
 ---
 
@@ -123,7 +130,7 @@ It renders markdown → HTML → headless Chrome, so Obsidian is never involved,
 | `note-review.py` | vault-note-review | Takes a single path. |
 | `research-capture.py` | vault-research-capture | **Subcommands**, not flags: `check <path>` / `suggest "<text>"` / `exists "<term>"`. |
 | `wiki-sync.py` | vault-wiki-sync | Lives in the `tools/wiki/` group. Sole writer of `wiki/`. `--update` is all-or-nothing; see the skill. |
-| `open-items.py` | *(day-note runbook)* | Regenerates `open-items.md`. Run after changing any `[status::]` or `[assignee::]`. `--lane` prints one lane for a human; never edit the ledger by hand. |
+| `open-items.py` | *(day-note runbook)*, **wayfinder** | Regenerates the ledger, `open-items.local.md` (gitignored). Run after changing any `[status::]` or `[assignee::]`. `--lane` prints one lane for a human; `--frontier`, `--flow`, `--coverage`, `--dispatch` and `--claim` are wayfinder's. Never edit the ledger by hand. |
 | `verify-claims.py` | *(any note with measured claims)* | Re-measures what a note claims (`<!--verify: …-->` markers) and fails when a number has moved. |
 | `vault-report.py` | *(librarian agent)* | **Aggregator, not another check.** Rolls the tools above into `vault-report.md` and adds the aiOS invariants (skill-map completeness + its Invoke column, dead absolute paths in `aiOS/`). Section 6 is left for the agent's judgment; every run rewrites the file. Optional tools that aren't installed cost their section, not the report. |
 

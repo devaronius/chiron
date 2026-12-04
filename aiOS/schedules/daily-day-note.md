@@ -21,6 +21,6 @@ Steps:
 
 **Project sources — fill this in.** Chat threads, tickets, meeting notes and anything else the day note draws on live *here*, in this schedule, with the address of each and when to read it. They never go in the runbook: `day-note.runbook.md` is a vendor-neutral framework file and names no sources. A source needing a connector or a logged-in browser is declared in `requires:` above, with a `## Without <capability>` section saying what the run does instead.
 
-Guardrails: don't fabricate — every claim traces to a source, and no source means saying so. Write only inside `vault/calendar/days/`, plus the ledger when a status changed. Never overwrite hand-written content.
+Guardrails: don't fabricate — every claim traces to a source, and no source means saying so. Write only inside `vault/calendar/days/` (the ledger the step above regenerates is gitignored, so it is never committed). Never overwrite hand-written content.
 
 End with a short summary of what the note captured and anything a source could not confirm.

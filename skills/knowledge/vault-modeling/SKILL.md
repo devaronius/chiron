@@ -7,11 +7,11 @@ description: Build and sharpen a project's vault. Use when the user wants to pin
 
 > **Paths.** `aiOS/` sits at the **repo root**, so a command below runs from there. The notes sit in the **vault** — that same root, or the directory named by `vaultDir` in `aiOS/aios.config.json` (`docs/` by default); a path like `vault/…` is relative to it. The scripts resolve their own locations, so any working directory works.
 
-Actively build and sharpen the project wiki as you design. This is the *active* discipline — challenging terms, inventing edge-case scenarios, and writing the glossary and decisions down the moment they crystallise. (Merely *reading* the wiki for vocabulary is not this skill — that's a one-line habit any skill can do. This skill is for when you're changing the Vault, not just consuming it.)
+Actively build and sharpen the project wiki as you design. This is the *active* discipline — challenging terms, inventing edge-case scenarios, and writing the glossary and decisions down the moment they crystallise. (Merely *reading* the wiki for vocabulary is not this skill — that's a one-line habit any skill can do. This skill is for when you're changing the vault, not just consuming it.)
 
 **Where things land** (the source of truth is `vault/`, never `wiki/` — that's compiled output):
 
-- **A domain term / ubiquitous-language concept** → a concept note at `vault/atlas/concepts/<concept>.md`, one note per concept, built from the [concept template](../../../aiOS/templates/concept.template.md). A concept note may define several tightly-related sub-terms via `**bold lead-ins**` and its `aliases:` frontmatter (don't shatter a cohesive concept into one-note-per-tiny-term).
+- **A domain term / ubiquitous-language concept** → a concept note at `vault/atlas/concepts/<concept>.md`, one note per concept, built from the [concept template](../../../aiOS/templates/concept.template.md) (set `kind:` to `domain` or `behaviour`; `vault-health` reports a concept note without one). A concept note may define several tightly-related sub-terms via `**bold lead-ins**` and its `aliases:` frontmatter (don't shatter a cohesive concept into one-note-per-tiny-term).
 - **A decision** → *no separate ADR folder.* If it's durable and about a concept, put a **Decision block** in that concept note. If it's point-in-time and project-scoped, put it in the driving effort note (`vault/efforts/works/<work>.md`). Ask yourself: "is this about a concept, or about an effort?"
 - **A backend API contract** → two paired artifacts: a raw Swagger clipping at `vault/atlas/apis/<name>_api.md` and a compiled entity note at `wiki/entities/<name>-api.md` that indexes it. Follow the [API note runbook](../../../aiOS/runbooks/api-note.runbook.md).
 
@@ -21,7 +21,7 @@ Actively build and sharpen the project wiki as you design. This is the *active* 
 
 `wiki-sync` keys sources by basename, so a concept note's basename must be **unique across the whole vault**. And you can only challenge or extend the glossary if you've actually loaded it. So, before creating a concept note or contradicting a term:
 
-1. Scan `wiki/wiki.catalog.jsonl` — match the term against each row's `id` / `title` / `desc` / `aliases`.
+1. Search the catalog: `python3 aiOS/tools/wiki/wiki-find.py '<term>'` matches the term (a case-insensitive regex) against each row's `id` / `title` / `aliases` / `desc` in `wiki/wiki.catalog.jsonl`.
 2. Grep the source `aliases:` frontmatter (the catalog's aliases may be backfilled lazily, so go to source too):
    ```bash
    grep -rin "aliasyouareabout" vault/atlas/concepts vault/atlas/documents
@@ -42,7 +42,7 @@ When domain relationships are being discussed, stress-test them with specific sc
 ### Cross-reference with code
 When the user states how something works, check whether the code agrees. If you find a contradiction, surface it: "Your code cancels entire Orders, but you just said partial cancellation is possible — which is right?" If it can't be resolved on the spot, record it in the concept note's **open-questions `>` callout** — the code is the final authority.
 
-### Update Vault inline
+### Update the vault inline
 When a term or decision resolves, write it into the right note **right there** — don't batch. Use the [concept template](../../../aiOS/templates/concept.template.md); its required-when-applicable sections ("Not to be confused with", open-questions callout) are the sharpening — don't drop them when they apply. Fill `sources:` (code paths, chat links, URLs) so the compiled wiki stays traceable.
 
 ## Closing a completed effort
@@ -51,7 +51,9 @@ When an `efforts/works/<work>.md` finishes, redistribute its knowledge so the du
 
 1. **Migrate the end-state into the concept/entity notes.** The durable "how it works now" belongs in the `concept`/`entity` note (rewrite the stale parts to the shipped reality); the effort note keeps the *journey* — including the dead-ends and reversals, which are the lessons. Add a durable **Decision block** to the concept for any architectural choice that outlives the effort.
 2. **Mark the effort's status** (e.g. `✅ COMPLETE & verified (<date>)`) at the top and point to the concept/entity note as the source of truth. Keep the superseded sections below, clearly tagged as history — don't delete the reasoning.
-3. **Promote surviving follow-ups to real trackers.** Genuine forward work (deferred phases, pending verification, rollout) belongs in an owning note that outlives the effort — a `project` note like [[mobile_ops]] for standing items, or the concept. Don't leave live work buried in a note you're marking Done. When this means creating or closing open items, follow the [[open_item]] conventions (see the day-note runbook) — don't reinvent the schema here.
+3. **Promote surviving follow-ups to real trackers.** Genuine forward work (deferred phases, pending verification, rollout) belongs in an owning note that outlives the effort — a `project` note for standing items, or the concept. Don't leave live work buried in a note you're marking Done. When this means creating or closing open items, follow the [[open_item]] conventions — that note owns the schema; don't reinvent it here.
+
+Once `vault-health` reports `[INFO] RETIRE` for a shipped effort, distil it into atlas and stub it: [retire-effort.md](retire-effort.md).
 
 ## At the end of the session
-Call the `wiki-sync` skill to compile your new/changed `vault/` sources into `wiki/` and update the catalog.
+Call the `vault-wiki-sync` skill to compile your new/changed `vault/` sources into `wiki/` and update the catalog.

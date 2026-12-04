@@ -55,7 +55,7 @@ ALLOWED = {
 #: reason: the allowlist's own freshness check would otherwise fail the moment a
 #: generator ran, which is the opposite of what it is for.
 GENERATED = {
-    '{vault}open-items.md',
+    '{vault}open-items.local.md',
     '{vault}vault-report.md',
 }
 

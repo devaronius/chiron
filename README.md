@@ -98,6 +98,9 @@ so you keep asking for outcomes rather than naming tools.
 | "go find this out while I'm away" | the `researcher` agent |
 | "grill me on this plan" | `grilling` |
 | "grill me, and write down what we settle" | `grill-with-docs` — type it, see below |
+| "chart what we still have to decide before building this" / "refine this Feature into stories" | `wayfinder` |
+| "write a skill / runbook / map for this" | `writing-for-agents` |
+| "draw the architecture of this as C4" | `c4-diagrams` |
 
 Two wrappers are yours to invoke by name rather than the model's to pick: **`grill-me`** for a
 plain grilling session, **`grill-with-docs`** to also capture what the interview settles as
@@ -150,11 +153,12 @@ is a compiled layer: short, single-purpose, source-traceable notes with a
 |---|---|
 | `vault-lint.py` | Is the vault well-formed? Broken links, orphans, duplicate basenames, frontmatter |
 | `contradiction-check.py` | Where does the vault disagree with itself or the code? |
-| `coverage-gap.py` | What does the vault not document at all — packages, API classes, missing day notes? |
+| `coverage-gap.py` | What does the vault not document at all — packages, API classes, missing calendar notes (per `calendar.cadence`)? |
 | `note-review.py` | Is *this one note* good? |
-| `wiki-sync.py` | Is the compiled wiki stale? (lives in `tools/wiki/`) |
+| `wiki-sync.py` | Is the compiled wiki stale? (lives in `tools/wiki/`, with `wiki-find.py`, which searches the catalog) |
 | `research-capture.py` | Does this new note pass, and where does it belong? |
-| `open-items.py` | Regenerates the ledger, and prints one lane (`--lane`) for a human or a hook |
+| `open-items.py` | Writes the gitignored ledger `open-items.local.md`, prints one lane (`--lane`) for a human or a hook, and claims, charts and dispatches an effort's items (`--claim`, `--frontier`, `--flow`, `--dispatch`) |
+| `research.py`, `finish-research.py` | Publish a researcher's findings note, and finish its branch for the librarian |
 | `verify-claims.py` | Re-measures what a note claims, and fails when a number has moved |
 | `vault-report.py` | Rolls the above into one report for the librarian's sweep |
 
@@ -299,11 +303,12 @@ chiron/
 ├── aiOS/    seeds/    hooks/      # payload — installed into consumer repos
 ├── skills/                         # payload too, filed by category, installed flat
 │   ├── knowledge/                  # the vault skills, and the installer — has a README
+│   ├── aios/                       # wayfinder, writing-for-agents, c4-diagrams — has a README
 │   └── productivity/               # grilling; no vault required
 └── tools/                          # chiron's own machinery — never installed
     ├── chiron-install.py           # install · adopt · upgrade · verify
     ├── chiron-release.py           # version bump + shipped-hash history
-    └── selftest.sh                 # 66 assertions across 7 scenarios
+    └── selftest.sh                 # end-to-end install, upgrade, CONFLICT and IDEMPOTENCE scenarios
 ```
 
 Both plugin entries use `"source": "./"` with `"strict": false`, so each names the skill
@@ -313,7 +318,10 @@ means editing one file — or nothing at all, if the category is already listed.
 
 A category documents itself: [`skills/knowledge/README.md`](skills/knowledge/README.md) covers
 the seven vault skills, which script each owns, why `bootstrap-vault` is the only one not
-installed into a repo, and the checklist for adding another.
+installed into a repo, and the checklist for adding another;
+[`skills/aios/README.md`](skills/aios/README.md) covers the three that need the installed
+aiOS but are not vault skills, and the open-item fields `wayfinder` shares with
+`open-items.py`.
 
 The framework is versioned as **one unit**: `VERSION` covers every payload directory —
 `aiOS/`, `seeds/`, `skills/` and `hooks/`.

@@ -26,25 +26,33 @@ The wiki spec lives in two files, both live. Read them before compiling: the bri
    ```bash
    python3 aiOS/tools/wiki/wiki-sync.py
    ```
-   It prints four buckets and exits `1` if any of NEW/CHANGED/DELETED is non-empty:
+   It prints its buckets and exits `1` if any of NEW/CHANGED/DELETED is non-empty (on the first run, with no manifest yet, it exits `0` and asks for `--update`):
    - `＋ NEW` — source with no manifest entry → needs a new wiki note.
    - `～ CHANGED` — content hash differs from baseline → the listed `affects:` notes may be stale.
    - `－ DELETED` — tracked source gone → the listed notes are orphaned.
    - `• UNCOVERED` — source no wiki note cites → never compiled.
+   - `⚠ LONG` — a wiki note over 8000 characters → split it. A warning, not drift: it never changes the exit code, so the summary can read "in sync" while it lists notes.
    - `✗ NOT RECONCILED` — a CHANGED source whose compiled note has an **older `updated:` than the source**. The note was not re-read. This is the check for the trap below; it fires before you can `--update` past it.
 
    **Read the whole run.** The `NOT RECONCILED` block prints above the summary, so `| tail -2` hides it — which is how it was run past on the day it was written. The count is now repeated in the summary line for exactly that reason, but the block is where the detail is.
-   If it says "Wiki is in sync", stop — there is nothing to do.
+   If it says "Wiki is in sync" and lists no `⚠ LONG`, stop — there is nothing to do.
+
+   A source's hash leaves out its frontmatter `updated:` line, so a date bump on prose that did not move is not a CHANGED source.
 
 2. **Confirm scope.** Summarize the buckets to the user. If DELETED notes will be removed, or many NEW notes will be created, confirm before large or destructive changes.
 
 3. **Reconcile each bucket** using the playbook below. Read each changed/new source in full first — never compile from the catalog `desc` alone.
+   - **An API clipping (`atlas/apis/`) is too large to Read whole.** Read its endpoint tables instead, and copy each method and path verbatim (from the vault root):
+     ```bash
+     grep -nE '^\| (GET|POST|PUT|PATCH|DELETE) \|' vault/atlas/apis/<clipping>.md
+     ```
+     A method compiled from memory is how a paginated list endpoint reached the wiki as `GET` when its clipping says `POST`; `vault-contradiction-check`'s `method` detector now catches that.
 
 4. **Update the catalog.** For every note you add, edit, or remove, update its row in `wiki/wiki.catalog.jsonl` (schema below). One row per note; no orphan rows.
 
 5. **Validate links.** Ensure every `[[wikilink]]` resolves to a real note basename and every relative `Sources:` path resolves:
    ```bash
-   cd docs && grep -rhoE '\[\[[a-zA-Z0-9_-]+' wiki --include='*.md' | sed 's/\[\[//' | sort -u
+   cd <vault root> && grep -rhoE '\[\[[a-zA-Z0-9_-]+' wiki --include='*.md' | sed 's/\[\[//' | sort -u
    ```
    Cross-check against `find wiki -name '*.md' -exec basename {} .md \;`. Fix dangling links.
 
@@ -71,7 +79,7 @@ The wiki spec lives in two files, both live. Read them before compiling: the bri
 Two vault areas are explicitly in scope (don't leave them uncovered):
 
 - **`efforts/projects/` → `wiki/projects`** — compile each project to a `project` note (scope, status, deadlines).
-- **`calendar/days/`, `calendar/briefings/` and `calendar/sprints/`** — do **not** create per-day or per-period wiki notes; the wiki isn't interested in the calendar entry itself. **Mine** each one for documentation-worthy content — **issues reported, deadlines defined, and chat topics/decisions** — and fold it into the relevant concept / entity / project note, adding the entry's basename (e.g. `2026-06-25` for a day, `2026-W26` for a week) to that note's `sources[]` so it reads as covered. An entry with nothing doc-worthy produces no wiki change (it may stay uncovered). Week notes are treated exactly like day notes here — a week note is a synthesized summary of its days, so when one supersedes the days it was merged from, cite the week basename in `sources[]` and retire the now-deleted day basenames via the DELETED bucket.
+- **`calendar/days/`, `calendar/briefings/` and `calendar/sprints/`** — do **not** create per-day or per-period wiki notes; the wiki isn't interested in the calendar entry itself. **Mine** each one for documentation-worthy content — **issues reported, deadlines defined, and chat topics/decisions** — and fold it into the relevant concept / entity / project note, adding the entry's basename (e.g. `2026-06-25` for a day) to that note's `sources[]` so it reads as covered. An entry with nothing doc-worthy produces no wiki change (it may stay uncovered). Where day notes are optional scratch (`days` not in `calendar.cadence`), cite the commit, PR, ticket, effort or sprint note the content came from instead of the day: the citation breaks when the day is deleted. `vault-health`'s `[DAY-CITE]` checks only `vault/` notes, so nothing flags a wiki note that cites a day: this rule is yours to keep.
 
 ## Per-bucket playbook
 
@@ -89,6 +97,14 @@ Two vault areas are explicitly in scope (don't leave them uncovered):
 ### DELETED — retire orphaned notes
 - The report lists the orphaned notes. Confirm with the user, then remove those note files and their catalog rows.
 - Grep for inbound `[[links]]` to the removed notes and fix or remove them so no dangling links remain.
+
+### LONG — split the note
+An agent answering one question reads the note whole, so a long note is paid for on every lookup. Split it in the same pass:
+- **The core stays under the old id**: the definition and the rules a reader needs to act. Every inbound `[[link]]` keeps landing there.
+- **Each other `##` section becomes its own note** (one subject each), or moves into an existing note that is not itself on the `⚠ LONG` list. Move the text verbatim; a split adds no claim.
+- **Each new note's `sources` are the sources that carry its claims** — a subset of the old note's. Grep the sources for each section's key terms to find which.
+- The old note ends with a `## Split out` list linking each new note; add each new note to `related`, the catalog and its topic hub, and narrow the old row's `desc` to what stayed.
+- Re-run `wiki-sync.py`: the note must be off the `⚠ LONG` list, and the link check in step 5 clean.
 
 ### Discrepancies
 - If a source contradicts another source or the project's own instruction file, **do not silently pick one** — flag it inline in the note (a `>` callout) and add it to the "Cross-source discrepancies" list in `wiki/index.md`. The code is the final authority.
@@ -138,6 +154,6 @@ The `aliases[]` field carries the alternate names/spellings of the note's subjec
 ## Guardrails
 
 - Touch only `wiki/**` (notes + catalog) and the manifest via `--update`. Never edit files under `vault/**`.
-- Keep notes short and single-purpose — if a note grows long or covers two ideas, split it.
+- Keep notes short and single-purpose — if a note grows long or covers two ideas, split it (the `LONG` playbook above).
 - Don't run `--update` until the wiki actually reflects the sources; the baseline is "this is compiled", not "I saw the change".
 - `--update` refuses while a NEW source is cited by no wiki note or a source is NOT RECONCILED. Coverage comes only from the catalog's `sources[]`, so a new wiki page needs its catalog row. Pass `--force` only when leaving a source uncovered is deliberate (a calendar entry with nothing doc-worthy), and say so in your report.
