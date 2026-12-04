@@ -820,5 +820,70 @@ grep -q "is not a readable JSON object" <<<"$(inst --target "$T29" --plan 2>&1)"
   && ok "an unreadable config is said, not skipped silently" \
   || bad "an unreadable config is said, not skipped silently"
 
+# ── 18. a conflict new to the manifest ───────────────────────
+head1 "18. a CONFLICT new to the manifest records no hash, and a stale hash heals"
+# The GCMS case (#22): the consumer wrote a file before chiron shipped one at that path. The
+# upgrade that ships it finds it CONFLICT, and the manifest has no record of it yet. Its
+# on-disk hash is the consumer's edit; recorded, the next upstream change reads it as
+# "unchanged since install" and overwrites it.
+FIX="$WORK/chiron-conflict-new"
+mkdir -p "$FIX"
+( cd "$CHIRON" && tar cf - --exclude=./.git --exclude=./.git/* . ) | ( cd "$FIX" && tar xf - )
+python3 "$FIX/tools/chiron-release.py" --seed checkout --from "$CHIRON" >/dev/null \
+  || bad "fixture could not record this checkout's hashes"
+NEWF=aiOS/templates/client-note.template.md
+printf '# shipped in %s\n' "$NEXT" > "$FIX/$NEWF"
+printf '# Changelog\n\n## [%s] — selftest fixture\n' "$NEXT" > "$FIX/CHANGELOG.md"
+python3 "$FIX/tools/chiron-release.py" --set "$NEXT" >/dev/null || bad "fixture release failed"
+FX () { python3 "$FIX/tools/chiron-install.py" "$@"; }
+mrec () {  # mrec <tree> <dest> <field>: a manifest entry's field, or "-" when absent
+  python3 -c "import json,sys;e=json.load(open(sys.argv[1]+'/aiOS/.chiron-install.json'))['files'].get(sys.argv[2]);print('-' if e is None else e.get(sys.argv[3],'-'))" "$@"
+}
+
+T30=$(new_repo conflict-new)
+inst --target "$T30" --apply --project-name "Own" >/dev/null
+printf '# ours, written before chiron shipped one\n' > "$T30/$NEWF"
+mine=$(shasum < "$T30/$NEWF")
+check "fixture: the file is new to the manifest" "$(mrec "$T30" "$NEWF" src)" "-"
+out=$(FX --target "$T30" --plan 2>&1)
+check "the consumer's own file → CONFLICT" "$(sect "$out" CONFLICT "$NEWF")" "1"
+FX --target "$T30" --apply >/dev/null 2>&1
+check "the conflict is recorded"          "$(mrec "$T30" "$NEWF" src)"    "$NEWF"
+check "…without the edited file's hash"   "$(mrec "$T30" "$NEWF" sha256)" "-"
+
+printf '# shipped in %s, changed\n' "$NEXT2" > "$FIX/$NEWF"
+printf '# Changelog\n\n## [%s] — selftest fixture\n' "$NEXT2" > "$FIX/CHANGELOG.md"
+python3 "$FIX/tools/chiron-release.py" --set "$NEXT2" >/dev/null
+out=$(FX --target "$T30" --plan 2>&1)
+check "upstream changes it: still CONFLICT, never UPDATE" \
+  "$(sect "$out" CONFLICT "$NEWF")$(sect "$out" UPDATE "$NEWF")" "10"
+FX --target "$T30" --apply >/dev/null 2>&1
+check "the local edit survives the upgrade" "$(shasum < "$T30/$NEWF")" "$mine"
+before=$(snap "$T30")
+FX --target "$T30" --apply >/dev/null 2>&1
+check "a second apply changes no file"      "$(snap "$T30")" "$before"
+check "…and still records no hash"          "$(mrec "$T30" "$NEWF" sha256)" "-"
+
+# A file byte-identical to the payload whose recorded hash is stale — GCMS had two, and a
+# conflict resolved by taking upstream is the same case with no hash at all. Left as they
+# are, the next upstream change reads "edited since install": CONFLICT for good.
+STALE=aiOS/tools/vault/research-capture.py
+python3 - "$T30/aiOS/.chiron-install.json" "$STALE" <<'PY3'
+import json, sys
+p, k = sys.argv[1:]; m = json.load(open(p))
+m["files"][k]["sha256"] = "0" * 64
+json.dump(m, open(p, "w"), indent=2)
+PY3
+cp "$FIX/$NEWF" "$T30/$NEWF"                   # the conflict, resolved to upstream's
+FX --target "$T30" --apply >/dev/null 2>&1
+check "a stale hash is replaced by the payload's" \
+  "$(mrec "$T30" "$STALE" sha256)" "$(shasum -a 256 < "$T30/$STALE" | cut -d' ' -f1)"
+check "a resolved conflict gets the payload's hash" \
+  "$(mrec "$T30" "$NEWF" sha256)" "$(shasum -a 256 < "$FIX/$NEWF" | cut -d' ' -f1)"
+out=$(FX --target "$T30" --apply 2>&1); rc=$?
+grep -q "Nothing to do" <<<"$out" && ok "healed: a second apply has nothing to do" \
+                                  || bad "healed: a second apply has nothing to do"
+check "healed: and exits 0" "$rc" "0"
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
