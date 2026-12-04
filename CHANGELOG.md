@@ -157,6 +157,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   record. Run `--plan` before your next `--apply`: an edited file listed under UPDATE as
   "unchanged since install" carries one. Delete that entry's `sha256` from
   `aiOS/.chiron-install.json`, and the plan reports it as CONFLICT instead.
+- **The inspector's `tree` verb hands it a worktree command its own hook allows** (#21).
+  `pr.py tree` on a mismatched head printed `git worktree add <scratchpad>/wt <ref>`, which
+  the 3.1.0 `inspector-scope.py` refuses for lacking `--detach` — so the inspector was
+  refused the command its client told it to run. Both adapters (GitHub and Azure DevOps)
+  now print `git worktree add --detach …`, and a test feeds each hint through the hook's
+  real decision function, so the client and the hook cannot drift apart again.
 - `grill-with-docs` named a `domain-modeling` skill, renamed in 2.0.0 (to `ideaverse-modeling`,
   since `vault-modeling`), so
   it always fell back to a plain grilling session.
@@ -197,8 +203,6 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   and the ledger run's claim sweep read lanes as `assignees.self`, so a colleague's own items
   route as "a colleague's" and their claim is dropped by the next ledger run. `wayfinder`
   says so.
-- **The inspector's `tree` hint still lacks `--detach`** (#21), so the scope hook refuses
-  the command as printed; the runbook tells the inspector to add it.
 - **`note-review`'s process-voice check and the research template still assume a team
   audience called `mobile`** — a MobileCarrier value that came in with #25. A project whose
   own audience is called something else sees every note of its own flagged as outside-facing.
