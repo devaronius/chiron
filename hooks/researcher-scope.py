@@ -530,6 +530,10 @@ def _curl_target(url: str) -> bool:
         except ValueError:
             return None
         return split.scheme.lower(), (split.hostname or ''), port, split.path or '/'
+    if set(url) & set('{}[]'):
+        # curl expands `{a,b}` and `[1-3]` in a URL after the hook has read it, so a glob can
+        # build a `..` segment (`/v1/{x,..}/admin`) the dot check never saw (#39 QA).
+        return False
     if '://' not in url:
         # Without a scheme curl guesses one from the host's first label — `ftp.` is FTP on
         # port 21, `dict.`, `ldap.`, `imap.` likewise — so the hook cannot know the port.

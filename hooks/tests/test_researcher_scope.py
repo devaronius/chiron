@@ -363,6 +363,15 @@ class TestCurl(ScopeCase):
                 with self.subTest(url=url):
                     self.assertIn('limited to', self.assertRefused(f'curl -s {url}'))
 
+    def test_a_glob_cannot_build_a_path_after_the_check(self):
+        # curl expands these after the hook read the URL: `{x,..}` requests /admin.
+        with mock.patch.object(scope, 'CURL_HOSTS', ('https://api.example.test/v1/',)):
+            for url in ('/v1/{x,..}/admin', '/v1/[.-.][.-.]/admin', '/v1/{.}{.}/admin',
+                        '/v1/item[1-3]'):
+                with self.subTest(url=url):
+                    self.assertIn('limited to', self.assertRefused(
+                        f"curl -s 'https://api.example.test{url}'"))
+
     def test_a_bare_host_name_allows_only_its_default_ports(self):
         with mock.patch.object(scope, 'CURL_HOSTS', ('good.example.test',)):
             for url in ('http://good.example.test:22/', 'https://good.example.test:6379/',

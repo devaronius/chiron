@@ -105,7 +105,7 @@ Where the knowledge lives decides how you look:
   curl <url> -sS -D - -o /dev/null -H 'If-None-Match: "<etag>"'     # conditional
   ```
 
-  Reads only: no `-X POST`, no `-d`, no `-T`. The hook allows the options above and a few more that read (`-I`, `-i`, `-f`, `-m`, `-A`, `-e`, `-r`); `-w` prints `%{…}` variables only, `-H` takes a header, not `@file`, and `-L` is refused (a redirect names a host the hook never saw — report the `location:` header instead). Every URL is spelled with its scheme (`https://…`) and must be on a configured host: same scheme, host and port, under its path, with no `.` or `..` segment. A bare host name in `curlHosts` allows http and https on their default ports. Report the header block verbatim and the byte count as a number — that *is* the finding, and a summary of it is worthless.
+  Reads only: no `-X POST`, no `-d`, no `-T`. The hook allows the options above and a few more that read (`-I`, `-i`, `-f`, `-m`, `-A`, `-e`, `-r`); `-w` prints `%{…}` variables only, `-H` takes a header, not `@file`, and `-L` is refused (a redirect names a host the hook never saw — report the `location:` header instead). Every URL is spelled with its scheme (`https://…`) and must be on a configured host: same scheme, host and port, under its path, with no `.` or `..` segment and no `{…}` or `[…]` (curl expands those into URLs the hook never saw). A bare host name in `curlHosts` allows http and https on their default ports. Report the header block verbatim and the byte count as a number — that *is* the finding, and a summary of it is worthless.
 
 Record the evidence as you go, in the shape rule 5 demands. You are building a note, not a memory.
 
