@@ -369,14 +369,29 @@ class TestCurl(ScopeCase):
                         'good.example.test:22', 'https://good.example.test:80/'):
                 with self.subTest(url=url):
                     self.assertRefused(f'curl -s {url}')
-            for url in ('http://good.example.test:80/', 'https://good.example.test:443/x',
-                        'good.example.test/x'):
+            for url in ('http://good.example.test:80/', 'https://good.example.test:443/x'):
                 with self.subTest(url=url):
                     self.assertAllowed(f'curl -s {url}')
         with mock.patch.object(scope, 'CURL_HOSTS', ('good.example.test:8080/api',)):
             self.assertAllowed('curl -s http://good.example.test:8080/api/x')
             self.assertRefused('curl -s http://good.example.test/api/x')
             self.assertRefused('curl -s http://good.example.test:8080/other')
+
+    def test_a_url_carries_its_scheme(self):
+        # Without one, curl guesses the protocol from the host's first label: `ftp.` is FTP
+        # on port 21, `dict.` DICT on 2628 — a port the hook never judged (#39 QA).
+        with mock.patch.object(scope, 'CURL_HOSTS', ('ftp.example.test',
+                                                     'http://dict.example.test/')):
+            for url in ('ftp.example.test/x', 'dict.example.test/x', 'ftp.example.test:80/x'):
+                with self.subTest(url=url):
+                    self.assertIn('scheme', self.assertRefused(f'curl -s {url}'))
+            self.assertAllowed('curl -s http://ftp.example.test/x')
+
+    def test_a_redirect_is_never_followed(self):
+        # The response names the next host, which the hook never sees.
+        for flag in ('-L', '-sL', '--location', '--location-trusted'):
+            with self.subTest(flag=flag):
+                self.assertRefused(f'curl {flag} https://dev.example.test/api')
 
     def test_with_no_host_configured_curl_is_refused_entirely(self):
         with mock.patch.object(scope, 'CURL_HOSTS', ()):

@@ -177,7 +177,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `curl -w` prints `%{…}` variables only (`%output{file}` writes any file since curl 8.3);
   `gzip` writes to stdout only; `research-capture.py` and the configured scripts must be
   this repository's own copies, not a file of that name in the scratchpad; a `curl` URL
-  must be on a configured host by scheme, host, port and path, with no dot segment,
+  must carry its scheme and be on a configured host by scheme, host, port and path, with
+  no dot segment,
   where the old check was a substring of the whole line (a bare host name allows http and
   https on their default ports); and a crash refuses the call instead of letting it run.
   `file` is off the list, as it is for the inspector (`file -C` writes).
@@ -219,6 +220,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **The researcher hook refuses shapes it used to wave through** (#19): `;`, `||`, a
   lone `&`, a leading `NAME=value`, `$` or a backtick inside double quotes, an unquoted
   `?`, `*`, `[` or brace (quote a URL with a query string), `curl -w` beyond `%{…}`,
+  `curl -L`, a URL without its scheme,
   `gzip <file>` without `-c`, `file`, and any redirect outside the note and the scratchpad.
   A dispatch prompt or project runbook that relies on one needs rewording. A local edit
   of `.claude/hooks/researcher-scope.py` is CONFLICT.

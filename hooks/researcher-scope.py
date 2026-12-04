@@ -105,9 +105,10 @@ SCRIPTS = ('aiOS/tools/vault/research-capture.py', *_names(_AGENTS.get('scripts'
 CURL_HOSTS = _names(_AGENTS.get('curlHosts'))
 #: The options a probe reads with (runbook step 2: headers, bytes, a conditional
 #: request). Every other option is refused — `-X`, `-d`, `-T`, `-F` send, `-K` reads a
-#: config of options, `--next` starts a second request the host check never saw.
-CURL_FLAGS_SHORT = set('sSLIifv')
-CURL_FLAGS_LONG = {'--silent', '--show-error', '--location', '--head', '--include',
+#: config of options, `--next` starts a second request the host check never saw, and
+#: `-L` follows a redirect to whatever host the response names.
+CURL_FLAGS_SHORT = set('sSIifv')
+CURL_FLAGS_LONG = {'--silent', '--show-error', '--head', '--include',
                    '--fail', '--verbose', '--compressed', '--http1.1', '--http2'}
 #: Options that take a value: the next word, or (short ones) the rest of the word.
 CURL_VALUES_SHORT = set('HmAwDoer')
@@ -529,6 +530,10 @@ def _curl_target(url: str) -> bool:
         except ValueError:
             return None
         return split.scheme.lower(), (split.hostname or ''), port, split.path or '/'
+    if '://' not in url:
+        # Without a scheme curl guesses one from the host's first label — `ftp.` is FTP on
+        # port 21, `dict.`, `ldap.`, `imap.` likewise — so the hook cannot know the port.
+        return False
     got = parts(url)
     if got is None or not got[1]:
         return False
@@ -560,7 +565,7 @@ def refuse_curl(words: list[str], cwd: pathlib.Path) -> str | None:
     if not CURL_HOSTS:
         return ('curl is refused — no `agents.researcher.curlHosts` is configured, so this '
                 'vault grants no probe target')
-    readonly = ('curl is read-only here: the reading options are -sS, -L, -I, -i, -f, -v, '
+    readonly = ('curl is read-only here: the reading options are -sS, -I, -i, -f, -v, '
                 '-H, -m, -A, -w, -D, -o, -e, -r and their long names, and `{}` is not one '
                 'of them — -X, -d, -T, -F, -K and --next send or reach further.')
     urls, files, values, pending = [], [], [], None
@@ -611,7 +616,8 @@ def refuse_curl(words: list[str], cwd: pathlib.Path) -> str | None:
         return 'curl needs a URL'
     for url in urls:
         if not _curl_target(url):
-            return f'curl is limited to {", ".join(CURL_HOSTS)}; `{url}` is not under one'
+            return (f'curl is limited to {", ".join(CURL_HOSTS)}, each URL spelled with its '
+                    f'scheme (`https://…`); `{url}` is not under one')
     for target in files:
         if target in ('-', '/dev/null'):
             continue
