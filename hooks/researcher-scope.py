@@ -616,6 +616,10 @@ def refuse_curl(words: list[str], cwd: pathlib.Path) -> str | None:
                     'from one the hook never sees')
         if option in ('-H', '--header') and value.startswith('@'):
             return '`-H @file` sends a local file to the host; spell the header out'
+        if option in ('-H', '--header') and value.split(':', 1)[0].strip().lower() in (
+                'host', 'x-forwarded-host', ''):
+            # A virtual host behind the configured address is another site.
+            return '`-H` may not set the host (`Host:`, `X-Forwarded-Host:`, `:authority`)'
     if not urls:
         return 'curl needs a URL'
     for url in urls:

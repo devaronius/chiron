@@ -351,6 +351,10 @@ class TestCurl(ScopeCase):
     def test_a_header_is_spelled_out_never_read_from_a_file(self):
         self.assertRefused('curl -s https://dev.example.test/api -H @/etc/hosts')
         self.assertAllowed("curl -s https://dev.example.test/api -H 'Accept: */*'")
+        for header in ('Host: other.internal', 'host:other', 'X-Forwarded-Host: x',
+                       ':authority: x'):
+            with self.subTest(header=header):
+                self.assertRefused(f"curl -s https://dev.example.test/api -H '{header}'")
 
     def test_a_url_stays_under_the_configured_path(self):
         with mock.patch.object(scope, 'CURL_HOSTS', ('https://api.example.test/v1/',)):
