@@ -370,4 +370,5 @@ is reported BLOCKED and `--apply` refuses to write anything at all until they ar
 
 ## License
 
-Apache-2.0.
+Apache-2.0. `skills/aios/writing-for-agents/` carries its own MIT `LICENSE`: it is ported
+from Matt Pocock's skill of the same name.
