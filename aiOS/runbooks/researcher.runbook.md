@@ -64,7 +64,9 @@ These bind every run. If a step below seems to require breaking one, stop and re
 
 > **Rules 3 and 4 are enforced by the harness, not by your compliance.** In Claude Code that is `.claude/hooks/researcher-scope.py`, a `PreToolUse` hook that refuses an out-of-scope `Bash` or `Write` before it runs. It exists because the first live run of this pattern reached the remote correctly while `git push` sat one call away the whole time — a constitution is documentation, and this needed a boundary.
 >
-> The practical consequence: **`python3` may only launch the scripts named in `agents.researcher.scripts`, plus `research-capture.py`** — no `-c`, no heredocs, no modules. Compute with `jq`, `wc`, `shasum`, `sort`, `uniq`. A probe with `curl` reaches only the hosts in `agents.researcher.curlHosts`, and is refused outright when none is configured. If something you genuinely need is refused, **stop and report it**; do not route around it.
+> The practical consequence: **`python3` may only launch the scripts named in `agents.researcher.scripts`, plus `research-capture.py`** — this repository's own copies, no `-c`, no heredocs, no modules. Compute with `jq`, `wc`, `shasum`, `sort`, `uniq`. A probe with `curl` reaches only the hosts in `agents.researcher.curlHosts`, and is refused outright when none is configured. If something you genuinely need is refused, **stop and report it**; do not route around it.
+>
+> **One plain command per call.** The hook reads a command as the shell will and accepts plain words joined by `&&` or `|`: no `;`, `||`, newlines, `$…`, backticks, unquoted globs or braces, and no leading `NAME=value`. Quote a pattern or a URL that carries `?`, `&`, `*` or `[`. A `>` redirect, and the file `curl -o` or `-D` writes, must land in your note or a scratchpad. `find`, `sort`, `uniq`, `grep` and `rg` take only options that read, and `gzip` only writes to stdout (`gzip -c <file> | wc -c`).
 >
 > On a harness with no such mechanism, these two rules are back to being promises — worth knowing before you delegate to one.
 5. **Quotes and paths, never précis.** The session that reads your note cannot come back to you for detail. Every claim carries the file path and line, the quoted response body, the actual header — not your summary of it. A brief that says "the endpoint returns compressed content" is worthless; one that says `content-encoding: gzip` on `GET /v1/all-by-language/2`, 47 KB → 9 KB, is the finding.
@@ -103,7 +105,7 @@ Where the knowledge lives decides how you look:
   curl <url> -sS -D - -o /dev/null -H 'If-None-Match: "<etag>"'     # conditional
   ```
 
-  Reads only: no `-X POST`, no `-d`, no `-T`. Report the header block verbatim and the byte count as a number — that *is* the finding, and a summary of it is worthless.
+  Reads only: no `-X POST`, no `-d`, no `-T`. The hook allows the options above and a few more that read (`-L`, `-I`, `-i`, `-f`, `-m`, `-A`, `-e`, `-r`), and every URL must be on a configured host — same scheme, host and port. Report the header block verbatim and the byte count as a number — that *is* the finding, and a summary of it is worthless.
 
 Record the evidence as you go, in the shape rule 5 demands. You are building a note, not a memory.
 
