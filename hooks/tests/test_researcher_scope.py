@@ -10,6 +10,7 @@ the only thing the harness acts on.
 """
 from __future__ import annotations
 
+import ast
 import io
 import pathlib
 import tempfile
@@ -17,7 +18,7 @@ import unittest
 from contextlib import redirect_stderr
 from unittest import mock
 
-from _harness import REPO_ROOT, scope
+from _harness import HOOKS_DIR, REPO_ROOT, scope
 
 
 class ScopeCase(unittest.TestCase):
@@ -30,25 +31,183 @@ class ScopeCase(unittest.TestCase):
         self.assertIsNone(scope.refuse_bash(command), f'expected allowed: {command!r}')
 
 
-class TestSegments(ScopeCase):
-    def test_splits_on_every_separator_that_starts_a_new_program(self):
-        self.assertEqual(scope.segments('ls; grep x && wc -l || true | sort'),
-                         ['ls', 'grep x', 'wc -l', 'true', 'sort'])
+#: What `researcher-scope.py` copies from `inspector-scope.py`, between its `shared with
+#: inspector-scope.py` markers.
+SHARED = ('HEAD_REFUSED_OPTIONS', 'SED_PRINT', 'ENV_ASSIGN', 'ALLOWED_OPERATORS', 'OPERATORS',
+          'EXPANSION_CHARS', '_Reject', '_lex', '_harmless_redirect', '_file_redirect',
+          'commands_joins_and_writes', '_resolve', '_land', '_abbreviates', 'FIND_VALUES',
+          'FIND_TESTS', 'SORT_SHORT', 'SORT_LONG', 'UNIQ_VALUES', 'UNIQ_SHORT', 'UNIQ_LONG',
+          'GREP_SHORT', 'GREP_VALUES', 'GREP_LONG', 'RG_SHORT', 'RG_VALUES', 'RG_LONG',
+          'OPTION_LISTS', '_unlisted_option', '_unlisted_find_predicate', 'refuse_head')
+
+
+def top_level_sources(filename: str) -> dict[str, str]:
+    """Each top-level function, class and assignment of a hook, by name, as written."""
+    text = (HOOKS_DIR / filename).read_text(encoding='utf-8')
+    out = {}
+    for node in ast.parse(text).body:
+        name = getattr(node, 'name', None)
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            name = node.targets[0].id
+        if name:
+            out[name] = ast.get_source_segment(text, node)
+    return out
+
+
+class TestTheReaderIsTheInspectors(unittest.TestCase):
+    """The researcher reads a command with the inspector's reader, copied (#19).
+
+    A copy, not an import, so each hook stands alone and a crash still refuses. This
+    test is what keeps it a copy: a fix to one reader that misses the other fails here.
+    """
+
+    def test_every_shared_definition_matches_the_inspectors_word_for_word(self):
+        mine = top_level_sources('researcher-scope.py')
+        theirs = top_level_sources('inspector-scope.py')
+        for name in SHARED:
+            with self.subTest(name=name):
+                self.assertIn(name, theirs, 'gone from inspector-scope.py: drop it here too')
+                self.assertEqual(mine.get(name), theirs[name],
+                                 f'{name} differs from inspector-scope.py — change both')
+
+
+class TestTheShellReadsWhatTheHookRead(ScopeCase):
+    """The shapes `test_inspector_scope.TestTheShellReadsWhatTheHookRead` pins, refused
+    here too: under the old splitter each was a command the shell ran differently from
+    the one the hook judged (#15, #19)."""
+
+    def test_a_leading_assignment_is_refused_not_skipped(self):
+        for command in ("GIT_EXTERNAL_DIFF='rm -rf x #' grep x f", 'FOO=1 BAR=2 grep x',
+                        'PYTHONPATH=/tmp/x python3 aiOS/tools/vault/research-capture.py'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+
+    def test_an_escaped_quote_or_a_comment_cannot_hide_a_command(self):
+        for command in ("echo \\' ; git push \\'", "echo x #'\ngit push\n#'",
+                        'echo x #" && git push', 'echo a#b && git push'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+        self.assertAllowed("echo '#not a comment'")
+
+    def test_only_and_and_pipe_join_commands(self):
+        for command in ('ls ; ls', 'true || ls', 'ls & ls', '( ls )', 'cat <(ls)',
+                        'echo x > notes.md', 'cat a >> b', 'ls &> out.txt',
+                        'echo $(git push)', 'echo `git push`', 'cat $HOME/x',
+                        "cat <<'EOF'\ngit push\nEOF", "python3 <<'EOF'\nx\nEOF"):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+        self.assertAllowed('ls 2>&1 | tail -20')
+        self.assertAllowed('grep -rn x docs >/dev/null 2>&1')
+
+    def test_braces_and_globs_cannot_make_words_after_the_check(self):
+        for command in ('ls {"-la",.}', 'cat {a,b}', 'ls *', 'cat [a]'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+        self.assertAllowed("find . -name '*.md' | wc -l")
+        self.assertAllowed("grep -rn 'a.*b' docs")
 
     def test_a_pipe_inside_quotes_is_an_argument_not_a_pipeline(self):
         # This exact case refused a legitimate command on the hook's first live run.
-        self.assertEqual(scope.segments("jq '.[] | .key' file.json"),
-                         ["jq '.[] | .key' file.json"])
+        self.assertAllowed("jq '.[] | .key' file.json")
 
-    def test_leading_environment_assignments_are_not_the_command(self):
-        self.assertEqual(scope.segments('FOO=1 BAR=2 grep x'), ['grep x'])
 
-    def test_command_substitution_is_neutralised_so_it_cannot_smuggle_a_head(self):
-        self.assertNotIn('$(', ' '.join(scope.segments('echo $(git push)')))
-        self.assertNotIn('`', ' '.join(scope.segments('echo `git push`')))
+class TestRoundOneOfReview(ScopeCase):
+    """The shapes `test_inspector_scope.TestRoundOneOfReview` pins (#16)."""
 
-    def test_a_heredoc_body_is_not_parsed_as_code(self):
-        self.assertEqual(scope.segments("cat <<'EOF'\ngit push\nEOF"), ['cat'])
+    def test_cd_inside_a_pipe_is_refused_because_it_moves_nothing(self):
+        for command in ('cd /tmp | ls', 'cd /tmp && cd /var | ls', 'ls | cd /tmp'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+
+    def test_a_digit_before_a_redirect_belongs_to_the_word(self):
+        self.assertAllowed('ls c16>/dev/null')
+        for command in ('ls 2>&1', 'ls >/dev/null', 'ls 2>/dev/null', 'ls &>/dev/null'):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+        self.assertRefused('ls >/dev/nullX')
+
+    def test_sort_and_uniq_never_write(self):
+        for command in ('sort -o README.md x', 'sort -no README.md x', 'sort -nT /tmp x',
+                        'uniq in out', 'uniq - README.md', 'uniq -c - README.md'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+        for command in ('sort -n x', 'sort -k2 -t , x', 'uniq -c', 'sort | uniq -c'):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+
+class TestRoundTwoOfReview(ScopeCase):
+    """The shapes `test_inspector_scope.TestRoundTwoOfReview` pins (#16)."""
+
+    def test_the_lexer_reads_escapes_and_fds_as_the_shell_does(self):
+        self.assertEqual(scope._lex('printf x w\\ 2>&1'),
+                         [('word', 'printf'), ('word', 'x'), ('word', 'w 2'),
+                          ('op', '>&'), ('word', '1')])
+        self.assertEqual(scope._lex("echo 'a b>&1 '"),
+                         [('word', 'echo'), ('word', 'a b>&1 ')])
+
+    def test_a_line_continuation_cannot_rebuild_a_word(self):
+        # The shell deletes a backslash-newline pair, quoted or not.
+        for command in ("gr\\\nep x f", 'cu\\\nrl https://example.com/', "echo 'a\nb'"):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+
+
+class TestReadOnlyHeadsStayReadOnly(ScopeCase):
+    """Under the splitter only the head was judged, so a read-only head ran whatever its
+    options told it to (#19)."""
+
+    def test_options_that_run_a_program_delete_or_write_are_refused(self):
+        for command in ('find . -name x -exec touch y ";"', 'find . -delete',
+                        'find . -fprint x', 'rg --pre ./x.sh pattern', 'grep --filter=sh x f',
+                        'sort --compress-program=sh x', 'printf -v HOME /tmp/x',
+                        'file -C -m x'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+
+    def test_the_reading_forms_still_pass(self):
+        for command in ("grep -rn --include='*.py' foo aiOS", "rg -n -g '*.md' foo docs",
+                        "find docs -type f -name '*.md'", 'sort -u -k2 f', 'uniq -c f',
+                        "printf '%s\\n' a"):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    def test_gzip_writes_to_stdout_only(self):
+        # Bare, gzip replaces the file with its .gz — a write outside the vault.
+        for command in ('gzip f', 'gzip -d f.gz', 'gzip -r docs', 'gzip -S .x -c f',
+                        'gzip --suffix=.x -c f'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+        for command in ('gzip -c f | wc -c', 'gzip -9c f | wc -c', 'cat f | gzip | wc -c',
+                        'gzip -l f.gz', 'gzip -dc f.gz | head'):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    def test_cd_goes_only_where_the_hook_can_follow(self):
+        for command in ('cd -P docs && ls', 'cd nowhere && ls', 'cd && ls', 'cd a b'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertAllowed(f'cd {directory} && ls')
+
+
+class TestRedirects(ScopeCase):
+    """A `>` is a write, so the Write rule judges its target — in the directory the
+    command runs in. The splitter never looked at one (#19)."""
+
+    def test_a_redirect_outside_the_vault_and_scratchpad_is_refused(self):
+        for command in ('echo x > README.md', 'echo x >> lib/main.dart', 'ls > /etc/x',
+                        'echo x >| .claude/settings.json'):
+            with self.subTest(command=command):
+                self.assertIn('write rule', self.assertRefused(command))
+
+    def test_a_redirect_into_the_scratchpad_or_the_vault_is_allowed(self):
+        self.assertAllowed('ls > /tmp/session/scratchpad/listing.txt')
+        self.assertAllowed('echo x > docs/vault/atlas/concepts/x.md')
+
+    def test_a_redirect_is_judged_where_cd_left_the_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertRefused(f'cd {directory} && echo x > docs/vault/x.md')
 
 
 class TestBashAllowlist(ScopeCase):
@@ -79,7 +238,22 @@ class TestInterpreters(ScopeCase):
         self.assertAllowed('python3 aiOS/tools/vault/research-capture.py check note.md')
 
     def test_an_absolute_path_to_the_same_script_is_allowed(self):
-        self.assertAllowed('python3 /repo/aiOS/tools/vault/research-capture.py check n.md')
+        self.assertAllowed(
+            f'python3 {REPO_ROOT}/aiOS/tools/vault/research-capture.py check n.md')
+
+    def test_a_script_of_that_name_anywhere_else_is_refused(self):
+        # The Researcher writes in its scratchpad, so a `research-capture.py` there is one
+        # it could have written; the old pattern matched any path ending in the name.
+        for command in ('python3 /tmp/s/scratchpad/aiOS/tools/vault/research-capture.py c',
+                        'python3 docs/vault/aiOS/tools/vault/research-capture.py check n'):
+            with self.subTest(command=command):
+                self.assertIn('may only launch', self.assertRefused(command))
+
+    def test_a_configured_script_is_allowed(self):
+        with mock.patch.object(scope, 'SCRIPTS', (*scope.SCRIPTS,
+                                                  'aiOS/tools/vault/research.py')):
+            self.assertAllowed('python3 aiOS/tools/vault/research.py show --item 1a2b3c4d')
+        self.assertRefused('python3 aiOS/tools/vault/research.py show --item 1a2b3c4d')
 
     def test_inline_python_is_refused_because_it_reopens_everything(self):
         self.assertIn('may only launch', self.assertRefused('python3 -c "import os"'))
@@ -89,7 +263,8 @@ class TestInterpreters(ScopeCase):
         self.assertRefused('python3 scripts/whatever.py')
 
     def test_heredocs_are_refused_outright(self):
-        self.assertIn('smuggle an interpreter', self.assertRefused("python3 <<'EOF'\nx\nEOF"))
+        self.assertRefused("python3 <<'EOF'\nx\nEOF")
+        self.assertRefused('python3 <<< "import os"')
 
 
 class TestCurl(ScopeCase):
@@ -120,6 +295,116 @@ class TestCurl(ScopeCase):
                 reason = self.assertRefused(
                     f'curl {flag} https://staging.example.test/api')
                 self.assertIn('read-only', reason)
+
+    def test_the_runbooks_three_probes_pass(self):
+        url = 'https://dev.example.test/v1/all-by-language/2'
+        for command in (f'curl {url} -sS -D - -o /dev/null',
+                        f"curl {url} -sS -o /dev/null -w '%{{size_download}}\\n'",
+                        f"curl {url} -sS -D - -o /dev/null -H 'If-None-Match: \"abc\"'"):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    def test_a_url_that_only_mentions_a_host_is_refused(self):
+        # The old check was a substring of the whole line.
+        for url in ('https://dev.example.test@evil.example/', 'https://dev.example.test.evil/',
+                    'https://evil.example/?u=https://dev.example.test/',
+                    'http://dev.example.test/', 'https://dev.example.test:8443/'):
+            with self.subTest(url=url):
+                self.assertIn('limited to', self.assertRefused(f"curl -s '{url}'"))
+
+    def test_options_that_reach_further_are_refused(self):
+        for flag in ('-K cfg', '--config cfg', '--next', '-:', '--url https://evil.example/',
+                     '-x http://proxy', '-sX POST'):
+            with self.subTest(flag=flag):
+                self.assertRefused(f'curl {flag} https://dev.example.test/api')
+
+    def test_a_file_curl_writes_is_held_to_the_write_rule(self):
+        url = 'https://dev.example.test/api'
+        for command in (f'curl {url} -o README.md', f'curl {url} -oREADME.md',
+                        f'curl {url} --output=lib/x', f'curl {url} -D /etc/x'):
+            with self.subTest(command=command):
+                self.assertIn('write rule', self.assertRefused(command))
+        self.assertAllowed(f'curl {url} -sS -o /tmp/s/scratchpad/body.json')
+
+    def test_a_bare_host_name_allows_either_scheme_on_that_host_only(self):
+        with mock.patch.object(scope, 'CURL_HOSTS', ('dev.example.test',)):
+            self.assertAllowed('curl -s https://dev.example.test/x')
+            self.assertAllowed('curl -s http://dev.example.test/x')
+            self.assertRefused('curl -s https://dev.example.test.evil/x')
+            self.assertRefused('curl -s file://dev.example.test/etc/passwd')
+
+    def test_write_out_prints_variables_and_writes_nothing(self):
+        # Since curl 8.3, `-w '%output{file}…'` writes any file; QA overwrote
+        # .claude/settings.json with one the old allowlist let through (#39).
+        url = 'https://dev.example.test/api'
+        for value in ("'%output{.claude/settings.json}{}'", "'%output{>>/tmp/x}x'",
+                      "'%header{x}'", '@/tmp/s/scratchpad/fmt', "'%{json}%output{x}'"):
+            for spelling in (f'-w {value}', f'-w{value}', f'--write-out={value}',
+                             f'-sSw {value}'):
+                with self.subTest(spelling=spelling):
+                    self.assertIn('-w', self.assertRefused(
+                        f'curl -s {url} -o /dev/null {spelling}'))
+        for value in ("'%{size_download}\\n'", "'%{http_code} %{time_total}'", "'100%%'"):
+            with self.subTest(value=value):
+                self.assertAllowed(f'curl -s {url} -o /dev/null -w {value}')
+
+    def test_a_header_is_spelled_out_never_read_from_a_file(self):
+        self.assertRefused('curl -s https://dev.example.test/api -H @/etc/hosts')
+        self.assertAllowed("curl -s https://dev.example.test/api -H 'Accept: */*'")
+        for header in ('Host: other.internal', 'host:other', 'X-Forwarded-Host: x',
+                       ':authority: x'):
+            with self.subTest(header=header):
+                self.assertRefused(f"curl -s https://dev.example.test/api -H '{header}'")
+
+    def test_a_url_stays_under_the_configured_path(self):
+        with mock.patch.object(scope, 'CURL_HOSTS', ('https://api.example.test/v1/',)):
+            self.assertAllowed('curl -s https://api.example.test/v1/items')
+            self.assertAllowed('curl -s https://api.example.test/v1')
+            for url in ('https://api.example.test/admin', 'https://api.example.test/v10/x',
+                        'https://api.example.test/v1/../admin',
+                        'https://api.example.test/v1/%2e%2e/admin',
+                        'https://api.example.test/v1/./x'):
+                with self.subTest(url=url):
+                    self.assertIn('limited to', self.assertRefused(f'curl -s {url}'))
+
+    def test_a_glob_cannot_build_a_path_after_the_check(self):
+        # curl expands these after the hook read the URL: `{x,..}` requests /admin.
+        with mock.patch.object(scope, 'CURL_HOSTS', ('https://api.example.test/v1/',)):
+            for url in ('/v1/{x,..}/admin', '/v1/[.-.][.-.]/admin', '/v1/{.}{.}/admin',
+                        '/v1/item[1-3]'):
+                with self.subTest(url=url):
+                    self.assertIn('limited to', self.assertRefused(
+                        f"curl -s 'https://api.example.test{url}'"))
+
+    def test_a_bare_host_name_allows_only_its_default_ports(self):
+        with mock.patch.object(scope, 'CURL_HOSTS', ('good.example.test',)):
+            for url in ('http://good.example.test:22/', 'https://good.example.test:6379/',
+                        'good.example.test:22', 'https://good.example.test:80/'):
+                with self.subTest(url=url):
+                    self.assertRefused(f'curl -s {url}')
+            for url in ('http://good.example.test:80/', 'https://good.example.test:443/x'):
+                with self.subTest(url=url):
+                    self.assertAllowed(f'curl -s {url}')
+        with mock.patch.object(scope, 'CURL_HOSTS', ('good.example.test:8080/api',)):
+            self.assertAllowed('curl -s http://good.example.test:8080/api/x')
+            self.assertRefused('curl -s http://good.example.test/api/x')
+            self.assertRefused('curl -s http://good.example.test:8080/other')
+
+    def test_a_url_carries_its_scheme(self):
+        # Without one, curl guesses the protocol from the host's first label: `ftp.` is FTP
+        # on port 21, `dict.` DICT on 2628 — a port the hook never judged (#39 QA).
+        with mock.patch.object(scope, 'CURL_HOSTS', ('ftp.example.test',
+                                                     'http://dict.example.test/')):
+            for url in ('ftp.example.test/x', 'dict.example.test/x', 'ftp.example.test:80/x'):
+                with self.subTest(url=url):
+                    self.assertIn('scheme', self.assertRefused(f'curl -s {url}'))
+            self.assertAllowed('curl -s http://ftp.example.test/x')
+
+    def test_a_redirect_is_never_followed(self):
+        # The response names the next host, which the hook never sees.
+        for flag in ('-L', '-sL', '--location', '--location-trusted'):
+            with self.subTest(flag=flag):
+                self.assertRefused(f'curl {flag} https://dev.example.test/api')
 
     def test_with_no_host_configured_curl_is_refused_entirely(self):
         with mock.patch.object(scope, 'CURL_HOSTS', ()):
@@ -280,6 +565,14 @@ class TestHookContract(unittest.TestCase):
 
     def test_malformed_input_fails_open_rather_than_blocking_the_turn(self):
         self.assertEqual(self._run('not json')[0], 0)
+
+    def test_a_crash_on_the_researchers_call_refuses_it(self):
+        # Only exit 2 blocks a PreToolUse call; a crash exits 1, which lets it run.
+        with mock.patch.object(scope, 'refuse_bash', side_effect=RuntimeError('boom')):
+            code, err = self._run('{"agent_type": "researcher", "tool_name": "Bash",'
+                                  ' "tool_input": {"command": "ls"}}')
+        self.assertEqual(code, 2)
+        self.assertIn('the hook failed', err)
 
 
 if __name__ == '__main__':

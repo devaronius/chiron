@@ -168,6 +168,20 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   it always fell back to a plain grilling session.
 - The doc-paths test (`aiOS/tools/vault/tests/test_doc_paths.py`) listed `open-items.md` as
   the generated file; it is `open-items.local.md`.
+- **The researcher's scope hook reads commands like the shell** (#19). It used the
+  regex splitter the inspector dropped in 3.1.0, and only judged each command's head, so
+  `find … -exec`, `sort -o`, `gzip <file>` (which replaces the file), `curl -o` and any `>`
+  redirect wrote or ran past it. It now carries the inspector's reader and its read-only
+  option lists, copied unchanged, and a test fails when the two copies differ. On top:
+  a redirect and a file `curl` writes get the Write rule (the note or a scratchpad), and
+  `curl -w` prints `%{…}` variables only (`%output{file}` writes any file since curl 8.3);
+  `gzip` writes to stdout only; `research-capture.py` and the configured scripts must be
+  this repository's own copies, not a file of that name in the scratchpad; a `curl` URL
+  must carry its scheme and be on a configured host by scheme, host, port and path, with
+  no dot segment and no glob,
+  where the old check was a substring of the whole line (a bare host name allows http and
+  https on their default ports); and a crash refuses the call instead of letting it run.
+  `file` is off the list, as it is for the inspector (`file -C` writes).
 
 ### Upgrading to 4.0.0 — known, not addressed
 
@@ -203,6 +217,13 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   and the ledger run's claim sweep read lanes as `assignees.self`, so a colleague's own items
   route as "a colleague's" and their claim is dropped by the next ledger run. `wayfinder`
   says so.
+- **The researcher hook refuses shapes it used to wave through** (#19): `;`, `||`, a
+  lone `&`, a leading `NAME=value`, `$` or a backtick inside double quotes, an unquoted
+  `?`, `*`, `[` or brace (quote a URL with a query string), `curl -w` beyond `%{…}`,
+  `curl -L`, a URL without its scheme or with a `{…}`/`[…]` glob,
+  `gzip <file>` without `-c`, `file`, and any redirect outside the note and the scratchpad.
+  A dispatch prompt or project runbook that relies on one needs rewording. A local edit
+  of `.claude/hooks/researcher-scope.py` is CONFLICT.
 - **`note-review`'s process-voice check and the research template still assume a team
   audience called `mobile`** — a MobileCarrier value that came in with #25. A project whose
   own audience is called something else sees every note of its own flagged as outside-facing.
