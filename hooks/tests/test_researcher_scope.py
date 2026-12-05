@@ -20,12 +20,15 @@ from unittest import mock
 
 from _harness import HOOKS_DIR, REPO_ROOT, scope
 
-#: The vault's notes folder as the hook reads it from `aios.config.json`: `docs/vault/` by
-#: default, `vault/` at a repo-root vault. The tests install with every consumer, so a
-#: path spelled `docs/vault/` here fails in a repo-root install whose hook is right.
-VAULT = scope.VAULT
-#: The compiled wiki, beside the notes folder.
-WIKI = VAULT[:-len('vault/')] + 'wiki/'
+#: The vault root as `aios.config.json` names it: the repo root under `vaultAtRepoRoot`,
+#: else `vaultDir` (`docs/` by default). The tests install with every consumer, so a path
+#: spelled `docs/vault/` here failed in a repo-root install whose hook was right. Worked
+#: out from the config, never taken from `scope.VAULT`: expectations derived from the code
+#: under test move with it, and a wrong VAULT would pass every test that uses them.
+_ROOT = ('' if scope.CONFIG.get('vaultAtRepoRoot')
+         else f"{scope.CONFIG.get('vaultDir', 'docs')}/")
+VAULT = f'{_ROOT}vault/'
+WIKI = f'{_ROOT}wiki/'
 
 
 class ScopeCase(unittest.TestCase):
@@ -425,6 +428,11 @@ class TestWriteScope(unittest.TestCase):
 
     def repo(self, relative: str) -> str:
         return str(REPO_ROOT / relative)
+
+    def test_the_hook_guards_the_vault_the_config_names(self):
+        # The one place the hook's own VAULT is checked rather than used: every other
+        # expectation here is computed from the config above.
+        self.assertEqual(scope.VAULT, VAULT)
 
     def test_the_researchers_one_note_is_allowed(self):
         self.assertIsNone(scope.refuse_write(self.repo(f'{VAULT}atlas/concepts/x.md')))

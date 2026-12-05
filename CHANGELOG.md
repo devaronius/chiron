@@ -202,8 +202,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **The installed researcher hook tests pass in every vault layout.** They spelled the
   vault `docs/vault/`, so in a repo-root install, or one with `--vault-root` naming another
   folder, 7 failed against a hook that was right: a red suite telling a consumer their
-  boundary was broken when it was not. They now take the path from the hook's own
-  `VAULT`, and the selftest runs the installed copies in all three layouts.
+  boundary was broken when it was not. They now work the path out from
+  `aios.config.json` and check the hook's `VAULT` against it, and the selftest runs the
+  installed copies in all three layouts.
 
 ### Upgrading to 4.0.0 — known, not addressed
 
@@ -252,6 +253,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `pdf-builder` skill folder is CONFLICT** (#43): chiron now ships one there and keeps
   yours. Add `__pycache__/` to it, or take chiron's. A `__pycache__/` you already
   committed stays tracked: `git rm -r --cached` it.
+- **A local edit of `.claude/hooks/tests/test_researcher_scope.py` is CONFLICT.** At a
+  repo-root or named vault its 7 failures may have been quieted by hand; take chiron's copy,
+  which passes in every layout.
 - **`note-review`'s process-voice check and the research template still assume a team
   audience called `mobile`** — a MobileCarrier value that came in with #25. A project whose
   own audience is called something else sees every note of its own flagged as outside-facing.
