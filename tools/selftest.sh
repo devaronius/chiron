@@ -937,5 +937,18 @@ made=$(find "$T40" -name __pycache__ -type d -not -path '*/.git/*' | wc -l | tr 
 check "and git status shows none of it" \
   "$(cd "$T40" && git -c core.excludesFile=/dev/null status --porcelain --untracked-files=all | grep -c __pycache__)" "0"
 
+# ── 20. the installed hook tests pass in every vault layout ──
+head1 "20. hook tests — the copies a consumer gets pass at docs/, a named vault and the repo root"
+# The hook tests install with the hooks so a consumer can check their own copy. They once
+# spelled the vault `docs/vault/`, so in a repo-root install 7 failed against a hook that
+# was right: a red suite that tells a consumer their boundary is broken when it is not.
+for layout in "" "--vault-root notes" "--at-repo-root"; do
+  T41=$(new_repo "hooktests-${layout//[^a-z]/}")
+  # shellcheck disable=SC2086
+  inst --target "$T41" --apply --project-name "Hooks" --base-branch main $layout >/dev/null 2>&1
+  ( cd "$T41" && python3 -m unittest discover -s .claude/hooks/tests ) >/dev/null 2>&1
+  check "the installed hook tests pass (${layout:-default})" "$?" "0"
+done
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

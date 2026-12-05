@@ -199,6 +199,11 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   (`c4-diagrams`, `pdf-builder`) now ship a managed `.gitignore` holding `__pycache__/`.
   Not `sys.dont_write_bytecode` in each entry script: that misses every caller who imports
   the package another way, a test run among them.
+- **The installed researcher hook tests pass in every vault layout.** They spelled the
+  vault `docs/vault/`, so in a repo-root install, or one with `--vault-root` naming another
+  folder, 7 failed against a hook that was right: a red suite telling a consumer their
+  boundary was broken when it was not. They now take the path from the hook's own
+  `VAULT`, and the selftest runs the installed copies in all three layouts.
 
 ### Upgrading to 4.0.0 — known, not addressed
 
