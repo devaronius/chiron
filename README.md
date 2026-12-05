@@ -232,7 +232,10 @@ and leaves every other clone unbounded); keep any entries you already have:
 Both scope hooks sit on one matcher: each judges only calls whose `agent_type` is its own
 agent and exits 0 for everything else, so neither constrains the main session or the other
 agent. The matcher must name all four tools — `Write` alone leaves `Edit` free to rewrite
-any file. Moved the hooks with `--map`? Point the commands at the new folder. Then
+any file. Any matcher Claude Code reads that way works — a `|` or `,` list of names, or a
+regex. A hook that **times out lets the call through**, so keep the `timeout`: both scope
+hooks are plain Python over one stdin payload and finish in well under a second, and a crash
+refuses the call. Moved the hooks with `--map`? Point the commands at the new folder. Then
 `python3 -m unittest discover -s .claude/hooks/tests` checks the wiring as well as the hooks.
 
 ### The inspector's pull-request client

@@ -14,6 +14,7 @@ import ast
 import json
 import io
 import pathlib
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -591,6 +592,21 @@ class TestHookContract(unittest.TestCase):
         self.assertIn('the hook failed', err)
 
 
+
+def _selects(matcher, tool: str) -> bool:
+    """Whether a PreToolUse matcher selects `tool`, read as Claude Code reads it: empty or
+    `*` is every tool; letters, digits, `_`, `-`, spaces, `,` and `|` only is a list of
+    exact names; anything else is an unanchored regex. As a substring, `Edit` would pass
+    on `NotebookEdit` alone; as a `|`-split, a valid `.*` would fail."""
+    if not matcher or matcher == '*':
+        return True
+    if re.fullmatch(r'[A-Za-z0-9_\- ,|]+', matcher):
+        return tool in {part.strip() for part in re.split(r'[|,]', matcher)}
+    try:
+        return re.search(matcher, tool) is not None
+    except re.error:
+        return False
+
 class TestWiring(unittest.TestCase):
     """The hook only runs if settings.json points at it, on PreToolUse, for every tool it
     polices (#42). Conditional, as the inspector's: chiron never writes a consumer's
@@ -613,8 +629,7 @@ class TestWiring(unittest.TestCase):
                     if 'researcher-scope.py' in json.dumps(entry)]
         self.assertTrue(matchers, 'researcher-scope.py is not registered on PreToolUse')
         for tool in ('Bash', 'Write', 'Edit', 'NotebookEdit'):
-            self.assertTrue(any(not m or m == '*' or tool in m.split('|') for m in matchers),
-                            f'{tool} is not matched')
+            self.assertTrue(any(_selects(m, tool) for m in matchers), f'{tool} is not matched')
 
 
 if __name__ == '__main__':

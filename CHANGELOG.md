@@ -211,11 +211,13 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   consumer could install the researcher and inspector, whose runbooks call their boundary
   enforced, with no boundary at all — and nothing said so. Every installer plan now lists a
   hook that `settings.json` leaves unwired, wires for too few tools (a matcher without
-  `Edit` leaves the write scope open), or wires only in `settings.local.json`, under
-  `HOOKS` (`unwiredHooks` in `--json`). README § *Wiring the hooks* and `bootstrap-vault`
+  `Edit` leaves the write scope open; matchers read as Claude Code reads them, a name list
+  or a regex), or wires only in `settings.local.json`, under `HOOKS` (`unwiredHooks` in
+  `--json`). A settings file it cannot read is named, never a crash. README § *Wiring the hooks* and `bootstrap-vault`
   give the one entry for all three, and the skill's report step names an unwired scope hook
   rather than calling the agents bounded. The researcher's hook tests gain the wiring checks
-  the inspector's had, and both now match tool names whole: `Edit` passed on `NotebookEdit`.
+  the inspector's had, and both read matchers the same way: `Edit` used to pass on
+  `NotebookEdit`.
 
 ### Upgrading to 4.0.0 — known, not addressed
 

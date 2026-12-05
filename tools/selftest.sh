@@ -990,5 +990,54 @@ check "a matcher without Edit is listed for both scope hooks" "$(sect "$out" HOO
 tests=$(cd "$T42" && python3 -m unittest discover -s .claude/hooks/tests 2>&1)
 check "and the installed wiring tests fail on it" "$(grep -c '^FAIL: test_the_matcher_covers' <<<"$tests")" "2"
 
+# Edits the wired settings in place: `jset <file> <python expression over d>`.
+jset () { python3 - "$1" "$2" <<'PY21'
+import json, sys
+p, expr = sys.argv[1:]; d = json.load(open(p)); exec(expr); json.dump(d, open(p, "w"))
+PY21
+}
+S42="$T42/.claude/settings.json"; L42="$T42/.claude/settings.local.json"
+# Matchers as Claude Code reads them: a comma list is exact names, anything else a regex.
+tail -1 <<<"$wiring" > "$S42"
+jset "$S42" 'd["hooks"]["PreToolUse"][0]["matcher"] = "Bash, Write, Edit, NotebookEdit"'
+check "a comma-list matcher wires them" "$(inst --target "$T42" --plan 2>&1 | grep -c '^HOOKS')" "0"
+check "and the installed wiring tests agree" \
+  "$(cd "$T42" && python3 -m unittest discover -s .claude/hooks/tests >/dev/null 2>&1; echo $?)" "0"
+jset "$S42" 'd["hooks"]["PreToolUse"][0]["matcher"] = ".*"'
+check "a regex matcher wires them" "$(inst --target "$T42" --plan 2>&1 | grep -c '^HOOKS')" "0"
+check "and the installed wiring tests agree" \
+  "$(cd "$T42" && python3 -m unittest discover -s .claude/hooks/tests >/dev/null 2>&1; echo $?)" "0"
+jset "$S42" 'd["hooks"]["SessionStart"][0]["matcher"] = "resume"'
+check "a session hook that never fires at startup is listed" \
+  "$(sect "$(inst --target "$T42" --plan 2>&1)" HOOKS 'missing startup')" "1"
+# One machine's settings bound one machine.
+tail -1 <<<"$wiring" > "$S42"
+python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); json.dump({"hooks": {"SessionStart": d["hooks"].pop("SessionStart")}}, open(sys.argv[2], "w")); json.dump(d, open(sys.argv[1], "w"))' "$S42" "$L42"
+check "a hook wired only in settings.local.json is listed as local only" \
+  "$(sect "$(inst --target "$T42" --plan 2>&1)" HOOKS 'local only')" "1"
+rm -f "$L42"
+# A settings file chiron cannot read is reported, never a crash: it is the consumer's file.
+for bad in 'not json' '[]' '{"hooks": ["x"]}' '{"hooks": "x"}' \
+           '{"hooks": {"PreToolUse": [{"matcher": "*", "hooks": 5}]}}' \
+           '{"hooks": {"PreToolUse": {"matcher": "*"}}}' '{"hooks": {"PreToolUse": [{"matcher": 7, "hooks": [{"command": "researcher-scope.py"}]}]}}'; do
+  printf '%s' "$bad" > "$S42"
+  out=$(inst --target "$T42" --plan 2>&1); rc=$?
+  check "settings $bad: the plan still runs (exit 0)" "$rc" "0"
+  grep -q Traceback <<<"$out" && bad "settings $bad: no traceback" || ok "settings $bad: no traceback"
+done
+printf 'not json' > "$S42"
+check "a file that is not JSON is named as such" \
+  "$(inst --target "$T42" --plan 2>&1 | grep -c 'not a JSON object, so read as wiring nothing: .claude/settings.json')" "1"
+# A hook moved with --map is found where it sits, and wiring it there clears the list.
+T43=$(new_repo hookwiring-map)
+out=$(inst --target "$T43" --apply --project-name "Map" --base-branch main --map hooks=.claude/myhooks 2>&1)
+check "a --map'ped hook is listed at its new path" \
+  "$(sect "$out" HOOKS '.claude/myhooks/researcher-scope.py')" "1"
+# A later run has no ADD to go by: the hook is found through the manifest's record of it.
+check "a later plan still finds it there" \
+  "$(sect "$(inst --target "$T43" --plan 2>&1)" HOOKS '.claude/myhooks/researcher-scope.py')" "1"
+mkdir -p "$T43/.claude" && tail -1 <<<"$wiring" | sed 's#/.claude/hooks/#/.claude/myhooks/#g' > "$T43/.claude/settings.json"
+check "wired at that path, nothing is listed" "$(inst --target "$T43" --plan 2>&1 | grep -c '^HOOKS')" "0"
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

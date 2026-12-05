@@ -979,45 +979,59 @@ def detect_mode(target: Path, vault_prefix: str, manifest: dict) -> str:
     return "verify"
 
 
-# The hooks chiron ships, the event each must be registered on, and the tools its matcher
-# must cover. chiron never writes `.claude/settings.json` (the consumer's file), so a hook
-# it installs is inert until someone wires it — and an unwired scope hook is worse than a
-# missing one, because the agents' runbooks tell them the boundary is enforced.
+# The hooks chiron ships, the event each must be registered on, what its matcher must
+# select there, and what is lost without it. chiron never writes `.claude/settings.json`
+# (the consumer's file), so a hook it installs is inert until someone wires it — and an
+# unwired scope hook is worse than a missing one, because the agents' runbooks tell them
+# the boundary is enforced. A SessionStart matcher selects a source, not a tool:
+# `startup` is the one a new session fires.
 HOOK_WIRING = {
     "researcher-scope.py": ("PreToolUse", ("Bash", "Write", "Edit", "NotebookEdit"),
                             "the researcher runs with no write or command boundary"),
     "inspector-scope.py": ("PreToolUse", ("Bash", "Write", "Edit", "NotebookEdit"),
                            "the inspector runs with no write or command boundary"),
-    "open-items-lane.py": ("SessionStart", (), "no open-item digest at session start"),
+    "open-items-lane.py": ("SessionStart", ("startup",),
+                           "no open-item digest at session start"),
 }
 SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
+# A matcher of only these characters is a list of exact names, split on `|` or `,`.
+_PLAIN_MATCHER = re.compile(r"[A-Za-z0-9_\- ,|]+")
 
 
-def _matches(matcher, tool: str) -> bool:
-    """Whether a hook entry's matcher selects `tool`, read as Claude Code reads it: empty
-    or `*` is every tool, otherwise a regex the tool name must match whole."""
-    if not matcher or matcher == "*":
+def _matches(matcher, name: str) -> bool:
+    """Whether a hook entry's matcher selects `name`, read as Claude Code reads it: absent,
+    empty or `*` selects everything; a matcher of letters, digits, `_`, `-`, spaces, `,`
+    and `|` is a list of exact names; anything else is an unanchored regex. Python's regex
+    stands in for JavaScript's — the same for every pattern a matcher plausibly holds."""
+    if matcher is None or matcher == "" or matcher == "*":
         return True
+    if not isinstance(matcher, str):
+        return False
+    if _PLAIN_MATCHER.fullmatch(matcher):
+        return name in {part.strip() for part in re.split(r"[|,]", matcher)}
     try:
-        return re.fullmatch(str(matcher), tool) is not None
+        return re.search(matcher, name) is not None
     except re.error:
         return False
 
 
-def _wired_tools(settings: dict, event: str, hook: str) -> set[str] | None:
-    """The tools `hook` is registered for under `event`, or None when it is not there.
-    A SessionStart hook has no tools, so a registration returns an empty set."""
-    entries = (settings.get("hooks") or {}).get(event) if isinstance(settings, dict) else None
+def _wired_for(settings, event: str, hook: str) -> set[str] | None:
+    """What `hook` is registered for under `event` (the names its matchers select), or
+    None when it is not registered there. Any shape Claude Code would reject reads as
+    registering nothing, never as a crash: the file is the consumer's, not chiron's."""
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    entries = hooks.get(event) if isinstance(hooks, dict) else None
     found = None
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict):
             continue
-        commands = [h.get("command", "") for h in entry.get("hooks") or []
-                    if isinstance(h, dict)]
-        if not any(hook in str(c) for c in commands):
+        commands = entry.get("hooks")
+        commands = commands if isinstance(commands, list) else []
+        if not any(isinstance(h, dict) and hook in str(h.get("command", ""))
+                   for h in commands):
             continue
         found = found if found is not None else set()
-        found |= {t for t in HOOK_WIRING[hook][1] if _matches(entry.get("matcher"), t)}
+        found |= {n for n in HOOK_WIRING[hook][1] if _matches(entry.get("matcher"), n)}
     return found
 
 
@@ -1027,15 +1041,18 @@ def hook_wiring(target: Path, actions: list[dict], manifest: dict) -> list[dict]
     Found by name wherever it was installed — the default `.claude/hooks/`, a `--map`ped
     folder, or one the manifest recorded — so a moved hook is still checked. Read from the
     repo's `.claude/settings.json`; `settings.local.json` counts for this machine only and
-    is reported as such, since every other clone runs without it. A file that is not JSON
-    is read as wiring nothing, and said so.
+    is reported as such, since every other clone runs without it. A file that is not a
+    JSON object is read as wiring nothing, and said so.
     """
     files = manifest.get("files", {}) if isinstance(manifest, dict) else {}
-    dests = ([f"{HOOKS_DEST}/{h}" for h in HOOK_WIRING] + list(files)
+    files = files if isinstance(files, dict) else {}
+    # The manifest keys a file by its default path and records a --map destination as
+    # `installedAs`, so the defaults plus those cover every place a hook can be.
+    dests = ([f"{HOOKS_DEST}/{h}" for h in HOOK_WIRING]
              + [r.get("installedAs") for r in files.values()
-                if isinstance(r, dict) and r.get("installedAs")])
-    dests += [a["dest"] for a in actions if a["action"] == "add"]
+                if isinstance(r, dict) and isinstance(r.get("installedAs"), str)])
     added = {a["dest"] for a in actions if a["action"] == "add"}
+    dests += sorted(added)
     present = {}                                     # hook name -> where it sits
     for d in dests:
         name = Path(d).name
@@ -1049,27 +1066,31 @@ def hook_wiring(target: Path, actions: list[dict], manifest: dict) -> list[dict]
         if not path.is_file():
             continue
         try:
-            settings[rel] = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict):
+            settings[rel] = data
+        else:
             unreadable.append(rel)
     out = []
-    for hook, (event, tools, without) in HOOK_WIRING.items():
+    for hook, (event, names, without) in HOOK_WIRING.items():
         if hook not in present:
             continue
-        shared = _wired_tools(settings.get(SETTINGS_FILES[0], {}), event, hook)
-        local = _wired_tools(settings.get(SETTINGS_FILES[1], {}), event, hook)
-        if shared is not None and set(tools) <= shared:
+        shared = _wired_for(settings.get(SETTINGS_FILES[0]), event, hook)
+        local = _wired_for(settings.get(SETTINGS_FILES[1]), event, hook)
+        if shared is not None and set(names) <= shared:
             continue
         either = (shared or set()) | (local or set())
-        if local is not None and set(tools) <= either:
+        if local is not None and set(names) <= either:
             state = "local only"
         elif shared is None and local is None:
             state = "not wired"
         else:
-            state = "missing " + "|".join(t for t in tools if t not in either)
+            state = "missing " + "|".join(n for n in names if n not in either)
         out.append({"hook": hook, "path": present[hook], "event": event,
-                    "matcher": "|".join(tools),
-                    "state": state, "without": without, "unreadable": unreadable})
+                    "matcher": "|".join(names), "state": state, "without": without,
+                    "unreadable": unreadable})
     return out
 
 
@@ -1079,16 +1100,18 @@ def report_hooks(unwired: list[dict]) -> None:
     print(f"HOOKS     (shipped, but .claude/settings.json does not wire them — chiron never "
           f"writes that file) — {len(unwired)}")
     for h in unwired:
-        on = f"{h['event']}" + (f", matcher {h['matcher']}" if h["matcher"] else "")
         if h["state"] == "not wired":
             then = f"until then, {h['without']}"
         elif h["state"] == "local only":
             then = "every other clone runs without it"
+        elif h["event"] == "SessionStart":
+            then = "it does not run when a session starts"
         else:
             then = "those tools run unchecked"
-        print(f"  {h['path']}  — {h['state']} ({on}): {then}")
+        print(f"  {h['path']}  — {h['state']} ({h['event']}, matcher {h['matcher']}): {then}")
     if unwired[0]["unreadable"]:
-        print(f"  ⚠ not JSON, so read as wiring nothing: {', '.join(unwired[0]['unreadable'])}")
+        print(f"  ⚠ not a JSON object, so read as wiring nothing: "
+              f"{', '.join(unwired[0]['unreadable'])}")
     print("  The entries to merge in: chiron's README § Wiring the hooks, or the bootstrap-vault "
           "skill.\n")
 
