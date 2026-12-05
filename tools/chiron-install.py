@@ -1067,7 +1067,7 @@ def hook_wiring(target: Path, actions: list[dict], manifest: dict) -> list[dict]
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):   # deep nesting overflows the parser
             data = None
         if isinstance(data, dict):
             settings[rel] = data
@@ -1110,7 +1110,7 @@ def report_hooks(unwired: list[dict]) -> None:
             then = "those tools run unchecked"
         print(f"  {h['path']}  — {h['state']} ({h['event']}, matcher {h['matcher']}): {then}")
     if unwired[0]["unreadable"]:
-        print(f"  ⚠ not a JSON object, so read as wiring nothing: "
+        print(f"  ⚠ not readable as a JSON object, so read as wiring nothing: "
               f"{', '.join(unwired[0]['unreadable'])}")
     print("  The entries to merge in: chiron's README § Wiring the hooks, or the bootstrap-vault "
           "skill.\n")

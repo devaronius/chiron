@@ -183,10 +183,10 @@ trusting that a change landed cleanly. They touch no network and no tracker.
 
 `librarian` (maintain the vault), `researcher` (answer one scoped question unattended) and
 `inspector` (QA a change) each ship as a vendor-neutral runbook in `aiOS/runbooks/` plus a
-thin `.claude/agents/` adapter. The last two are bounded by `PreToolUse` scope hooks rather
-than by their own good intentions: an allowlist of command heads, writes confined to one
-note or a scratchpad, and no route to a tracker except the client the project names in
-`agents.*.scripts`.
+thin `.claude/agents/` adapter. The last two are bounded by `PreToolUse` scope hooks
+rather than by their own good intentions, once you wire them (§ *Wiring the hooks*): an
+allowlist of command heads, writes confined to one note or a scratchpad, and no route to a
+tracker except the client the project names in `agents.*.scripts`.
 
 The inspector also ships its **grader**, `aiOS/tools/inspector/grading.py`. Every
 finding sits on a five-level ladder — `critical` · `high` · `medium` · `low` · `note` — and

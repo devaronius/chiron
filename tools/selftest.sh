@@ -1029,10 +1029,15 @@ for bad in 'not json' '[]' '{"hooks": ["x"]}' '{"hooks": "x"}' \
   check "settings $bad: the plan still runs (exit 0)" "$rc" "0"
   grep -q Traceback <<<"$out" && bad "settings $bad: no traceback" || ok "settings $bad: no traceback"
 done
+python3 -c 'import sys; open(sys.argv[1], "w").write("[" * 200000 + "]" * 200000)' "$S42"
+out=$(inst --target "$T42" --plan 2>&1); rc=$?
+check "settings nested 200000 deep: the plan still runs (exit 0)" "$rc" "0"
+grep -q Traceback <<<"$out" && bad "settings nested 200000 deep: no traceback" \
+                            || ok "settings nested 200000 deep: no traceback"
 for bad in 'not json' '[]'; do
   printf '%s' "$bad" > "$S42"
   check "settings $bad is named as not a JSON object" \
-    "$(inst --target "$T42" --plan 2>&1 | grep -c 'not a JSON object, so read as wiring nothing: .claude/settings.json')" "1"
+    "$(inst --target "$T42" --plan 2>&1 | grep -c 'not readable as a JSON object, so read as wiring nothing: .claude/settings.json')" "1"
 done
 # A hook moved with --map is found where it sits, and wiring it there clears the list.
 T43=$(new_repo hookwiring-map)
