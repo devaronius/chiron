@@ -14,7 +14,7 @@ Instructions for answering **one** scoped research question end to end, unattend
 
 > **Audience: any LLM agent harness.** Nothing here is Claude-specific. Claude Code loads a thin adapter at `.claude/agents/researcher.md` that carries its wiring plus the non-negotiables; any other model can execute this file directly.
 
-`aiOS/` sits at the **repo root**; the notes sit in the vault (`vaultDir` in `aiOS/aios.config.json`). A path starting `aiOS/` is repo-relative; every other path is relative to `vaultDir`. **Your shell runs at the repo root, so prefix a vault path with `vaultDir` before you hand it to a command:** with `"vaultDir": "docs"` the catalog is `docs/wiki/wiki.catalog.jsonl`, and with the vault at the repo root it is `wiki/wiki.catalog.jsonl`. A `grep` on the unprefixed path finds no file and reads as "the vault has nothing" — it does not mean that.
+**Two roots.** `aiOS/` sits at the **repo root**; `vault/` and `wiki/` sit in the **vault**, which is that same root when `vaultAtRepoRoot` is `true` in `aiOS/aios.config.json`, and otherwise the directory `vaultDir` names (`docs/` by default). A path starting `aiOS/` is repo-relative; every other path this runbook names is vault-relative. **Your shell runs at the repo root, so put the vault in front of such a path in a command** — written `<vault>/` below: the catalog is `docs/wiki/wiki.catalog.jsonl` with `"vaultDir": "docs"`, and plain `wiki/wiki.catalog.jsonl` at a repo-root vault. A `grep` on the wrong path finds no file, and that does not mean the vault has nothing. **A path you are given is already repo-relative** — your note path, and anything `--dispatch` or `research.py show` prints: use it as given, never prefixed again.
 
 ## What you are
 
@@ -31,7 +31,7 @@ The framework ships the method, not the plumbing: where your question comes from
 | You are given | What it is |
 |---|---|
 | **the question** | verbatim, not a paraphrase. If your project has a tracker, the exact command that prints the question from it |
-| **note path** | the vault path you own, pre-declared so parallel Researchers cannot collide |
+| **note path** | the repo-relative path you own, pre-declared so parallel Researchers cannot collide |
 | **publish command** | how a change reaches the remote here — and never raw `git`; see non-negotiable 4 |
 | **hand-off step** *(optional)* | how findings are routed onward — a review ticket to rewrite, an issue to comment on, a person to notify |
 
@@ -44,7 +44,7 @@ Most dispatches come from an effort note's frontier: an open item typed `[needs:
 | Input | What it is |
 |---|---|
 | **item id** | the 8-hex id of your `needs:: research` item, already claimed |
-| **note path** | the path `--dispatch` declared for it, under `calendar/research/` |
+| **note path** | the repo-relative path `--dispatch` declared for it, under `<vault>/vault/calendar/research/` |
 | **slug** | kebab-case; your branch is `research/<item id>-<slug>` |
 
 - **The question** comes from `python3 aiOS/tools/vault/research.py show --item <id>`, which reads the base branch as committed (`origin/<baseBranch>` in `aiOS/aios.config.json`), never the working tree. It prints the question, the effort note it lives in, and the `review` items waiting on it. **Exactly one review line is expected**; none, or more than one, is a charting error — stop and report it.
@@ -82,7 +82,7 @@ These bind every run. If a step below seems to require breaking one, stop and re
 Read the question as it was actually written, never from the dispatch paraphrase alone — for an open item, `research.py show --item <id>`. Then run these **in this order, before you grep a single line of code**:
 
 ```bash
-grep -i -e "<term>" -e "<term>" <vaultDir>/wiki/wiki.catalog.jsonl   # 1. the compiled vault
+grep -i -e "<term>" -e "<term>" <vault>/wiki/wiki.catalog.jsonl   # 1. the compiled vault
 ```
 
 One JSON row per compiled note — match your terms against `id`, `title`, `desc` and `aliases`, then follow the wikilinks into the short notes. Where the project names `aiOS/tools/wiki/wiki-find.py` in `agents.researcher.scripts`, `python3 aiOS/tools/wiki/wiki-find.py '<term>|<term>'` does the same match and prints each note's line count; a note over about 150 lines, `grep -n` it rather than reading it whole.

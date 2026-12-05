@@ -185,9 +185,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **The researcher greps the wiki catalog where it is** (#41). Its runbook gave the
   catalog as `wiki/wiki.catalog.jsonl` and called that vault-relative, but the agent's
   shell runs at the repo root, so with the default `vaultDir: docs` the grep found no file
-  and the vault-first step read as "the vault has nothing". The runbook now says to prefix
-  a vault path with `vaultDir` in a command, and the agent adapter carries the installed
-  path (`{{VAULT_PREFIX}}wiki/wiki.catalog.jsonl`).
+  and the vault-first step read as "the vault has nothing". The runbook now names its two
+  roots as the librarian's does — the vault is the repo root under `vaultAtRepoRoot`, the
+  `vaultDir` folder otherwise — says to put the vault in front of a path it names, and
+  that a path the researcher is given (its note path, what `--dispatch` prints) is already
+  repo-relative and used as given. The agent adapter carries the installed catalog path
+  (`{{VAULT_PREFIX}}wiki/wiki.catalog.jsonl`).
 
 ### Upgrading to 4.0.0 — known, not addressed
 
