@@ -979,6 +979,143 @@ def detect_mode(target: Path, vault_prefix: str, manifest: dict) -> str:
     return "verify"
 
 
+# The hooks chiron ships, the event each must be registered on, what its matcher must
+# select there, and what is lost without it. chiron never writes `.claude/settings.json`
+# (the consumer's file), so a hook it installs is inert until someone wires it — and an
+# unwired scope hook is worse than a missing one, because the agents' runbooks tell them
+# the boundary is enforced. A SessionStart matcher selects a source, not a tool:
+# `startup` is the one a new session fires.
+HOOK_WIRING = {
+    "researcher-scope.py": ("PreToolUse", ("Bash", "Write", "Edit", "NotebookEdit"),
+                            "the researcher runs with no write or command boundary"),
+    "inspector-scope.py": ("PreToolUse", ("Bash", "Write", "Edit", "NotebookEdit"),
+                           "the inspector runs with no write or command boundary"),
+    "open-items-lane.py": ("SessionStart", ("startup",),
+                           "no open-item digest at session start"),
+}
+SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
+# A matcher of only these characters is a list of exact names, split on `|` or `,`.
+_PLAIN_MATCHER = re.compile(r"[A-Za-z0-9_\- ,|]+")
+
+
+def _matches(matcher, name: str) -> bool:
+    """Whether a hook entry's matcher selects `name`, read as Claude Code reads it: absent,
+    empty or `*` selects everything; a matcher of letters, digits, `_`, `-`, spaces, `,`
+    and `|` is a list of exact names; anything else is an unanchored regex. Python's regex
+    stands in for JavaScript's — the same for every pattern a matcher plausibly holds."""
+    if matcher is None or matcher == "" or matcher == "*":
+        return True
+    if not isinstance(matcher, str):
+        return False
+    if _PLAIN_MATCHER.fullmatch(matcher):
+        return name in {part.strip() for part in re.split(r"[|,]", matcher)}
+    try:
+        return re.search(matcher, name) is not None
+    except re.error:
+        return False
+
+
+def _wired_for(settings, event: str, hook: str) -> set[str] | None:
+    """What `hook` is registered for under `event` (the names its matchers select), or
+    None when it is not registered there. Any shape Claude Code would reject reads as
+    registering nothing, never as a crash: the file is the consumer's, not chiron's."""
+    hooks = settings.get("hooks") if isinstance(settings, dict) else None
+    entries = hooks.get(event) if isinstance(hooks, dict) else None
+    found = None
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        commands = entry.get("hooks")
+        commands = commands if isinstance(commands, list) else []
+        if not any(isinstance(h, dict) and hook in str(h.get("command", ""))
+                   for h in commands):
+            continue
+        found = found if found is not None else set()
+        found |= {n for n in HOOK_WIRING[hook][1] if _matches(entry.get("matcher"), n)}
+    return found
+
+
+def hook_wiring(target: Path, actions: list[dict], manifest: dict) -> list[dict]:
+    """Each shipped hook that is, or after this run will be, on disk but is not fully wired.
+
+    Found by name wherever it was installed — the default `.claude/hooks/`, a `--map`ped
+    folder, or one the manifest recorded — so a moved hook is still checked. Read from the
+    repo's `.claude/settings.json`; `settings.local.json` counts for this machine only and
+    is reported as such, since every other clone runs without it. A file that is not a
+    JSON object is read as wiring nothing, and said so.
+    """
+    files = manifest.get("files", {}) if isinstance(manifest, dict) else {}
+    files = files if isinstance(files, dict) else {}
+    # The manifest keys a file by its default path and records a --map destination as
+    # `installedAs`, so the defaults plus those cover every place a hook can be.
+    dests = ([f"{HOOKS_DEST}/{h}" for h in HOOK_WIRING]
+             + [r.get("installedAs") for r in files.values()
+                if isinstance(r, dict) and isinstance(r.get("installedAs"), str)])
+    added = {a["dest"] for a in actions if a["action"] == "add"}
+    dests += sorted(added)
+    present = {}                                     # hook name -> where it sits
+    for d in dests:
+        name = Path(d).name
+        if name in HOOK_WIRING and ((target / d).is_file() or d in added):
+            # A mapped or recorded location beats the default the list starts with.
+            if name not in present or d != f"{HOOKS_DEST}/{name}":
+                present[name] = d
+    settings, unreadable = {}, []
+    for rel in SETTINGS_FILES:
+        path = target / rel
+        if not path.is_file():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, RecursionError):   # deep nesting overflows the parser
+            data = None
+        if isinstance(data, dict):
+            settings[rel] = data
+        else:
+            unreadable.append(rel)
+    out = []
+    for hook, (event, names, without) in HOOK_WIRING.items():
+        if hook not in present:
+            continue
+        shared = _wired_for(settings.get(SETTINGS_FILES[0]), event, hook)
+        local = _wired_for(settings.get(SETTINGS_FILES[1]), event, hook)
+        if shared is not None and set(names) <= shared:
+            continue
+        either = (shared or set()) | (local or set())
+        if local is not None and set(names) <= either:
+            state = "local only"
+        elif shared is None and local is None:
+            state = "not wired"
+        else:
+            state = "missing " + "|".join(n for n in names if n not in either)
+        out.append({"hook": hook, "path": present[hook], "event": event,
+                    "matcher": "|".join(names), "state": state, "without": without,
+                    "unreadable": unreadable})
+    return out
+
+
+def report_hooks(unwired: list[dict]) -> None:
+    if not unwired:
+        return
+    print(f"HOOKS     (shipped, but .claude/settings.json does not wire them — chiron never "
+          f"writes that file) — {len(unwired)}")
+    for h in unwired:
+        if h["state"] == "not wired":
+            then = f"until then, {h['without']}"
+        elif h["state"] == "local only":
+            then = "every other clone runs without it"
+        elif h["event"] == "SessionStart":
+            then = "it does not run when a session starts"
+        else:
+            then = "those tools run unchecked"
+        print(f"  {h['path']}  — {h['state']} ({h['event']}, matcher {h['matcher']}): {then}")
+    if unwired[0]["unreadable"]:
+        print(f"  ⚠ not readable as a JSON object, so read as wiring nothing: "
+              f"{', '.join(unwired[0]['unreadable'])}")
+    print("  The entries to merge in: chiron's README § Wiring the hooks, or the bootstrap-vault "
+          "skill.\n")
+
+
 def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool,
            new_keys: list[dict] = (), base: tuple[str, str] | None = None,
            config_readable: bool = True) -> int:
@@ -1225,6 +1362,7 @@ def main() -> int:
                    for a in actions]
 
     shown = pending_migrations(target, vault_prefix, migrations, actions)
+    unwired = hook_wiring(target, actions, manifest)
     new_keys, config_readable = new_config_keys(target, tokens)
 
     # Not on verify: a current install has already had this choice put to it once.
@@ -1255,7 +1393,7 @@ def main() -> int:
                           "vaultRoot": vault_prefix.rstrip("/") or ".",
                           "tokens": tokens, "baseBranchFrom": base_from, "migrations": shown,
                           "newConfigKeys": new_keys, "configReadable": config_readable,
-                          "actions": actions}, indent=2))
+                          "unwiredHooks": unwired, "actions": actions}, indent=2))
         return 1 if any(a["action"] in ("conflict", "review", "keep", "blocked")
                         for a in actions) else 0
 
@@ -1286,12 +1424,14 @@ def main() -> int:
         rc = report(mode, actions, shown, applied=True, new_keys=new_keys,
                     base=(base, base_from), config_readable=config_readable)
         print(f"✓ manifest written: {mpath.relative_to(target)}")
+        report_hooks(unwired)
         if hint_text:
             print(hint_text)
         return rc
 
     rc = report(mode, actions, shown, applied=False, new_keys=new_keys,
                     base=(base, base_from), config_readable=config_readable)
+    report_hooks(unwired)
     if hint_text:
         print(hint_text)
     return rc
