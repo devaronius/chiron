@@ -209,15 +209,14 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   installs `researcher-scope.py`, `inspector-scope.py` and `open-items-lane.py` but never
   writes `.claude/settings.json`, and only the last had a settings entry documented. So a
   consumer could install the researcher and inspector, whose runbooks call their boundary
-  enforced, with no boundary at all — and nothing said so. Every installer plan now lists a
-  hook that `settings.json` leaves unwired, wires for too few tools (matchers read as
+  enforced, with no boundary at all — and nothing said so. Every installer plan now lists
+  a hook that `settings.json` leaves unwired, wires for too few tools (matchers read as
   Claude Code reads them, a name list or a regex), or wires only in `settings.local.json`,
   under `HOOKS` (`unwiredHooks` in `--json`). A settings file it cannot read is named,
-  never a crash. README § *Wiring the hooks* and `bootstrap-vault`
-  give the one entry for all three, and the skill's report step names an unwired scope hook
-  rather than calling the agents bounded. The researcher's hook tests gain the wiring checks
-  the inspector's had, and both read matchers the same way: `Edit` used to pass on
-  `NotebookEdit`.
+  never a crash. README § *Wiring the hooks* and `bootstrap-vault` give the one entry for
+  all three, and the skill's report step names an unwired scope hook rather than calling
+  the agents bounded. The researcher's hook tests gain the wiring checks the inspector's
+  had, and both read matchers the same way: `Edit` used to pass on `NotebookEdit`.
 
 ### Upgrading to 4.0.0 — known, not addressed
 

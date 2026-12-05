@@ -1009,6 +1009,8 @@ check "and the installed wiring tests agree" \
   "$(cd "$T42" && python3 -m unittest discover -s .claude/hooks/tests >/dev/null 2>&1; echo $?)" "0"
 jset "$S42" 'd["hooks"]["PreToolUse"][0]["matcher"] = "Bash|Write|Edit$|Notebook"'
 check "a regex matcher is searched, not anchored" "$(inst --target "$T42" --plan 2>&1 | grep -c '^HOOKS')" "0"
+check "and the installed wiring tests agree" \
+  "$(cd "$T42" && python3 -m unittest discover -s .claude/hooks/tests >/dev/null 2>&1; echo $?)" "0"
 jset "$S42" 'd["hooks"]["SessionStart"][0]["matcher"] = "resume"'
 check "a session hook that never fires at startup is listed" \
   "$(sect "$(inst --target "$T42" --plan 2>&1)" HOOKS 'missing startup')" "1"
