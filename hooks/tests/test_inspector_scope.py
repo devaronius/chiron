@@ -975,6 +975,8 @@ def _selects(matcher, tool: str) -> bool:
     on `NotebookEdit` alone; as a `|`-split, a valid `.*` would fail."""
     if not matcher or matcher == '*':
         return True
+    if not isinstance(matcher, str):        # Claude Code rejects it: it selects nothing
+        return False
     if re.fullmatch(r'[A-Za-z0-9_\- ,|]+', matcher):
         return tool in {part.strip() for part in re.split(r'[|,]', matcher)}
     try:

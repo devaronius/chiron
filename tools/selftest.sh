@@ -1007,6 +1007,8 @@ jset "$S42" 'd["hooks"]["PreToolUse"][0]["matcher"] = ".*"'
 check "a regex matcher wires them" "$(inst --target "$T42" --plan 2>&1 | grep -c '^HOOKS')" "0"
 check "and the installed wiring tests agree" \
   "$(cd "$T42" && python3 -m unittest discover -s .claude/hooks/tests >/dev/null 2>&1; echo $?)" "0"
+jset "$S42" 'd["hooks"]["PreToolUse"][0]["matcher"] = "Bash|Write|Edit$|Notebook"'
+check "a regex matcher is searched, not anchored" "$(inst --target "$T42" --plan 2>&1 | grep -c '^HOOKS')" "0"
 jset "$S42" 'd["hooks"]["SessionStart"][0]["matcher"] = "resume"'
 check "a session hook that never fires at startup is listed" \
   "$(sect "$(inst --target "$T42" --plan 2>&1)" HOOKS 'missing startup')" "1"
@@ -1025,9 +1027,11 @@ for bad in 'not json' '[]' '{"hooks": ["x"]}' '{"hooks": "x"}' \
   check "settings $bad: the plan still runs (exit 0)" "$rc" "0"
   grep -q Traceback <<<"$out" && bad "settings $bad: no traceback" || ok "settings $bad: no traceback"
 done
-printf 'not json' > "$S42"
-check "a file that is not JSON is named as such" \
-  "$(inst --target "$T42" --plan 2>&1 | grep -c 'not a JSON object, so read as wiring nothing: .claude/settings.json')" "1"
+for bad in 'not json' '[]'; do
+  printf '%s' "$bad" > "$S42"
+  check "settings $bad is named as not a JSON object" \
+    "$(inst --target "$T42" --plan 2>&1 | grep -c 'not a JSON object, so read as wiring nothing: .claude/settings.json')" "1"
+done
 # A hook moved with --map is found where it sits, and wiring it there clears the list.
 T43=$(new_repo hookwiring-map)
 out=$(inst --target "$T43" --apply --project-name "Map" --base-branch main --map hooks=.claude/myhooks 2>&1)
