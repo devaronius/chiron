@@ -20,6 +20,16 @@ from unittest import mock
 
 from _harness import HOOKS_DIR, REPO_ROOT, scope
 
+#: The vault root as `aios.config.json` names it: the repo root under `vaultAtRepoRoot`,
+#: else `vaultDir` (`docs/` by default). The tests install with every consumer, so a path
+#: spelled `docs/vault/` here failed in a repo-root install whose hook was right. Worked
+#: out from the config, never taken from `scope.VAULT`: expectations derived from the code
+#: under test move with it, and a wrong VAULT would pass every test that uses them.
+_ROOT = ('' if scope.CONFIG.get('vaultAtRepoRoot')
+         else f"{scope.CONFIG.get('vaultDir', 'docs')}/")
+VAULT = f'{_ROOT}vault/'
+WIKI = f'{_ROOT}wiki/'
+
 
 class ScopeCase(unittest.TestCase):
     def assertRefused(self, command: str):
@@ -203,11 +213,11 @@ class TestRedirects(ScopeCase):
 
     def test_a_redirect_into_the_scratchpad_or_the_vault_is_allowed(self):
         self.assertAllowed('ls > /tmp/session/scratchpad/listing.txt')
-        self.assertAllowed('echo x > docs/vault/atlas/concepts/x.md')
+        self.assertAllowed(f'echo x > {VAULT}atlas/concepts/x.md')
 
     def test_a_redirect_is_judged_where_cd_left_the_command(self):
         with tempfile.TemporaryDirectory() as directory:
-            self.assertRefused(f'cd {directory} && echo x > docs/vault/x.md')
+            self.assertRefused(f'cd {directory} && echo x > {VAULT}x.md')
 
 
 class TestBashAllowlist(ScopeCase):
@@ -419,14 +429,19 @@ class TestWriteScope(unittest.TestCase):
     def repo(self, relative: str) -> str:
         return str(REPO_ROOT / relative)
 
+    def test_the_hook_guards_the_vault_the_config_names(self):
+        # The one place the hook's own VAULT is checked rather than used: every other
+        # expectation here is computed from the config above.
+        self.assertEqual(scope.VAULT, VAULT)
+
     def test_the_researchers_one_note_is_allowed(self):
-        self.assertIsNone(scope.refuse_write(self.repo('docs/vault/atlas/concepts/x.md')))
+        self.assertIsNone(scope.refuse_write(self.repo(f'{VAULT}atlas/concepts/x.md')))
 
     def test_a_scratchpad_path_is_allowed_for_answer_files_and_probe_output(self):
         self.assertIsNone(scope.refuse_write('/tmp/session/scratchpad/answer.md'))
 
     def test_the_generated_wiki_is_refused(self):
-        self.assertIn('docs/wiki', scope.refuse_write(self.repo('docs/wiki/index.md')))
+        self.assertIn(WIKI.rstrip('/'), scope.refuse_write(self.repo(f'{WIKI}index.md')))
 
     def test_code_and_harness_paths_are_refused(self):
         self.assertIsNotNone(scope.refuse_write(self.repo('modules/core/lib/x.dart')))
@@ -442,7 +457,7 @@ class TestWriteScope(unittest.TestCase):
         # The harness invokes hooks from the project directory, but a relative path must
         # not mean different things by caller — it now resolves against the repo root.
         import os
-        note = 'docs/vault/atlas/concepts/x.md'
+        note = f'{VAULT}atlas/concepts/x.md'
         cwd = os.getcwd()
         try:
             os.chdir(REPO_ROOT)
@@ -469,12 +484,12 @@ class TestProtectedPaths(unittest.TestCase):
         # .resolve(): on macOS tempfile hands back /var/... while resolve() yields
         # /private/var/..., and refuse_write compares a resolved path to REPO_ROOT.
         root = pathlib.Path(self._dir.name).resolve()
-        self.vault = root / 'docs' / 'vault'
+        self.vault = root / VAULT
         self.works = self.vault / 'efforts' / 'works'
         self.works.mkdir(parents=True)
         self.addCleanup(self._dir.cleanup)
         for attr, value in (('REPO_ROOT', root),
-                            ('PROTECTED', ('docs/vault/efforts/works/',))):
+                            ('PROTECTED', (f'{VAULT}efforts/works/',))):
             patch = mock.patch.object(scope, attr, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -510,11 +525,11 @@ class TestScratchpad(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = (pathlib.Path(raw).resolve()) / 'scratchpad' / 'MobileCarrier'
             (root / 'lib').mkdir(parents=True)
-            (root / 'docs' / 'vault').mkdir(parents=True)
+            (root / VAULT).mkdir(parents=True)
             with mock.patch.object(scope, 'REPO_ROOT', root):
                 self.assertIsNotNone(scope.refuse_write(str(root / 'lib' / 'main.dart')))
                 self.assertIsNone(
-                    scope.refuse_write(str(root / 'docs' / 'vault' / 'n.md')))
+                    scope.refuse_write(str(root / VAULT / 'n.md')))
 
     def test_a_directory_merely_named_like_one_is_not_a_scratchpad(self):
         self.assertIsNotNone(scope.refuse_write('/tmp/scratchpadding/answer.md'))

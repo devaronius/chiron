@@ -53,6 +53,8 @@ you invoked would be a coin toss.
    to it, so write it as a trigger, not a summary. A skill that carries a script should carry
    a `tests/` directory beside it; it installs with the skill, so a consumer can verify their
    own copy after an upgrade (`pdf-builder` is the worked example).
+   It also carries a `.gitignore` holding `__pycache__/`, so running it leaves the consumer's
+   `git status` clean; the selftest fails without one.
 2. Add a row to the intent table in [`seeds/maps/skill-map.md`](../../seeds/maps/skill-map.md),
    including the Invoke column, which must match the skill's `disable-model-invocation`.
 3. Write the CHANGELOG entry — a new skill is a **minor** bump — then
