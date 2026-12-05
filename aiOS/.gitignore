@@ -1,0 +1,3 @@
+# Python caches bytecode beside each module it imports; it is generated per machine,
+# so it stays out of git. chiron ships this file with the payload it covers.
+__pycache__/

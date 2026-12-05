@@ -191,6 +191,14 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   that a path the researcher is given (its note path, what `--dispatch` prints) is already
   repo-relative and used as given. The agent adapter carries the installed catalog path
   (`{{VAULT_PREFIX}}wiki/wiki.catalog.jsonl`).
+- **Running a tool leaves no untracked `__pycache__/` behind** (#43). Python writes
+  bytecode beside each module it imports, so the researcher's one
+  `research-capture.py check` left three untracked folders under `aiOS/tools/` in a run whose
+  promise is "the repo gets exactly one new file" — and a `git add -A` would have committed
+  them into a managed tree. `aiOS/`, `.claude/hooks/` and the two skills that carry Python
+  (`c4-diagrams`, `pdf-builder`) now ship a managed `.gitignore` holding `__pycache__/`.
+  Not `sys.dont_write_bytecode` in each entry script: that misses every caller who imports
+  the package another way, a test run among them.
 
 ### Upgrading to 4.0.0 — known, not addressed
 
@@ -235,6 +243,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `gzip <file>` without `-c`, `file`, and any redirect outside the note and the scratchpad.
   A dispatch prompt or project runbook that relies on one needs rewording. A local edit
   of `.claude/hooks/researcher-scope.py` is CONFLICT.
+- **A `.gitignore` of your own in `aiOS/`, `.claude/hooks/` or the `c4-diagrams` or
+  `pdf-builder` skill folder is CONFLICT** (#43): chiron now ships one there and keeps
+  yours. Add `__pycache__/` to it, or take chiron's. Folders that already exist are
+  ignored from then on but not untracked: `git rm -r --cached` any that were committed.
 - **`note-review`'s process-voice check and the research template still assume a team
   audience called `mobile`** — a MobileCarrier value that came in with #25. A project whose
   own audience is called something else sees every note of its own flagged as outside-facing.
