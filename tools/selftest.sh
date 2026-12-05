@@ -904,5 +904,35 @@ grep -q "Nothing to do" <<<"$out" && ok "healed: a second apply has nothing to d
                                   || bad "healed: a second apply has nothing to do"
 check "healed: and exits 0" "$rc" "0"
 
+# ── 19. running a tool leaves git status clean ───────────────
+head1 "19. __pycache__ — every payload tree with Python ignores it, and a run leaves git clean"
+# Structural: each installed tree holding a .py file ships a .gitignore with the rule —
+# aiOS/ (modules install into it), hooks/, and every skill directory. A new skill with a
+# script and no .gitignore fails here rather than in a consumer's `git status`.
+missing=$(python3 - "$CHIRON" <<'PY19'
+import pathlib, sys
+root = pathlib.Path(sys.argv[1])
+trees = [root / "aiOS", root / "hooks"] + [s.parent for s in (root / "skills").rglob("SKILL.md")]
+for t in trees:
+    if not any(p for p in t.rglob("*.py") if "__pycache__" not in p.parts):
+        continue
+    g = t / ".gitignore"
+    if not g.is_file() or "__pycache__/" not in g.read_text().split():
+        print(t.relative_to(root))
+PY19
+)
+check "every payload tree with Python ships __pycache__/ in a .gitignore" "$missing" ""
+# Behavioural: what the researcher's one command did in a live run (#43).
+T40=$(new_repo pycache)
+inst --target "$T40" --apply --project-name "Pycache" --base-branch main >/dev/null 2>&1
+( cd "$T40" && git add -A && git commit -qm install )
+( cd "$T40" && python3 aiOS/tools/vault/research-capture.py check docs/vault/atlas/concepts/open_item.md \
+    && python3 -m unittest discover -s .claude/hooks/tests ) >/dev/null 2>&1
+made=$(find "$T40" -name __pycache__ -type d -not -path '*/.git/*' | wc -l | tr -d ' ')
+[ "$made" -gt 0 ] && ok "the tools wrote bytecode ($made __pycache__ folders)" \
+                  || bad "the tools wrote bytecode (none found: this scenario tests nothing)"
+check "and git status shows none of it" \
+  "$(cd "$T40" && git status --porcelain --untracked-files=all | grep -c __pycache__)" "0"
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

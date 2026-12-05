@@ -245,8 +245,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   of `.claude/hooks/researcher-scope.py` is CONFLICT.
 - **A `.gitignore` of your own in `aiOS/`, `.claude/hooks/` or the `c4-diagrams` or
   `pdf-builder` skill folder is CONFLICT** (#43): chiron now ships one there and keeps
-  yours. Add `__pycache__/` to it, or take chiron's. Folders that already exist are
-  ignored from then on but not untracked: `git rm -r --cached` any that were committed.
+  yours. Add `__pycache__/` to it, or take chiron's. A `__pycache__/` you already
+  committed stays tracked: `git rm -r --cached` it.
 - **`note-review`'s process-voice check and the research template still assume a team
   audience called `mobile`** — a MobileCarrier value that came in with #25. A project whose
   own audience is called something else sees every note of its own flagged as outside-facing.
