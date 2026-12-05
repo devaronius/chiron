@@ -931,8 +931,11 @@ inst --target "$T40" --apply --project-name "Pycache" --base-branch main >/dev/n
 made=$(find "$T40" -name __pycache__ -type d -not -path '*/.git/*' | wc -l | tr -d ' ')
 [ "$made" -gt 0 ] && ok "the tools wrote bytecode ($made __pycache__ folders)" \
                   || bad "the tools wrote bytecode (none found: this scenario tests nothing)"
+# The global ignore file is switched off, as the installer's own check does: a developer
+# whose ~/.config/git/ignore lists __pycache__/ would otherwise pass this with no .gitignore
+# shipped at all.
 check "and git status shows none of it" \
-  "$(cd "$T40" && git status --porcelain --untracked-files=all | grep -c __pycache__)" "0"
+  "$(cd "$T40" && git -c core.excludesFile=/dev/null status --porcelain --untracked-files=all | grep -c __pycache__)" "0"
 
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
