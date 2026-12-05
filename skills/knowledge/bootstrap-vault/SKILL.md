@@ -206,23 +206,47 @@ So an agent landing at the repo root finds the vault:
   existing content** — append only.
 - In **root mode** the vault's `CLAUDE.md` *is* the repo's; skip this step.
 
-### The SessionStart hook
+### The hooks
 
-`.claude/hooks/open-items-lane.py` ships with the payload but **wires itself nowhere** —
-`.claude/settings.json` is the consumer's file and chiron never writes it. Offer to add the
-entry, and merge rather than replace:
+chiron ships three hooks into `.claude/hooks/` and **wires none of them** — `.claude/settings.json`
+is the consumer's file and chiron never writes it. The plan lists each unwired or partly wired
+hook under `HOOKS`. **Offer to add the entries, and merge rather than replace** — keep every
+entry the file already has, and add to an existing `PreToolUse` or `SessionStart` list rather
+than replacing it:
 
 ```json
-"SessionStart": [
-  { "hooks": [ { "type": "command",
-                 "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/open-items-lane.py\"",
-                 "timeout": 30 } ] }
-]
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash|Write|Edit|NotebookEdit",
+        "hooks": [
+          { "type": "command", "timeout": 30,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/researcher-scope.py\"" },
+          { "type": "command", "timeout": 30,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/inspector-scope.py\"" }
+        ] }
+    ],
+    "SessionStart": [
+      { "hooks": [
+          { "type": "command", "timeout": 30,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/open-items-lane.py\"" }
+        ] }
+    ]
+  }
+}
 ```
 
-It prints the ripe open items at the start of every session and exits 0 whatever happens, so
-a ledger problem can never block a session from starting. Without the wiring the file is
-inert — say so rather than reporting the hook as installed.
+- **`researcher-scope.py` and `inspector-scope.py`** (`PreToolUse`) are the researcher's and
+  inspector's boundary: the command allowlist and the one-note write scope. **Unwired, those
+  agents run with no boundary at all** while their runbooks tell them it is enforced — say
+  that plainly if the user declines; never report the agents as bounded. Each hook judges
+  only its own agent's calls, so both share one matcher, and it must name all four tools.
+- **`open-items-lane.py`** (`SessionStart`) prints the ripe open items at the start of every
+  session and exits 0 whatever happens, so a ledger problem can never block a session.
+- Write them to `settings.json`, not `settings.local.json`: a local file bounds one machine.
+  If the hooks were installed elsewhere with `--map`, point the commands there.
+
+Re-run the plan afterwards: the `HOOKS` block is gone when all three are wired.
 
 ### Fill in `aios.config.json`
 
@@ -241,7 +265,9 @@ the project has one — `{"types": [...], "scope": "\\d+"}` for a ticket-number 
 ## Step 8 — Report & hand off
 
 State the mode, the version installed, what changed, and — explicitly — what you left alone
-and why. Then suggest the next step rather than taking it:
+and why. **If the plan still lists `HOOKS`, say which hooks are unwired and what that leaves
+unbounded** — never report the researcher or inspector as installed and bounded while their
+scope hook is not wired. Then suggest the next step rather than taking it:
 
 > Your vault is live at `<vault>/` on chiron `<version>`, with `aiOS/` at the repo root.
 > To start capturing domain terms, decisions and API contracts, use the

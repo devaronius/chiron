@@ -989,7 +989,9 @@ class TestWiring(unittest.TestCase):
                     if 'inspector-scope.py' in json.dumps(entry)]
         self.assertTrue(matchers, 'inspector-scope.py is not registered')
         for tool in ('Bash', 'Write', 'Edit', 'NotebookEdit'):
-            self.assertTrue(any(tool in m for m in matchers), f'{tool} is not matched')
+            # Whole names: as a substring, `Edit` would pass on `NotebookEdit` alone.
+            self.assertTrue(any(not m or m == '*' or tool in m.split('|') for m in matchers),
+                            f'{tool} is not matched')
 
     def test_it_does_not_displace_the_researcher_hook(self):
         self.assertIn('researcher-scope.py', json.dumps(self.settings['hooks']['PreToolUse']))

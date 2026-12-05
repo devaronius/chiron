@@ -11,6 +11,7 @@ the only thing the harness acts on.
 from __future__ import annotations
 
 import ast
+import json
 import io
 import pathlib
 import tempfile
@@ -18,7 +19,7 @@ import unittest
 from contextlib import redirect_stderr
 from unittest import mock
 
-from _harness import HOOKS_DIR, REPO_ROOT, scope
+from _harness import HOOKS_DIR, REPO_ROOT, scope, settings
 
 #: The vault root as `aios.config.json` names it: the repo root under `vaultAtRepoRoot`,
 #: else `vaultDir` (`docs/` by default). The tests install with every consumer, so a path
@@ -588,6 +589,32 @@ class TestHookContract(unittest.TestCase):
                                   ' "tool_input": {"command": "ls"}}')
         self.assertEqual(code, 2)
         self.assertIn('the hook failed', err)
+
+
+class TestWiring(unittest.TestCase):
+    """The hook only runs if settings.json points at it, on PreToolUse, for every tool it
+    polices (#42). Conditional, as the inspector's: chiron never writes a consumer's
+    settings, so with none here this says so rather than passing or failing a fresh
+    install — the installer's plan reports the hook under HOOKS instead."""
+
+    def setUp(self):
+        self.settings = settings()
+        if self.settings is None:
+            self.skipTest('no .claude/settings.json — the hooks are not wired in this repo')
+        if 'researcher-scope.py' not in json.dumps(self.settings.get('hooks', {})):
+            self.skipTest('researcher-scope.py is not wired in this repo')
+
+    def test_registered_on_pretooluse(self):
+        self.assertIn('researcher-scope.py',
+                      json.dumps(self.settings['hooks'].get('PreToolUse', [])))
+
+    def test_the_matcher_covers_every_tool_the_hook_polices(self):
+        matchers = [entry.get('matcher', '') for entry in self.settings['hooks']['PreToolUse']
+                    if 'researcher-scope.py' in json.dumps(entry)]
+        self.assertTrue(matchers, 'researcher-scope.py is not registered on PreToolUse')
+        for tool in ('Bash', 'Write', 'Edit', 'NotebookEdit'):
+            self.assertTrue(any(not m or m == '*' or tool in m.split('|') for m in matchers),
+                            f'{tool} is not matched')
 
 
 if __name__ == '__main__':

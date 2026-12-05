@@ -950,5 +950,45 @@ for layout in "" "--vault-root notes" "--at-repo-root"; do
   check "the installed hook tests pass (${layout:-default})" "$?" "0"
 done
 
+# ── 21. an unwired hook is reported, the documented entry wires all three ──
+head1 "21. hook wiring — HOOKS lists what settings.json leaves unwired, and the docs' entry clears it"
+# chiron never writes .claude/settings.json, so an installed scope hook can sit inert while
+# the agents' runbooks call their boundary enforced (#42). The plan says so, and the entry
+# the README and bootstrap-vault give must actually wire every hook it ships.
+T42=$(new_repo hookwiring)
+out=$(inst --target "$T42" --apply --project-name "Wire" --base-branch main 2>&1)
+check "a fresh install lists all three hooks as unwired" "$(sect "$out" HOOKS 'not wired')" "3"
+wiring=$(python3 - "$CHIRON" <<'PY21'
+import json, pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+def entry(path, heading):
+    text = (root / path).read_text(encoding="utf-8")
+    return json.loads(re.search(heading + r".*?```json\n(.*?)```", text, re.S).group(1))
+readme = entry("README.md", "### Wiring the hooks")
+skill = entry("skills/knowledge/bootstrap-vault/SKILL.md", "### The hooks")
+print("same" if readme == skill else "differ")
+print(json.dumps(readme))
+PY21
+)
+check "the README and the bootstrap-vault skill give the same entry" "$(head -1 <<<"$wiring")" "same"
+mkdir -p "$T42/.claude" && tail -1 <<<"$wiring" > "$T42/.claude/settings.json"
+out=$(inst --target "$T42" --plan 2>&1)
+check "with the documented entry, nothing is listed" "$(grep -c '^HOOKS' <<<"$out")" "0"
+check "and --json reports no unwired hook" \
+  "$(inst --target "$T42" --plan --json | python3 -c 'import json,sys;print(len(json.load(sys.stdin)["unwiredHooks"]))')" "0"
+tests=$(cd "$T42" && python3 -m unittest discover -s .claude/hooks/tests -v 2>&1)
+check "the installed wiring tests run, and pass, for both scope hooks" \
+  "$(grep -c 'test_the_matcher_covers_every_tool_the_hook_polices .* ok$' <<<"$tests")" "2"
+python3 - "$T42/.claude/settings.json" <<'PY21'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p))
+d["hooks"]["PreToolUse"][0]["matcher"] = "Bash|Write|NotebookEdit"
+json.dump(d, open(p, "w"))
+PY21
+out=$(inst --target "$T42" --plan 2>&1)
+check "a matcher without Edit is listed for both scope hooks" "$(sect "$out" HOOKS 'missing Edit ')" "2"
+tests=$(cd "$T42" && python3 -m unittest discover -s .claude/hooks/tests 2>&1)
+check "and the installed wiring tests fail on it" "$(grep -c '^FAIL: test_the_matcher_covers' <<<"$tests")" "2"
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

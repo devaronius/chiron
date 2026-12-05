@@ -132,7 +132,7 @@ python3 ~/.chiron/tools/chiron-install.py --target . --apply --project-name "Acm
 │   ├── vault/                   # ACE: atlas/ · calendar/ · efforts/ · +/
 │   └── wiki/                    # compiled, queryable summary of the vault — generated
 ├── .claude/skills/              # the framework meta-skills, each with its tests
-├── .claude/hooks/               # session digest + the two agent scope hooks (you wire them)
+├── .claude/hooks/               # session digest + the two agent scope hooks (you wire them: § Wiring the hooks)
 └── .claude/agents/              # thin harness adapters: librarian · researcher · inspector
 ```
 
@@ -195,6 +195,45 @@ The grader refuses a `critical` finding with no reproduced evidence, a grade und
 rule's floor, and a recommendation the grades contradict (medium or above means *Waiting for
 author*). The inspector runs it on its own report in either mode, and your client calls it
 before posting. The rule file is seeded: the floors are your team's call.
+
+### Wiring the hooks
+
+chiron installs three hooks into `.claude/hooks/` and **wires none of them**:
+`.claude/settings.json` is your file, and chiron never writes it. Until you wire them they
+are inert — and for the two scope hooks that means the researcher and inspector run with
+**no boundary at all**, while their runbooks tell them it is enforced. Every installer plan
+lists an unwired or partly wired hook under `HOOKS` until it is fixed.
+
+Merge this into `.claude/settings.json` (not `settings.local.json`, which wires one machine
+and leaves every other clone unbounded); keep any entries you already have:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash|Write|Edit|NotebookEdit",
+        "hooks": [
+          { "type": "command", "timeout": 30,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/researcher-scope.py\"" },
+          { "type": "command", "timeout": 30,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/inspector-scope.py\"" }
+        ] }
+    ],
+    "SessionStart": [
+      { "hooks": [
+          { "type": "command", "timeout": 30,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/open-items-lane.py\"" }
+        ] }
+    ]
+  }
+}
+```
+
+Both scope hooks sit on one matcher: each judges only calls whose `agent_type` is its own
+agent and exits 0 for everything else, so neither constrains the main session or the other
+agent. The matcher must name all four tools — `Write` alone leaves `Edit` free to rewrite
+any file. Moved the hooks with `--map`? Point the commands at the new folder. Then
+`python3 -m unittest discover -s .claude/hooks/tests` checks the wiring as well as the hooks.
 
 ### The inspector's pull-request client
 
