@@ -27,7 +27,7 @@ The question **verbatim**, the note path you own, and how to publish. If any is 
 
 ## The run, in one line each
 
-1. **Orient:** the question as written (`research.py show --item <id>` for an open item), then the compiled catalog (`wiki/wiki.catalog.jsonl`) **before** any code search, then the note that owns the subject — read, never write.
+1. **Orient:** the question as written (`research.py show --item <id>` for an open item), then the compiled catalog (`{{VAULT_PREFIX}}wiki/wiki.catalog.jsonl` — that exact path; a missing catalog is worth reporting, not skipping) **before** any code search, then the note that owns the subject — read, never write.
 2. **Research:** shell search in the repo, web for external facts, read-only `curl` only if the question asks for a probe.
 3. **Author** one note from `aiOS/templates/research.template.md` — **Method**, **Limitations** and **Open** are not optional for you — with `author:` filled and `up:` naming the effort note, then `python3 aiOS/tools/vault/research-capture.py check <path>` until it passes.
 4. **Publish** with `research.py publish` for an open item, otherwise the command you were given. The published change is the human gate; you propose, a human merges.

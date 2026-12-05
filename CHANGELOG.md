@@ -182,6 +182,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   where the old check was a substring of the whole line (a bare host name allows http and
   https on their default ports); and a crash refuses the call instead of letting it run.
   `file` is off the list, as it is for the inspector (`file -C` writes).
+- **The researcher greps the wiki catalog where it is** (#41). Its runbook gave the
+  catalog as `wiki/wiki.catalog.jsonl` and called that vault-relative, but the agent's
+  shell runs at the repo root, so with the default `vaultDir: docs` the grep found no file
+  and the vault-first step read as "the vault has nothing". The runbook now says to prefix
+  a vault path with `vaultDir` in a command, and the agent adapter carries the installed
+  path (`{{VAULT_PREFIX}}wiki/wiki.catalog.jsonl`).
 
 ### Upgrading to 4.0.0 — known, not addressed
 
@@ -190,7 +196,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `aiOS/maps/{skill,vault}-map.md`, the vault's `CLAUDE.md`, `open_item.md` and the wiki's
   `open-item.md` with its catalog row. Until the skill-map is merged, `vault-report` reports
   `[MAP]` for `wayfinder`, `writing-for-agents` and `c4-diagrams` (and for `grill-me` and
-  `grill-with-docs`, which it already did).
+  `grill-with-docs`, which it already did). The researcher adapter's Orient line also
+  carries #41's catalog path now: without the merge an installed researcher keeps grepping
+  `wiki/wiki.catalog.jsonl` from the repo root, though the runbook (managed) says otherwise.
 - **An existing vault's `open-items.md` is the old generated table**, committed. The
   upgrade writes the new ledger to `open-items.local.md` and reports the seeded
   `open-items.md` as REVIEW, leaving the old table in place and stale. Replace it with the

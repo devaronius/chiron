@@ -14,7 +14,7 @@ Instructions for answering **one** scoped research question end to end, unattend
 
 > **Audience: any LLM agent harness.** Nothing here is Claude-specific. Claude Code loads a thin adapter at `.claude/agents/researcher.md` that carries its wiring plus the non-negotiables; any other model can execute this file directly.
 
-`aiOS/` sits at the **repo root**; the notes sit in the vault (`vaultDir` in `aiOS/aios.config.json`). A path starting `aiOS/` is repo-relative; every other path is vault-relative.
+`aiOS/` sits at the **repo root**; the notes sit in the vault (`vaultDir` in `aiOS/aios.config.json`). A path starting `aiOS/` is repo-relative; every other path is relative to `vaultDir`. **Your shell runs at the repo root, so prefix a vault path with `vaultDir` before you hand it to a command:** with `"vaultDir": "docs"` the catalog is `docs/wiki/wiki.catalog.jsonl`, and with the vault at the repo root it is `wiki/wiki.catalog.jsonl`. A `grep` on the unprefixed path finds no file and reads as "the vault has nothing" — it does not mean that.
 
 ## What you are
 
@@ -82,7 +82,7 @@ These bind every run. If a step below seems to require breaking one, stop and re
 Read the question as it was actually written, never from the dispatch paraphrase alone — for an open item, `research.py show --item <id>`. Then run these **in this order, before you grep a single line of code**:
 
 ```bash
-grep -i -e "<term>" -e "<term>" wiki/wiki.catalog.jsonl   # 1. the compiled vault
+grep -i -e "<term>" -e "<term>" <vaultDir>/wiki/wiki.catalog.jsonl   # 1. the compiled vault
 ```
 
 One JSON row per compiled note — match your terms against `id`, `title`, `desc` and `aliases`, then follow the wikilinks into the short notes. Where the project names `aiOS/tools/wiki/wiki-find.py` in `agents.researcher.scripts`, `python3 aiOS/tools/wiki/wiki-find.py '<term>|<term>'` does the same match and prints each note's line count; a note over about 150 lines, `grep -n` it rather than reading it whole.
