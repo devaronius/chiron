@@ -64,7 +64,7 @@ python3 ~/.chiron/tools/chiron-install.py --target "$REPO" --plan
 | **upgrade** | manifest older than chiron | migrations + three-way diff |
 | **verify** | manifest current | report drift; apply only repairs that lose nothing (CHMOD, a due MOVE, UPDATE of a pristine file, ADD of a file the manifest never recorded) |
 
-Each file lands in one of seven buckets, and a directory a migration renames in one of two more. Understand them before you show a plan:
+Each file lands in one of eight buckets, and a directory a migration renames in one of two more. Understand them before you show a plan:
 
 - **ADD** — missing here; will be written.
 - **UPDATE** — provably unmodified since it was shipped, so overwriting loses nothing.
@@ -72,6 +72,10 @@ Each file lands in one of seven buckets, and a directory a migration renames in 
 - **REVIEW** — a `seeded` file (the briefing, the maps, `aios.config.json`, the wiki
   baseline). Written once at install, then yours forever; upstream has moved but the
   installer will not touch it. **This is where you come in** — see Step 6.
+- **MERGE** — a seed that merges itself: the vault's `.gitignore` gains the lines it lacks,
+  and the inspector's `severity-rules.toml` gains each rule new to this vault. Nothing
+  already in the file changes, and a rule the user deleted is not added back. Name each
+  added rule to the user, since it can send a PR back the next time the inspector runs.
 - **CHMOD** — the right bytes, but an executable bit the payload carries is missing (every script an
   older installer wrote landed this way). Only the mode changes.
 - **RETIRE** — dropped upstream and pristine here; will be deleted.

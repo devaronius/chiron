@@ -1248,5 +1248,87 @@ check "--map with no destination is refused (exit 2)" "$?" "2"
 inst --target "$T49" --plan --map hooks=.claude/myhooks >/dev/null 2>&1
 check "--map inside the repo is still taken" "$?" "0"
 
+# ── 23. the severity rules are merged by rule ───────────────
+head1 "23. severity rules — a new rule is added on upgrade, and nothing of the vault's is touched"
+# The rule list is a seed, so it used to come up as REVIEW and gain nothing until someone
+# merged it by hand (#52). A rule new to the vault is now appended; the vault's own floors,
+# its own rules and a rule it deleted stay as they are.
+T52=$(new_repo rules-merge)
+inst --target "$T52" --apply --project-name "Rules" --base-branch main >/dev/null 2>&1
+R52="$T52/aiOS/runbooks/inspector/severity-rules.toml"
+# The seed as 3.0.0–3.1.0 shipped it: today's, without the rule this release adds.
+python3 - "$CHIRON/seeds/inspector-severity-rules.toml" "$R52" <<'PY23'
+import re, sys
+src, dst = sys.argv[1:]
+text = open(src).read()
+text = re.sub(r"\[resource-lifetime\]\n(?:[^\[\n].*\n)*\n", "", text)
+text = re.sub(r'(\[naming\]\nlevel = )"medium"', r'\1"high"', text)        # the vault's own floor
+open(dst, "w").write(text + '\n[my-rule]\nlevel = "low"\ncovers = "ours"\nwhy = "ours"\n')
+PY23
+grep -q '^\[resource-lifetime\]' "$R52" && bad "fixture: the 3.1.0 list lacks the new rule" \
+                                       || ok "fixture: the 3.1.0 list lacks the new rule"
+out=$(inst --target "$T52" --plan 2>&1)
+check "the plan adds the new rule, as a MERGE" \
+  "$(sect "$out" MERGE 'severity-rules.toml  — adds rule(s) resource-lifetime')" "1"
+check "and does not send the file to REVIEW" "$(sect "$out" REVIEW 'severity-rules.toml')" "0"
+inst --target "$T52" --apply >/dev/null 2>&1
+rules52 () { python3 -c 'import sys,tomllib;d=tomllib.load(open(sys.argv[1],"rb"));print(sys.argv[2] in d, d.get("naming",{}).get("level"), "my-rule" in d)' "$R52" "$1"; }
+check "after --apply the rule is there, the vault's floor and own rule kept" \
+  "$(rules52 resource-lifetime)" "True high True"
+check "and the vault's grader now takes a finding under it" \
+  "$(cd "$T52" && python3 -c 'import sys;sys.path.insert(0,"aiOS/tools");from aios.inspector import grading;print(grading.load_rules()["resource-lifetime"]["ceiling"])')" "medium"
+check "a second plan says nothing about the file" \
+  "$(inst --target "$T52" --plan 2>&1 | grep -c 'severity-rules.toml')" "0"
+# A rule the vault deleted was shipped to it, so it is never added back.
+python3 - "$R52" <<'PY23'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r"\[naming\]\n(?:[^\[\n].*\n)*\n", "", t))
+PY23
+check "a rule the vault deleted is not added back" \
+  "$(inst --target "$T52" --plan 2>&1 | grep -c 'severity-rules.toml')" "0"
+# A list that does not parse is never written into: REVIEW, said why.
+printf '[broken\n' > "$R52"
+out=$(inst --target "$T52" --apply 2>&1)
+check "an unreadable list: no traceback" "$(grep -c Traceback <<<"$out")" "0"
+check "and it is a REVIEW that says why" "$(sect "$out" REVIEW 'not readable as TOML')" "1"
+check "and it is left as it was" "$(cat "$R52")" "[broken"
+
+# A rule chiron changes later: a REVIEW where the vault kept chiron's wording, silence
+# where it tuned the rule itself. The vault's copy is never rewritten either way.
+RFIX="$WORK/chiron-rules-next"; mkdir -p "$RFIX"
+( cd "$CHIRON" && tar cf - --exclude=./.git --exclude=./.git/* . ) | ( cd "$RFIX" && tar xf - )
+python3 - "$RFIX/seeds/inspector-severity-rules.toml" <<'PY23'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r'(\[pr-title-format\]\nlevel = )"medium"', r'\1"high"', t))
+PY23
+printf '# Changelog\n\n## [%s] — selftest fixture\n' "$NEXT" > "$RFIX/CHANGELOG.md"
+python3 "$RFIX/tools/chiron-release.py" --set "$NEXT" >/dev/null || bad "rules fixture release failed"
+check "a release records the seed's rules, and --check verifies them" \
+  "$(python3 -c 'import json,sys;h=json.load(open(sys.argv[1]));print(sys.argv[2] in h["seeds/inspector-severity-rules.toml"])' "$RFIX/.chiron-seed-rules.json" "$NEXT")$(python3 "$RFIX/tools/chiron-release.py" --check >/dev/null 2>&1; echo $?)" "True0"
+# Once released, the new rule is in the history too — at the new version, which a vault
+# on the old one never had. It must still be added there.
+T54=$(new_repo rules-after-release)
+inst --target "$T54" --apply --project-name "After" --base-branch main >/dev/null 2>&1
+python3 - "$T54/aiOS/runbooks/inspector/severity-rules.toml" <<'PY23'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r"\[resource-lifetime\]\n(?:[^\[\n].*\n)*\n", "", t))
+PY23
+check "after the release, a vault on the old version still gets the new rule" \
+  "$(sect "$(python3 "$RFIX/tools/chiron-install.py" --target "$T54" --plan 2>&1)" MERGE 'adds rule(s) resource-lifetime')" "1"
+T53=$(new_repo rules-upstream)
+inst --target "$T53" --apply --project-name "Up" --base-branch main >/dev/null 2>&1
+before=$(cat "$T53/aiOS/runbooks/inspector/severity-rules.toml")
+out=$(python3 "$RFIX/tools/chiron-install.py" --target "$T53" --apply 2>&1)
+check "a rule chiron changed that the vault never edited is a REVIEW, named" \
+  "$(sect "$out" REVIEW 'upstream changed rule(s) pr-title-format')" "1"
+check "and the vault's copy is not rewritten" \
+  "$(cat "$T53/aiOS/runbooks/inspector/severity-rules.toml")" "$before"
+sed -i.bak '/^\[pr-title-format\]/,/^why/ s/^level = "medium"/level = "low"/' "$T53/aiOS/runbooks/inspector/severity-rules.toml"
+check "a rule the vault tuned itself is left unmentioned" \
+  "$(python3 "$RFIX/tools/chiron-install.py" --target "$T53" --plan 2>&1 | grep -c 'severity-rules.toml')" "0"
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

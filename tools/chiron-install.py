@@ -70,12 +70,14 @@ import shutil
 import stat
 import subprocess
 import sys
+import tomllib
 from urllib.parse import unquote
 from datetime import date
 from pathlib import Path
 
 CHIRON_ROOT = Path(__file__).resolve().parents[1]
 HASHES_PATH = CHIRON_ROOT / ".chiron-hashes.json"
+RULES_HISTORY_PATH = CHIRON_ROOT / ".chiron-seed-rules.json"
 MIGRATIONS_PATH = CHIRON_ROOT / "migrations.json"
 # Optional modules: `modules/<name>/` mirrors the payload layout (aiOS/, seeds/) plus a
 # module.json with a description and the extra scaffold directories. A repo opts in with
@@ -542,6 +544,85 @@ def seed_lines(data: bytes) -> list[str]:
             if l.strip() and not l.lstrip().startswith("#")]
 
 
+# Seeds merged by rule: a TOML file of named tables, each a rule the consumer may tune.
+# The file is theirs, so no rule in it is ever changed. What an upgrade adds is each rule
+# new to this vault — one no chiron version up to the vault's own ever shipped — so a
+# rule the consumer deleted, having been shipped to them, is never added back.
+RULE_SEEDS = {"seeds/inspector-severity-rules.toml"}
+
+
+def rule_tables(data: bytes) -> dict | None:
+    """The rules a TOML seed holds, by name; None when it does not parse."""
+    try:
+        doc = tomllib.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+        return None
+    return {name: t for name, t in doc.items() if isinstance(t, dict)}
+
+
+def rule_sha(table: dict) -> str:
+    """A rule's identity, by what it says rather than how it is laid out."""
+    return sha(json.dumps(table, sort_keys=True).encode("utf-8"))
+
+
+def rule_blocks(text: str) -> dict[str, list[str]]:
+    """Each `[name]` table's lines as the seed writes them, trailing blanks dropped."""
+    blocks: dict[str, list[str]] = {}
+    current = None
+    for line in text.splitlines():
+        m = re.fullmatch(r"\[([A-Za-z0-9_-]+)\]\s*", line)
+        if m:
+            current = m.group(1)
+            blocks[current] = []
+        if current is not None:
+            blocks[current].append(line)
+    for lines in blocks.values():
+        while lines and (not lines[-1].strip() or lines[-1].lstrip().startswith("#")):
+            lines.pop()
+    return blocks
+
+
+def rules_shipped(src: str, up_to: str | None) -> dict[str, set[str]]:
+    """Every version of each rule chiron shipped in `src`, up to and including `up_to`
+    (every version when the vault's own is unknown, as on adopt)."""
+    shipped: dict[str, set[str]] = {}
+    history = read_json(RULES_HISTORY_PATH, {})
+    versions = history.get(src) if isinstance(history, dict) else None
+    for ver, rules in (versions or {}).items():
+        if not isinstance(rules, dict) or (up_to and semver(ver) > semver(up_to)):
+            continue
+        for name, digest in rules.items():
+            shipped.setdefault(name, set()).add(digest)
+    return shipped
+
+
+def plan_rule_seed(dest: Path, dest_rel: str, item, want: bytes,
+                   installed_version: str | None) -> list[dict]:
+    """What an upgrade does to a rule-merged seed: append the rules new to this vault,
+    and send the file to REVIEW only for a rule chiron changed that the consumer never
+    did. A rule the consumer edited, added or deleted is theirs and goes unmentioned."""
+    have = rule_tables(dest.read_bytes())
+    if have is None:
+        return [dict(action="review", dest=dest_rel, src=item.src, cls=item.cls, sha="",
+                     note="not readable as TOML, so no rule could be added — merge by hand")]
+    ours = rule_tables(want) or {}
+    shipped = rules_shipped(item.src, installed_version)
+    new = [n for n in ours if n not in have and n not in shipped]
+    changed = [n for n in ours if n in have and rule_sha(have[n]) != rule_sha(ours[n])
+               and rule_sha(have[n]) in shipped.get(n, set())]
+    out = []
+    if new:
+        blocks = rule_blocks(want.decode("utf-8"))
+        lines = [l for n in new for l in ["", *blocks[n]]]
+        out.append(dict(action="merge", dest=dest_rel, src=item.src, cls=item.cls, sha="",
+                        lines=lines, note=f"adds rule(s) {', '.join(new)} — yours stay"))
+    if changed:
+        out.append(dict(action="review", dest=dest_rel, src=item.src, cls=item.cls, sha="",
+                        note=f"upstream changed rule(s) {', '.join(changed)}, which you "
+                             "never edited — merge by hand"))
+    return out
+
+
 def missing_rules(dest: Path, rules: list[str], target: Path) -> list[str]:
     """The seed rules an existing .gitignore still lacks.
 
@@ -721,6 +802,10 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                 actions.append(dict(action="merge", dest=dest_rel, src=item.src, cls=item.cls,
                                     sha="", lines=missing,
                                     note=f"adds {', '.join(missing)} — your lines stay"))
+            continue
+
+        if item.src in RULE_SEEDS and dest.is_file() and not dest.is_symlink():
+            actions += plan_rule_seed(dest, dest_rel, item, want, installed_version)
             continue
 
         if not dest.exists():

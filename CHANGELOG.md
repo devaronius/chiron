@@ -57,6 +57,14 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   to the skill that owns lifetimes. Found downstream: a service-locator registration kept
   an API client in memory for the app's whole life although it was used only on save, and
   nothing made the inspector look.
+- **The inspector's severity rules merge themselves on upgrade** (#52). The rule list was a
+  seed like any other: a new rule arrived as REVIEW and reached no vault until someone
+  merged it by hand. The installer now appends each rule new to the vault — one no chiron
+  version up to the vault's own shipped — and changes nothing already there: your floors,
+  your own rules, and a rule you deleted stay as they are. A rule chiron changes that you
+  never edited is a REVIEW naming it. Each release records its rules in
+  `.chiron-seed-rules.json` (filled in from the tags for 3.0.0–3.1.0) so the installer can
+  tell a new rule from a deleted one.
 
 ### Changed
 
@@ -247,10 +255,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `grill-with-docs`, which it already did). The researcher adapter's Orient line also
   carries #41's catalog path now: without the merge an installed researcher keeps grepping
   `wiki/wiki.catalog.jsonl` from the repo root, though the runbook (managed) says otherwise.
-- **`resource-lifetime` arrives in a seed** (#52). `aiOS/runbooks/inspector/severity-rules.toml`
-  is yours, so the upgrade reports it as REVIEW and adds nothing. Until you copy the new
-  `[resource-lifetime]` block into it, the grader refuses a finding under that rule as
-  unknown, so the runbook has the check report under `unlisted` meanwhile.
+- **`resource-lifetime` is added to your severity rules on `--apply`** (#52), as a MERGE.
+  It is graded medium, so the first inspector run after the upgrade can send a PR back for
+  it. If your `severity-rules.toml` does not parse as TOML, it is a REVIEW instead and nothing
+  is added; the runbook then reports the check under `unlisted` until you fix it.
 - **An existing vault's `open-items.md` is the old generated table**, committed. The
   upgrade writes the new ledger to `open-items.local.md` and reports the seeded
   `open-items.md` as REVIEW, leaving the old table in place and stale. Replace it with the
