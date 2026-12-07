@@ -142,8 +142,10 @@ RECORD_FIELDS = ("sha256", "shipped", "cls", "src", "installedAs")
 
 
 def _inside(rel) -> bool:
-    """A non-empty relative path that stays inside the repo: no root, no `..` part."""
-    if not isinstance(rel, str) or not rel.strip():
+    """A non-empty relative path that stays inside the repo: no root, no `..` part, and no
+    NUL, which no filesystem call accepts. (`.` is the repo itself: fine for a vault; an
+    installedAs naming any folder is dropped where the manifest is read.)"""
+    if not isinstance(rel, str) or not rel.strip() or "\0" in rel:
         return False
     path = Path(rel)
     return not path.is_absolute() and ".." not in path.parts
@@ -162,14 +164,16 @@ def normalize_manifest(m) -> dict | None:
     path. A field nothing reads (`upgradedAt`) is no reason to refuse the manifest."""
     if not isinstance(m, dict):
         return None
-    if not m.get("vaultAtRepoRoot") and not _inside(m.get("vaultRoot")):
+    # Only a real `true` puts the vault at the root: the string "false" is truthy.
+    at_root = m.get("vaultAtRepoRoot") is True
+    if not at_root and not _inside(m.get("vaultRoot")):
         return None
     tokens, modules, files = m.get("tokens", {}), m.get("modules", []), m.get("files", {})
     if not (isinstance(tokens, dict) and isinstance(modules, list) and isinstance(files, dict)
             and all(isinstance(rec, dict) for rec in files.values())):
         return None
     out = {"vaultRoot": m["vaultRoot"] if isinstance(m.get("vaultRoot"), str) else ".",
-           "vaultAtRepoRoot": bool(m.get("vaultAtRepoRoot")),
+           "vaultAtRepoRoot": at_root,
            "tokens": {k: v for k, v in tokens.items() if isinstance(v, str)},
            "modules": [v for v in modules if isinstance(v, str)],
            "files": {}}
@@ -1278,6 +1282,18 @@ def main() -> int:
     if args.at_repo_root and args.vault_root:
         print("✗ --at-repo-root and --vault-root are mutually exclusive", file=sys.stderr)
         return 2
+    # The vault and every payload file live inside the repo (README § What gets
+    # installed): a manifest naming a place outside it is refused when read, so the flags
+    # that would write one are refused here, before anything is written.
+    if args.vault_root is not None and not _inside(args.vault_root):
+        print(f"✗ --vault-root must be a folder inside the repo, got: {args.vault_root}",
+              file=sys.stderr)
+        return 2
+    for spec in args.map:
+        dest = spec.split("=", 1)[1].strip() if "=" in spec else ""
+        if dest and not _inside(dest):
+            print(f"✗ --map must install inside the repo, got: {spec}", file=sys.stderr)
+            return 2
 
     # An existing install decides its own layout; only a fresh one takes it from flags.
     # The manifest lives beside `aiOS/` at the repo root. Before 2.0.0 it lived under the
@@ -1288,6 +1304,10 @@ def main() -> int:
     # One that is merely untidy is cleaned and read (normalize_manifest).
     def _manifest(path: Path) -> dict:
         found = normalize_manifest(read_json(path, None))
+        # An installedAs naming a folder (`aiOS`) would be read and written as the file.
+        for rec in (found or {}).get("files", {}).values():
+            if "installedAs" in rec and (target / rec["installedAs"]).is_dir():
+                del rec["installedAs"]
         if path.exists() and found is None:
             print(f"⚠ {path.relative_to(target)} is not a manifest this chiron can read (not "
                   f"JSON, or naming no vault inside the repo), so this run treats the vault "

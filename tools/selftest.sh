@@ -1122,6 +1122,33 @@ check "and writes a manifest that reads back" \
 git -C "$T48" checkout -q -- aiOS/.chiron-install.json
 check "and a sound manifest is still read as it was" \
   "$(inst --target "$T48" --plan 2>&1 | grep -c 'is not a manifest\|mode: adopt')" "0"
+# Paths the filesystem refuses, and a string read as a boolean: each ended a run, or
+# moved the vault, while passing a check that read only the path's text.
+for edit in 'd["files"][next(iter(d["files"]))]["installedAs"] = "."' \
+            'd["files"][next(iter(d["files"]))]["installedAs"] = "aiOS"' \
+            'd["vaultRoot"] = "do\0cs"'; do
+  for run in --plan --apply; do
+    m48 "$edit"
+    out=$(inst --target "$T48" $run 2>&1)
+    check "a manifest with $edit: $run ends without a traceback" "$(grep -c Traceback <<<"$out")" "0"
+    git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+  done
+done
+m48 'd["vaultAtRepoRoot"] = "false"'
+out=$(inst --target "$T48" --apply 2>&1)
+check "vaultAtRepoRoot \"false\" leaves the vault where it is" \
+  "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["vaultRoot"])' "$T48/aiOS/.chiron-install.json")" "docs"
+check "and adds no vault at the repo root" "$([ -e "$T48/vault" ] && echo 1 || echo 0)" "0"
+git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+# What is refused when read is refused when asked for: the installer never writes a
+# manifest it would then refuse.
+T49=$(new_repo outside)
+inst --target "$T49" --plan --vault-root ../shared >/dev/null 2>&1
+check "--vault-root outside the repo is refused (exit 2)" "$?" "2"
+inst --target "$T49" --plan --map aiOS/tools/vault=../ext >/dev/null 2>&1
+check "--map outside the repo is refused (exit 2)" "$?" "2"
+inst --target "$T49" --plan --map hooks=.claude/myhooks >/dev/null 2>&1
+check "--map inside the repo is still taken" "$?" "0"
 
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
