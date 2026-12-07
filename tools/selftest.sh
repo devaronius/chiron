@@ -1080,10 +1080,47 @@ for file in aiOS/aios.config.json aiOS/.chiron-install.json; do
     done
   done
 done
-check "a manifest of the wrong shape is not read" \
-  "$(printf '{"vaultRoot": "docs", "files": {"a": {"installedAs": 5}}}' > "$T48/aiOS/.chiron-install.json"; inst --target "$T48" --plan 2>&1 | grep -c 'is not a manifest this chiron can read')" "1"
+# Refused only where nothing sound is left: a vault outside the repo would be written to.
+m48 () { python3 - "$T48/aiOS/.chiron-install.json" "$1" <<'PY22'
+import json, sys
+p, expr = sys.argv[1:]; d = json.load(open(p)); exec(expr); json.dump(d, open(p, "w"))
+PY22
+}
+for root in '""' '"/tmp/x"' '"../x"'; do
+  m48 "d['vaultRoot'] = $root"
+  out=$(inst --target "$T48" --plan --json 2>&1)
+  check "a vaultRoot of $root is refused" "$(grep -c 'is not a manifest this chiron can read' <<<"$out")" "1"
+  check "and nothing is planned outside the repo" \
+    "$(sed -n '/^{/,$p' <<<"$out" | python3 -c 'import json,sys;print(sum(a["dest"].startswith(("/","..")) for a in json.load(sys.stdin)["actions"]))')" "0"
+  git -C "$T48" checkout -q -- aiOS/.chiron-install.json
+done
+# Untidy is cleaned and read, never refused: main read these as a sound manifest.
+for edit in 'd["upgradedAt"] = None' 'd["files"][next(iter(d["files"]))]["shipped"] = 3' \
+            'd["files"][next(iter(d["files"]))]["installedAs"] = 5'; do
+  m48 "$edit"
+  out=$(inst --target "$T48" --plan 2>&1)
+  check "a manifest with $edit is still read as it was" \
+    "$(grep -c 'is not a manifest\|mode: adopt' <<<"$out")" "0"
+  git -C "$T48" checkout -q -- aiOS/.chiron-install.json
+done
+m48 'd["files"][next(k for k in d["files"] if k.endswith("researcher-scope.py"))]["installedAs"] = "../../outside.md"'
+check "an installedAs outside the repo is not followed" \
+  "$(inst --target "$T48" --plan --json 2>/dev/null | grep -c 'outside.md')" "0"
 git -C "$T48" checkout -q -- aiOS/.chiron-install.json
-check "and a sound one is still read as it was" \
+# A record field nested past json.dumps's stack is dropped on read, so the re-write holds.
+python3 - "$T48/aiOS/.chiron-install.json" <<'PY22'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); k = next(iter(d["files"]))
+s = json.dumps(d).replace('"files": {"%s": {' % k,
+                          '"files": {"%s": {"note": %s, ' % (k, "[" * 118000 + "]" * 118000), 1)
+open(p, "w").write(s)
+PY22
+out=$(inst --target "$T48" --apply 2>&1)
+check "a record nested too deep to re-write: --apply ends without a traceback" "$(grep -c Traceback <<<"$out")" "0"
+check "and writes a manifest that reads back" \
+  "$(python3 -c 'import json,sys;json.load(open(sys.argv[1]));print(1)' "$T48/aiOS/.chiron-install.json" 2>/dev/null)" "1"
+git -C "$T48" checkout -q -- aiOS/.chiron-install.json
+check "and a sound manifest is still read as it was" \
   "$(inst --target "$T48" --plan 2>&1 | grep -c 'is not a manifest\|mode: adopt')" "0"
 
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"

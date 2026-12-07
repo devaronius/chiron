@@ -137,31 +137,51 @@ def sha(data: bytes) -> str:
 JSON_UNREADABLE = (OSError, ValueError, RecursionError)
 
 
-def manifest_shape_ok(m) -> bool:
-    """Whether a parsed manifest has the shape every reader of it assumes: the layout, the
-    tokens, the modules and each file record, typed as `apply_plan` writes them. A manifest
-    is chiron's file, but it sits in the consumer's repo and can be hand-edited; one that
-    fails here is read as none rather than crashing a field access later."""
+# The fields of a file record, each a string as `apply_plan` writes it.
+RECORD_FIELDS = ("sha256", "shipped", "cls", "src", "installedAs")
+
+
+def _inside(rel) -> bool:
+    """A non-empty relative path that stays inside the repo: no root, no `..` part."""
+    if not isinstance(rel, str) or not rel.strip():
+        return False
+    path = Path(rel)
+    return not path.is_absolute() and ".." not in path.parts
+
+
+def normalize_manifest(m) -> dict | None:
+    """A parsed manifest made safe to read, or None when it cannot be.
+
+    A manifest is chiron's file, but it sits in the consumer's repo and can be hand-edited.
+    It is refused only where nothing sound is left to read: not an object, a layout that
+    names no vault inside the repo (an empty, absolute or `..` vaultRoot would write outside
+    it), or a container of the wrong kind. Everything else is kept and cleaned: a field
+    the installer would index is kept only as a string, a record keeps only its own string
+    fields (so an odd value can neither crash a read nor overflow the manifest's re-write),
+    and an `installedAs` outside the repo is dropped, judging that file at its default
+    path. A field nothing reads (`upgradedAt`) is no reason to refuse the manifest."""
     if not isinstance(m, dict):
-        return False
-    if m.get("vaultAtRepoRoot") is not True and not isinstance(m.get("vaultRoot"), str):
-        return False
-    for key in ("chironVersion", "installedAt", "upgradedAt"):
-        if key in m and not isinstance(m[key], str):
-            return False
-    if "vaultAtRepoRoot" in m and not isinstance(m["vaultAtRepoRoot"], bool):
-        return False
+        return None
+    if not m.get("vaultAtRepoRoot") and not _inside(m.get("vaultRoot")):
+        return None
     tokens, modules, files = m.get("tokens", {}), m.get("modules", []), m.get("files", {})
-    if not (isinstance(tokens, dict) and all(isinstance(v, str) for v in tokens.values())):
-        return False
-    if not (isinstance(modules, list) and all(isinstance(v, str) for v in modules)):
-        return False
-    if not isinstance(files, dict):
-        return False
-    return all(isinstance(rec, dict) and all(isinstance(rec[k], str) for k in
-                                             ("sha256", "shipped", "cls", "src", "installedAs")
-                                             if k in rec)
-               for rec in files.values())
+    if not (isinstance(tokens, dict) and isinstance(modules, list) and isinstance(files, dict)
+            and all(isinstance(rec, dict) for rec in files.values())):
+        return None
+    out = {"vaultRoot": m["vaultRoot"] if isinstance(m.get("vaultRoot"), str) else ".",
+           "vaultAtRepoRoot": bool(m.get("vaultAtRepoRoot")),
+           "tokens": {k: v for k, v in tokens.items() if isinstance(v, str)},
+           "modules": [v for v in modules if isinstance(v, str)],
+           "files": {}}
+    for key in ("chironVersion", "installedAt", "upgradedAt"):
+        if isinstance(m.get(key), str):
+            out[key] = m[key]
+    for dest, rec in files.items():
+        kept = {k: rec[k] for k in RECORD_FIELDS if isinstance(rec.get(k), str)}
+        if "installedAs" in kept and not _inside(kept["installedAs"]):
+            del kept["installedAs"]
+        out["files"][dest] = kept
+    return out
 
 
 def read_json(p: Path, default):
@@ -1262,17 +1282,17 @@ def main() -> int:
     # An existing install decides its own layout; only a fresh one takes it from flags.
     # The manifest lives beside `aiOS/` at the repo root. Before 2.0.0 it lived under the
     # vault, so a vault that has not been migrated yet is still found and still upgrades.
-    # A manifest that is not a JSON object of the shape chiron writes is read as none — the vault adopts, judging each
-    # file against every hash chiron has shipped, which is the path a lost manifest has
-    # always taken — and said so, since the next --apply writes a new one over it.
+    # A manifest with nothing sound to read is read as none — the vault adopts, judging
+    # each file against every hash chiron has shipped, which is the path a lost manifest
+    # has always taken — and said so, since the next --apply writes a new one over it.
+    # One that is merely untidy is cleaned and read (normalize_manifest).
     def _manifest(path: Path) -> dict:
-        found = read_json(path, None)
-        if path.exists() and not manifest_shape_ok(found):
+        found = normalize_manifest(read_json(path, None))
+        if path.exists() and found is None:
             print(f"⚠ {path.relative_to(target)} is not a manifest this chiron can read (not "
-                  f"JSON, or not the shape it writes), so this run treats the vault as having "
-                  f"none: each file is judged against chiron's hash history, and --apply "
-                  f"writes a new manifest.", file=sys.stderr)
-            return {}
+                  f"JSON, or naming no vault inside the repo), so this run treats the vault "
+                  f"as having none: each file is judged against chiron's hash history, and "
+                  f"--apply writes a new manifest.", file=sys.stderr)
         return found or {}
 
     manifest = _manifest(target / MANIFEST_REL)
