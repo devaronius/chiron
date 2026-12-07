@@ -1183,8 +1183,9 @@ git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
 # report asks for would add a fresh copy and say "Nothing to do", the consumer's edited
 # file stranded at its old path.
 T50=$(new_repo refused-rename)
-mkdir -p "$T50/docs/aiOS/scripts" "$T50/docs/ideaVerse"
+mkdir -p "$T50/docs/aiOS/scripts" "$T50/docs/aiOS/agents" "$T50/docs/ideaVerse"
 cp "$CHIRON/aiOS/tools/vault/note-review.py" "$T50/docs/aiOS/scripts/note-review.py"
+cp "$CHIRON/aiOS/runbooks/librarian.runbook.md" "$T50/docs/aiOS/agents/librarian.md"  # lands
 printf '\n# MY 1.x EDIT\n' >> "$T50/docs/aiOS/scripts/note-review.py"
 mine50=$(shasum < "$T50/docs/aiOS/scripts/note-review.py")
 cat > "$T50/docs/aiOS/.chiron-install.json" <<JSON
@@ -1198,10 +1199,15 @@ check "a refused rename: no traceback" "$(grep -c Traceback <<<"$out")" "0"
 check "and it is listed as NOT WRITTEN" \
   "$(sect "$out" NOT 'docs/aiOS/scripts/note-review.py → ')" "1"
 check "and exits 1" "$rc" "1"
+check "the renames that landed before it are named (#50)" \
+  "$(sect "$out" RENAMED 'docs/aiOS/agents/librarian.md → aiOS/runbooks/librarian.runbook.md')" "1"
+check "and are on disk as named" "$([ -f "$T50/aiOS/runbooks/librarian.runbook.md" ] && echo 1 || echo 0)" "1"
+check "and only those: nothing refused or skipped is named as done" "$(sect "$out" RENAMED ' → ')" "1"
 check "and nothing past the renames is written: the old manifest stands" \
   "$([ -e "$T50/aiOS/.chiron-install.json" ] && echo 1 || echo 0)$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["chironVersion"])' "$T50/docs/aiOS/.chiron-install.json")" "01.1.1"
 rm -f "$T50/aiOS/tools"
-inst --target "$T50" --apply >/dev/null 2>&1
+out=$(inst --target "$T50" --apply 2>&1)
+check "a run that is not stopped has no RENAMED section" "$(grep -c '^RENAMED' <<<"$out")" "0"
 check "cleared and re-run, the edited file is moved, not replaced" \
   "$(shasum < "$T50/aiOS/tools/vault/note-review.py" 2>/dev/null)" "$mine50"
 check "and nothing is left at the old path" \
@@ -1214,12 +1220,14 @@ check "and the next plan keeps the edit a CONFLICT, nothing else to do" \
 T51=$(new_repo refused-move)
 inst --target "$T51" --apply --project-name "Moved" --base-branch main >/dev/null 2>&1
 mv "$T51/aiOS/tools/vault" "$T51/aiOS/tools/ideaVerse"
+mv "$T51/docs/vault" "$T51/docs/ideaVerse"                  # a move that lands
 printf 'print("mine")\n' > "$T51/aiOS/tools/ideaVerse/local/mine.py"
 printf '# an older shipped copy\n' > "$T51/aiOS/tools/ideaVerse/vault-report.py"
 python3 - "$T51/aiOS/.chiron-install.json" <<'PY22'
 import hashlib, json, sys
 p = sys.argv[1]; m = json.load(open(p)); m["chironVersion"] = "2.0.0"
-m["files"] = {k.replace("aiOS/tools/vault/", "aiOS/tools/ideaVerse/", 1): v for k, v in m["files"].items()}
+m["files"] = {k.replace("aiOS/tools/vault/", "aiOS/tools/ideaVerse/", 1).replace("docs/vault/", "docs/ideaVerse/", 1): v
+              for k, v in m["files"].items()}
 m["files"]["aiOS/tools/ideaVerse/vault-report.py"]["sha256"] = hashlib.sha256(b"# an older shipped copy\n").hexdigest()
 json.dump(m, open(p, "w"), indent=2)
 PY22
@@ -1230,6 +1238,9 @@ out=$(inst --target "$T51" --apply 2>&1); rc=$?
 chmod 755 "$T51/aiOS/tools"
 check "a refused move: no traceback" "$(grep -c Traceback <<<"$out")" "0"
 check "and it stops, exit 1" "$(grep -c '^✗ stopped' <<<"$out")$rc" "11"
+check "the move that landed before it is named under MOVE, the refused one under NOT WRITTEN (#50)" \
+  "$(sect "$out" MOVE 'docs/vault')$(sect "$out" MOVE 'aiOS/tools/vault')$(sect "$out" NOT 'aiOS/tools/vault')" "101"
+check "and it is on disk as named" "$([ -d "$T51/docs/vault" ] && [ ! -e "$T51/docs/ideaVerse" ] && echo 1 || echo 0)" "1"
 check "and nothing is written into the destination, nor the version stamped" \
   "$([ -e "$T51/aiOS/tools/vault" ] && echo 1 || echo 0)$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["chironVersion"])' "$T51/aiOS/.chiron-install.json")" "02.0.0"
 inst --target "$T51" --apply >/dev/null 2>&1

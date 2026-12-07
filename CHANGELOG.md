@@ -162,6 +162,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Fixed
 
+- **A stopped `--apply` names what it already moved** (#50). When a migration rename or
+  directory move is refused, the apply stops before anything else is written, and its
+  report used to list only the refused paths. The renames and moves that landed first were
+  done but unnamed, though the user was told to clear a path and re-run. They are now
+  listed: renamed files under **RENAMED**, directories under **MOVE**. A run that is not
+  stopped reports as before.
 - **A run finishes whatever `aiOS/aios.config.json` and the manifest hold** (#48). A file
   nested past the parser's stack, a manifest of the wrong shape, or a path in it that the
   filesystem refuses each ended plan, apply and verify in a traceback, part-way through a

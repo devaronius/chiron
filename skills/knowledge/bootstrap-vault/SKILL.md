@@ -89,7 +89,9 @@ Each file lands in one of eight buckets, and a directory a migration renames in 
   where a folder must go, a name too long, a permission). Everything else was applied, and
   the manifest keeps the old record for that path — except a refused migration rename or
   directory move, which stops the apply before anything else is written, so the next run
-  retries it.
+  retries it. A stopped apply also lists what already landed: renamed files under
+  **RENAMED**, directories under **MOVE**. Those are on disk now, so tell the user before
+  they clear the path.
   After the apply, name each path and its reason to the user; once they have cleared it,
   re-run `--apply`.
 

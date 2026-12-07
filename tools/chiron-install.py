@@ -1005,13 +1005,17 @@ def plan_renames(vault_prefix: str, migrations: list[dict]) -> list[tuple[str, s
 
 def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                actions: list[dict], migrations: list[dict], manifest: dict,
-               failed: list[dict]) -> dict | None:
+               failed: list[dict], done: list[dict]) -> dict | None:
     # Every write below can be refused by the filesystem for reasons no reading of the
     # path's text predicts — a file standing where a folder must go, a name too long, a
     # permission. One refused write must not abandon the run halfway: the files already
     # written would then have no manifest record, and the next run would read them as the
     # consumer's edits. So each refusal is collected in `failed`, the old record for that
     # path is kept, and the run goes on and reports it as needing a human.
+    #
+    # Each rename and directory move that lands is collected in `done`: when a refused one
+    # stops the apply, those already made are the changes on disk the user has to know of
+    # before clearing the path.
     def refused(dest: str, err: OSError) -> None:
         failed.append({"action": "failed", "dest": dest,
                        "note": err.strerror or type(err).__name__})
@@ -1024,6 +1028,7 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             if src.exists() and not dst.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src), str(dst))
+                done.append({"action": "renamed", "dest": f"{old} → {new}", "note": ""})
         except OSError as e:
             refused(f"{old} → {new}", e)
             continue
@@ -1058,6 +1063,7 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                 shutil.rmtree(dst)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(src), str(dst))
+            done.append(a)
         except OSError as e:
             refused(a["dest"], e)
             continue
@@ -1359,7 +1365,7 @@ def report_hooks(unwired: list[dict]) -> None:
 def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool,
            new_keys: list[dict] = (), base: tuple[str, str] | None = None,
            config_readable: bool = True) -> int:
-    order = ["move", "blocked", "failed", "add", "update", "merge", "chmod", "conflict",
+    order = ["renamed", "move", "blocked", "failed", "add", "update", "merge", "chmod", "conflict",
              "review", "retire", "keep"]
     groups = {k: [a for a in actions if a["action"] == k] for k in order}
 
@@ -1388,6 +1394,7 @@ def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool
         print()
 
     labels = {
+        "renamed": "RENAMED   (moved by a migration before the apply stopped — contents untouched)",
         "move": "MOVE      (directory renamed — contents untouched)",
         "blocked": "BLOCKED   (old and new directory both hold files — not moved)",
         "failed": "NOT WRITTEN (the filesystem refused it — fix the path and run --apply again)",
@@ -1684,14 +1691,15 @@ def main() -> int:
     # CONFLICT has no other way to be recorded.
     if args.apply:
         failed: list[dict] = []
+        done: list[dict] = []
         new_manifest = apply_plan(target, vault_prefix, tokens, briefing,
-                                  actions, migrations, manifest, failed)
+                                  actions, migrations, manifest, failed, done)
         if new_manifest is None:
-            report(mode, failed, shown, applied=True, new_keys=new_keys,
+            report(mode, done + failed, shown, applied=True, new_keys=new_keys,
                    base=(base, base_from), config_readable=config_readable)
-            print("✗ stopped: a migration rename or directory move was refused. Those that "
-                  "succeeded stay done and nothing else was written; clear the paths above, "
-                  "then run --apply again.")
+            print("✗ stopped: a migration rename or directory move was refused. The renames "
+                  "and moves listed above are done and nothing else was written; clear the "
+                  "NOT WRITTEN paths, then run --apply again.")
             return 1
         # A refused write is listed under the path chiron meant to write; the action that
         # meant to write it is dropped from the report, or it would also read as done.
