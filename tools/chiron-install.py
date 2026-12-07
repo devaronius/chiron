@@ -55,7 +55,7 @@ Usage:
 
 Exit codes:
   0 — plan/apply completed with nothing needing a human
-  1 — completed, but conflicts or reviews need attention
+  1 — completed, but conflicts, reviews or a write the filesystem refused need attention
   2 — refused (bad arguments, or a target that cannot be resolved)
 """
 from __future__ import annotations
@@ -880,14 +880,29 @@ def plan_renames(vault_prefix: str, migrations: list[dict]) -> list[tuple[str, s
 # ── applying ───────────────────────────────────────────────────
 
 def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
-               actions: list[dict], migrations: list[dict], manifest: dict) -> dict:
+               actions: list[dict], migrations: list[dict], manifest: dict,
+               failed: list[dict]) -> dict:
+    # Every write below can be refused by the filesystem for reasons no reading of the
+    # path's text predicts — a file standing where a folder must go, a name too long, a
+    # permission. One refused write must not abandon the run halfway: the files already
+    # written would then have no manifest record, and the next run would read them as the
+    # consumer's edits. So each refusal is collected in `failed`, the old record for that
+    # path is kept, and the run goes on and reports it as needing a human.
+    def refused(dest: str, err: OSError) -> None:
+        failed.append({"action": "failed", "dest": dest,
+                       "note": err.strerror or type(err).__name__})
+
     # Renames first: without them a moved file looks like "missing at the old path, new at
     # the new one" and the diff would helpfully restore the file you just renamed.
     for old, new in plan_renames(vault_prefix, migrations):
         src, dst = target / old, target / new
-        if src.exists() and not dst.exists():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(dst))
+        try:
+            if src.exists() and not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(dst))
+        except OSError as e:
+            refused(new, e)
+            continue
         # A directory the rename emptied is not the consumer's; leaving `aiOS/scripts/`
         # standing with nothing in it reads as "some of the move failed".
         for d in (src.parent, *src.parents):
@@ -904,12 +919,16 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
         if a["action"] != "move":
             continue
         src, dst = target / a["src"], target / a["dest"]
-        if dst.exists():
-            if any(p.is_file() for p in dst.rglob("*")):       # planned empty; never delete
-                continue                                       # a file to make room
-            shutil.rmtree(dst)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dst))
+        try:
+            if dst.exists():
+                if any(p.is_file() for p in dst.rglob("*")):   # planned empty; never delete
+                    continue                                   # a file to make room
+                shutil.rmtree(dst)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dst))
+        except OSError as e:
+            refused(a["dest"], e)
+            continue
         for d in src.parents:
             if d == target or target not in d.parents:
                 break
@@ -918,11 +937,14 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             except OSError:
                 break
 
-    for d in AIOS_SCAFFOLD_DIRS:
-        (target / d).mkdir(parents=True, exist_ok=True)
     mods = available_modules()
-    for d in SCAFFOLD_DIRS + [x for m in modules_of(tokens) for x in mods.get(m, {}).get("scaffold", [])]:
-        (target / vault_prefix / d).mkdir(parents=True, exist_ok=True)
+    scaffold = SCAFFOLD_DIRS + [x for m in modules_of(tokens)
+                                for x in mods.get(m, {}).get("scaffold", [])]
+    for d in [*AIOS_SCAFFOLD_DIRS, *(vault_prefix + x for x in scaffold)]:
+        try:
+            (target / d).mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            refused(d, e)
 
     seed_dests = seed_destinations(vault_prefix, briefing)
     by_src = {i.src: i for i in payload(vault_prefix, seed_dests, modules_of(tokens))}
@@ -937,44 +959,47 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             files[item.dest] = files.pop(old)
     for a in actions:
         dest = target / a["dest"]
-        if a["action"] == "merge":                  # a line-merged seed: append, keep theirs
-            item = by_src[a["src"]]
-            have = dest.read_bytes()
-            eol = b"\r\n" if b"\r\n" in have else b"\n"     # in the file's own line endings
-            sep = b"" if not have or have.endswith(b"\n") else eol
-            data = have + sep + b"".join(l.encode("utf-8") + eol for l in a["lines"])
-            dest.write_bytes(data)
-            files[item.dest] = dict(sha256=sha(data), shipped=version(), cls=item.cls,
-                                    src=item.src)
-        elif a["action"] in ("add", "update"):
-            item = by_src[a["src"]]
-            data = content_for(item, tokens)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(data)
-            copy_exec(item.abs_src, dest)
-            entry = dict(sha256=sha(data), shipped=version(), cls=item.cls, src=item.src)
-            if a["dest"] != item.dest:
-                # Record the local name so every later upgrade follows it rather than
-                # re-adding the file under the name chiron ships.
-                entry["installedAs"] = a["dest"]
-            files[item.dest] = entry
-        elif a["action"] == "chmod":
-            copy_exec(by_src[a["src"]].abs_src, dest)
-        elif a["action"] == "retire":
-            dest.unlink(missing_ok=True)
-            files.pop(a["dest"], None)
-        elif a["action"] in ("conflict", "review") and a["src"] in by_src:
-            # We are not writing this file, but the local NAME still has to be remembered:
-            # without it the next run looks for the upstream name, finds nothing, and adds a
-            # second copy alongside the one the consumer renamed.
-            #
-            # Deliberately no sha256. Recording the current (edited) hash would make the
-            # file read as "unchanged since install" next time, and the upgrade after that
-            # would overwrite the very edit this action exists to protect.
-            item = by_src[a["src"]]
-            if a["dest"] != item.dest:
-                entry = files.setdefault(item.dest, {})
-                entry.update(cls=item.cls, src=item.src, installedAs=a["dest"])
+        try:
+            if a["action"] == "merge":                  # a line-merged seed: append, keep theirs
+                item = by_src[a["src"]]
+                have = dest.read_bytes()
+                eol = b"\r\n" if b"\r\n" in have else b"\n"     # in the file's own line endings
+                sep = b"" if not have or have.endswith(b"\n") else eol
+                data = have + sep + b"".join(l.encode("utf-8") + eol for l in a["lines"])
+                dest.write_bytes(data)
+                files[item.dest] = dict(sha256=sha(data), shipped=version(), cls=item.cls,
+                                        src=item.src)
+            elif a["action"] in ("add", "update"):
+                item = by_src[a["src"]]
+                data = content_for(item, tokens)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+                copy_exec(item.abs_src, dest)
+                entry = dict(sha256=sha(data), shipped=version(), cls=item.cls, src=item.src)
+                if a["dest"] != item.dest:
+                    # Record the local name so every later upgrade follows it rather than
+                    # re-adding the file under the name chiron ships.
+                    entry["installedAs"] = a["dest"]
+                files[item.dest] = entry
+            elif a["action"] == "chmod":
+                copy_exec(by_src[a["src"]].abs_src, dest)
+            elif a["action"] == "retire":
+                dest.unlink(missing_ok=True)
+                files.pop(a["dest"], None)
+            elif a["action"] in ("conflict", "review") and a["src"] in by_src:
+                # We are not writing this file, but the local NAME still has to be remembered:
+                # without it the next run looks for the upstream name, finds nothing, and adds a
+                # second copy alongside the one the consumer renamed.
+                #
+                # Deliberately no sha256. Recording the current (edited) hash would make the
+                # file read as "unchanged since install" next time, and the upgrade after that
+                # would overwrite the very edit this action exists to protect.
+                item = by_src[a["src"]]
+                if a["dest"] != item.dest:
+                    entry = files.setdefault(item.dest, {})
+                    entry.update(cls=item.cls, src=item.src, installedAs=a["dest"])
+        except OSError as e:
+            refused(a["dest"], e)          # the old record for it stays as it was
 
     # Record every in-sync file too, so the next run has the third fact for all of them.
     #
@@ -1176,8 +1201,8 @@ def report_hooks(unwired: list[dict]) -> None:
 def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool,
            new_keys: list[dict] = (), base: tuple[str, str] | None = None,
            config_readable: bool = True) -> int:
-    order = ["move", "blocked", "add", "update", "merge", "chmod", "conflict", "review",
-             "retire", "keep"]
+    order = ["move", "blocked", "failed", "add", "update", "merge", "chmod", "conflict",
+             "review", "retire", "keep"]
     groups = {k: [a for a in actions if a["action"] == k] for k in order}
 
     verb = "Applied" if applied else "Plan"
@@ -1207,6 +1232,7 @@ def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool
     labels = {
         "move": "MOVE      (directory renamed — contents untouched)",
         "blocked": "BLOCKED   (old and new directory both hold files — not moved)",
+        "failed": "NOT WRITTEN (the filesystem refused it — fix the path and run --apply again)",
         "add": "ADD       (missing here)",
         "update": "UPDATE    (pristine — safe to overwrite)",
         "merge": "MERGE     (yours — the missing lines appended, nothing else touched)",
@@ -1239,7 +1265,8 @@ def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool
     if not actions and not migrations:
         print("Nothing to do — this vault matches chiron " + version() + ".")
 
-    needs_human = groups["conflict"] or groups["review"] or groups["keep"] or groups["blocked"]
+    needs_human = (groups["conflict"] or groups["review"] or groups["keep"]
+                   or groups["blocked"] or groups["failed"])
     if needs_human and not applied:
         print("Conflicts and reviews are NOT written by --apply. Merge them yourself, or")
         print("let the agent merge the seeded ones semantically.")
@@ -1291,8 +1318,8 @@ def main() -> int:
         return 2
     for spec in args.map:
         dest = spec.split("=", 1)[1].strip() if "=" in spec else ""
-        if dest and not _inside(dest):
-            print(f"✗ --map must install inside the repo, got: {spec}", file=sys.stderr)
+        if not _inside(dest):
+            print(f"✗ --map takes SRC=DEST with DEST inside the repo, got: {spec}", file=sys.stderr)
             return 2
 
     # An existing install decides its own layout; only a fresh one takes it from flags.
@@ -1498,11 +1525,23 @@ def main() -> int:
     # sometimes exactly the repair needed — a --map given on a run whose file came out
     # CONFLICT has no other way to be recorded.
     if args.apply:
+        failed: list[dict] = []
         new_manifest = apply_plan(target, vault_prefix, tokens, briefing,
-                                  actions, migrations, manifest)
+                                  actions, migrations, manifest, failed)
+        # A refused write is listed under the path chiron meant to write; the action that
+        # meant to write it is dropped from the report, or it would also read as done.
+        refused = {f["dest"] for f in failed}
+        actions = [a for a in actions if a["dest"] not in refused] + failed
         mpath = target / MANIFEST_REL
-        mpath.parent.mkdir(parents=True, exist_ok=True)
-        mpath.write_text(json.dumps(new_manifest, indent=2) + "\n", encoding="utf-8")
+        try:
+            mpath.parent.mkdir(parents=True, exist_ok=True)
+            mpath.write_text(json.dumps(new_manifest, indent=2) + "\n", encoding="utf-8")
+        except OSError as e:
+            report(mode, actions, shown, applied=True, new_keys=new_keys,
+                   base=(base, base_from), config_readable=config_readable)
+            print(f"✗ manifest not written: {MANIFEST_REL} — {e.strerror or e}. The files "
+                  "above were; the next run reads them against the old manifest.")
+            return 1
         for cand in LEGACY_MANIFEST_DIRS:                   # one manifest, or the next run
             legacy = target / cand / MANIFEST_REL           # reads a stale layout as current
             if legacy != mpath:

@@ -1140,6 +1140,44 @@ check "vaultAtRepoRoot \"false\" leaves the vault where it is" \
   "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["vaultRoot"])' "$T48/aiOS/.chiron-install.json")" "docs"
 check "and adds no vault at the repo root" "$([ -e "$T48/vault" ] && echo 1 || echo 0)" "0"
 git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+# Paths whose text passes every check and the filesystem still refuses: a file standing
+# where a folder must go, a name past the limit. No check of the text predicts them all, so
+# --apply itself catches the refusal: listed as NOT WRITTEN, exit 1, and a manifest that
+# still reads back — never a traceback with half the files written and none recorded.
+long48=$(printf 'x%.0s' $(seq 300))
+SCOPE48='next(k for k in d["files"] if k.endswith("researcher-scope.py"))'
+for edit in 'd["vaultRoot"] = "aiOS/aios.config.json"' "d[\"vaultRoot\"] = \"$long48\"" \
+            "d[\"files\"][$SCOPE48][\"installedAs\"] = \"aiOS/aios.config.json/x.py\"" \
+            "d[\"files\"][$SCOPE48][\"installedAs\"] = \"$long48\""; do
+  label="${edit:0:60}"
+  m48 "$edit"
+  out=$(inst --target "$T48" --apply 2>&1); rc=$?
+  check "a manifest with $label…: --apply ends without a traceback" "$(grep -c Traceback <<<"$out")" "0"
+  check "and exits 1, a human needed" "$rc" "1"
+  case "$edit" in        # a recorded file at a bad name is planned as missing, not written
+    *vaultRoot*) check "and lists what was not written" "$(grep -c '^NOT WRITTEN' <<<"$out")" "1" ;;
+    *)           check "and lists it as a CONFLICT" "$(grep -c '^CONFLICT' <<<"$out")" "1" ;;
+  esac
+  check "and writes a manifest that reads back" \
+    "$(python3 -c 'import json,sys;json.load(open(sys.argv[1]));print(1)' "$T48/aiOS/.chiron-install.json" 2>/dev/null)" "1"
+  git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+done
+# A refused write is reason enough for exit 1 on its own: a run with nothing else to say
+# must not report success over a folder it could not make.
+rm -rf "$T48/aiOS/tools/vault/local"; printf 'x' > "$T48/aiOS/tools/vault/local"
+out=$(inst --target "$T48" --apply 2>&1); rc=$?
+check "a scaffold folder the filesystem refuses is listed as NOT WRITTEN" \
+  "$(sect "$out" NOT 'aiOS/tools/vault/local')" "1"
+check "and that alone exits 1" "$rc" "1"
+rm -f "$T48/aiOS/tools/vault/local"
+# The manifest itself refused: said, exit 1, never a traceback.
+mv "$T48/aiOS/.chiron-install.json" "$WORK/keep48m"; mkdir "$T48/aiOS/.chiron-install.json"
+out=$(inst --target "$T48" --apply 2>&1); rc=$?
+check "a manifest path the filesystem refuses: no traceback" "$(grep -c Traceback <<<"$out")" "0"
+check "and it is said" "$(grep -c '^✗ manifest not written' <<<"$out")" "1"
+check "and exits 1" "$rc" "1"
+rmdir "$T48/aiOS/.chiron-install.json"; mv "$WORK/keep48m" "$T48/aiOS/.chiron-install.json"
+git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
 # What is refused when read is refused when asked for: the installer never writes a
 # manifest it would then refuse.
 T49=$(new_repo outside)
@@ -1147,6 +1185,8 @@ inst --target "$T49" --plan --vault-root ../shared >/dev/null 2>&1
 check "--vault-root outside the repo is refused (exit 2)" "$?" "2"
 inst --target "$T49" --plan --map aiOS/tools/vault=../ext >/dev/null 2>&1
 check "--map outside the repo is refused (exit 2)" "$?" "2"
+inst --target "$T49" --plan --map aiOS/tools/vault= >/dev/null 2>&1
+check "--map with no destination is refused (exit 2)" "$?" "2"
 inst --target "$T49" --plan --map hooks=.claude/myhooks >/dev/null 2>&1
 check "--map inside the repo is still taken" "$?" "0"
 

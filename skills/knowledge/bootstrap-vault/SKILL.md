@@ -81,6 +81,10 @@ Each file lands in one of seven buckets, and a directory a migration renames in 
 - **BLOCKED** — the old and the new directory both hold files, so `--apply` refuses outright
   and writes nothing. Merging two trees of notes is the user's call: show both paths, and
   re-run once they have merged.
+- **NOT WRITTEN** — after `--apply` only: the filesystem refused a write (a file standing
+  where a folder must go, a name too long, a permission). Everything else was applied, and
+  the manifest keeps the old record for that path. Show the path and the reason; once the
+  user has cleared it, re-run `--apply`.
 
 ## Step 3 — Interview (install mode only)
 
@@ -99,7 +103,7 @@ read their answers from the existing manifest.
 ## Step 4 — Show the plan, then apply
 
 **Never apply without showing the plan first.** Summarise it in prose — counts per bucket,
-and every CONFLICT, REVIEW, MOVE and BLOCKED named individually, since those are the ones
+and every CONFLICT, REVIEW, MOVE, BLOCKED and NOT WRITTEN named individually, since those are the ones
 with consequences. Then get confirmation.
 
 If the plan ends with **"⚠ no tracker chosen"**, the tracker question was skipped or answered
