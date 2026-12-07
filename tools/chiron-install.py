@@ -131,10 +131,43 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# What reading a JSON file can raise when the file is not what it should be: a missing or
+# unreadable file, text that is not JSON (or not UTF-8), and nesting deeper than the
+# parser's stack. A consumer's file can hold anything, and none of these may end a run.
+JSON_UNREADABLE = (OSError, ValueError, RecursionError)
+
+
+def manifest_shape_ok(m) -> bool:
+    """Whether a parsed manifest has the shape every reader of it assumes: the layout, the
+    tokens, the modules and each file record, typed as `apply_plan` writes them. A manifest
+    is chiron's file, but it sits in the consumer's repo and can be hand-edited; one that
+    fails here is read as none rather than crashing a field access later."""
+    if not isinstance(m, dict):
+        return False
+    if m.get("vaultAtRepoRoot") is not True and not isinstance(m.get("vaultRoot"), str):
+        return False
+    for key in ("chironVersion", "installedAt", "upgradedAt"):
+        if key in m and not isinstance(m[key], str):
+            return False
+    if "vaultAtRepoRoot" in m and not isinstance(m["vaultAtRepoRoot"], bool):
+        return False
+    tokens, modules, files = m.get("tokens", {}), m.get("modules", []), m.get("files", {})
+    if not (isinstance(tokens, dict) and all(isinstance(v, str) for v in tokens.values())):
+        return False
+    if not (isinstance(modules, list) and all(isinstance(v, str) for v in modules)):
+        return False
+    if not isinstance(files, dict):
+        return False
+    return all(isinstance(rec, dict) and all(isinstance(rec[k], str) for k in
+                                             ("sha256", "shipped", "cls", "src", "installedAs")
+                                             if k in rec)
+               for rec in files.values())
+
+
 def read_json(p: Path, default):
     try:
         return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except JSON_UNREADABLE:
         return default
 
 
@@ -326,7 +359,7 @@ def new_config_keys(target: Path, tokens: dict) -> tuple[list[dict], bool]:
         return [], True
     try:
         have = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except JSON_UNREADABLE:
         return [], False
     if not isinstance(have, dict):
         return [], False
@@ -1067,7 +1100,7 @@ def hook_wiring(target: Path, actions: list[dict], manifest: dict) -> list[dict]
             continue
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, RecursionError):   # deep nesting overflows the parser
+        except JSON_UNREADABLE:
             data = None
         if isinstance(data, dict):
             settings[rel] = data
@@ -1229,11 +1262,24 @@ def main() -> int:
     # An existing install decides its own layout; only a fresh one takes it from flags.
     # The manifest lives beside `aiOS/` at the repo root. Before 2.0.0 it lived under the
     # vault, so a vault that has not been migrated yet is still found and still upgrades.
-    manifest = read_json(target / MANIFEST_REL, None) or {}
+    # A manifest that is not a JSON object of the shape chiron writes is read as none — the vault adopts, judging each
+    # file against every hash chiron has shipped, which is the path a lost manifest has
+    # always taken — and said so, since the next --apply writes a new one over it.
+    def _manifest(path: Path) -> dict:
+        found = read_json(path, None)
+        if path.exists() and not manifest_shape_ok(found):
+            print(f"⚠ {path.relative_to(target)} is not a manifest this chiron can read (not "
+                  f"JSON, or not the shape it writes), so this run treats the vault as having "
+                  f"none: each file is judged against chiron's hash history, and --apply "
+                  f"writes a new manifest.", file=sys.stderr)
+            return {}
+        return found or {}
+
+    manifest = _manifest(target / MANIFEST_REL)
     for cand in LEGACY_MANIFEST_DIRS:
         if manifest:
             break
-        manifest = read_json(target / cand / MANIFEST_REL, None) or {}
+        manifest = _manifest(target / cand / MANIFEST_REL)
 
     # With no manifest, an explicit flag wins; only without one is the layout guessed.
     vault_prefix = None
@@ -1287,7 +1333,7 @@ def main() -> int:
         try:
             have = json.loads((target / "aiOS" / "aios.config.json").read_text(encoding="utf-8"))
             configured = have.get("baseBranch") if isinstance(have, dict) else None
-        except (OSError, ValueError):
+        except JSON_UNREADABLE:
             configured = None
         candidates = [(configured, "aiOS/aios.config.json"),
                       (stored.get("BASE_BRANCH"), "the manifest"),

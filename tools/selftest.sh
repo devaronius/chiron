@@ -1050,5 +1050,41 @@ check "a later plan still finds it there" \
 mkdir -p "$T43/.claude" && tail -1 <<<"$wiring" | sed 's#/.claude/hooks/#/.claude/myhooks/#g' > "$T43/.claude/settings.json"
 check "wired at that path, nothing is listed" "$(inst --target "$T43" --plan 2>&1 | grep -c '^HOOKS')" "0"
 
+# ── 22. the config and the manifest survive any content ─────
+head1 "22. aios.config.json and the manifest — whatever they hold, a run finishes and says so"
+# Both sit in the consumer's repo and can hold anything. A file nested past the parser's
+# stack raised RecursionError past the readers' catch, and a manifest of the wrong shape
+# raised KeyError on a field access: every plan, apply and verify ended in a traceback
+# (#48). Exit 1 stays what it means — the plan needs a human — never a crash.
+T48=$(new_repo unreadable)
+inst --target "$T48" --apply --project-name "Odd" --base-branch main >/dev/null 2>&1
+( cd "$T48" && git add -A && git commit -qm install )
+deep48 () { python3 -c 'import sys; open(sys.argv[1], "w").write("[" * 200000 + "]" * 200000)' "$1"; }
+for file in aiOS/aios.config.json aiOS/.chiron-install.json; do
+  cp "$T48/$file" "$WORK/keep48"
+  for shape in deep '[]' 'not json' '{"files": 5}'; do
+    for run in --plan --apply; do
+      if [ "$shape" = deep ]; then deep48 "$T48/$file"; else printf '%s' "$shape" > "$T48/$file"; fi
+      out=$(inst --target "$T48" $run 2>&1); rc=$?
+      tb=$(grep -c Traceback <<<"$out")
+      check "$file holding $shape: $run ends without a traceback" "$tb" "0"
+      [ "$rc" -le 1 ] && ok "$file holding $shape: $run exits 0 or 1 (got $rc)" \
+                      || bad "$file holding $shape: $run exits 0 or 1 (got $rc)"
+      case "$file" in
+        *config*) [ "$shape" = '{"files": 5}' ] || check "$file holding $shape: $run names it" \
+                    "$(grep -c 'aios.config.json is not a readable JSON object' <<<"$out")" "1" ;;
+        *)        [ "$run" = --plan ] && check "$file holding $shape: $run names it" \
+                    "$(grep -c 'is not a manifest this chiron can read' <<<"$out")" "1" ;;
+      esac
+      cp "$WORK/keep48" "$T48/$file"
+    done
+  done
+done
+check "a manifest of the wrong shape is not read" \
+  "$(printf '{"vaultRoot": "docs", "files": {"a": {"installedAs": 5}}}' > "$T48/aiOS/.chiron-install.json"; inst --target "$T48" --plan 2>&1 | grep -c 'is not a manifest this chiron can read')" "1"
+git -C "$T48" checkout -q -- aiOS/.chiron-install.json
+check "and a sound one is still read as it was" \
+  "$(inst --target "$T48" --plan 2>&1 | grep -c 'is not a manifest\|mode: adopt')" "0"
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
