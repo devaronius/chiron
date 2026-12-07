@@ -1050,5 +1050,203 @@ check "a later plan still finds it there" \
 mkdir -p "$T43/.claude" && tail -1 <<<"$wiring" | sed 's#/.claude/hooks/#/.claude/myhooks/#g' > "$T43/.claude/settings.json"
 check "wired at that path, nothing is listed" "$(inst --target "$T43" --plan 2>&1 | grep -c '^HOOKS')" "0"
 
+# ── 22. the config and the manifest survive any content ─────
+head1 "22. aios.config.json and the manifest — whatever they hold, a run finishes and says so"
+# Both sit in the consumer's repo and can hold anything. A file nested past the parser's
+# stack raised RecursionError past the readers' catch, and a manifest of the wrong shape
+# raised KeyError on a field access: every plan, apply and verify ended in a traceback
+# (#48). Exit 1 stays what it means — the plan needs a human — never a crash.
+T48=$(new_repo unreadable)
+inst --target "$T48" --apply --project-name "Odd" --base-branch main >/dev/null 2>&1
+( cd "$T48" && git add -A && git commit -qm install )
+deep48 () { python3 -c 'import sys; open(sys.argv[1], "w").write("[" * 200000 + "]" * 200000)' "$1"; }
+for file in aiOS/aios.config.json aiOS/.chiron-install.json; do
+  cp "$T48/$file" "$WORK/keep48"
+  for shape in deep '[]' 'not json' '{"files": 5}'; do
+    for run in --plan --apply; do
+      if [ "$shape" = deep ]; then deep48 "$T48/$file"; else printf '%s' "$shape" > "$T48/$file"; fi
+      out=$(inst --target "$T48" $run 2>&1); rc=$?
+      tb=$(grep -c Traceback <<<"$out")
+      check "$file holding $shape: $run ends without a traceback" "$tb" "0"
+      [ "$rc" -le 1 ] && ok "$file holding $shape: $run exits 0 or 1 (got $rc)" \
+                      || bad "$file holding $shape: $run exits 0 or 1 (got $rc)"
+      case "$file" in
+        *config*) [ "$shape" = '{"files": 5}' ] || check "$file holding $shape: $run names it" \
+                    "$(grep -c 'aios.config.json is not a readable JSON object' <<<"$out")" "1" ;;
+        *)        [ "$run" = --plan ] && check "$file holding $shape: $run names it" \
+                    "$(grep -c 'is not a manifest this chiron can read' <<<"$out")" "1" ;;
+      esac
+      cp "$WORK/keep48" "$T48/$file"
+    done
+  done
+done
+# Refused only where nothing sound is left: a vault outside the repo would be written to.
+m48 () { python3 - "$T48/aiOS/.chiron-install.json" "$1" <<'PY22'
+import json, sys
+p, expr = sys.argv[1:]; d = json.load(open(p)); exec(expr); json.dump(d, open(p, "w"))
+PY22
+}
+for root in '""' '"/tmp/x"' '"../x"'; do
+  m48 "d['vaultRoot'] = $root"
+  out=$(inst --target "$T48" --plan --json 2>&1)
+  check "a vaultRoot of $root is refused" "$(grep -c 'is not a manifest this chiron can read' <<<"$out")" "1"
+  check "and nothing is planned outside the repo" \
+    "$(sed -n '/^{/,$p' <<<"$out" | python3 -c 'import json,sys;print(sum(a["dest"].startswith(("/","..")) for a in json.load(sys.stdin)["actions"]))')" "0"
+  git -C "$T48" checkout -q -- aiOS/.chiron-install.json
+done
+# Untidy is cleaned and read, never refused: main read these as a sound manifest.
+for edit in 'd["upgradedAt"] = None' 'd["files"][next(iter(d["files"]))]["shipped"] = 3' \
+            'd["files"][next(iter(d["files"]))]["installedAs"] = 5'; do
+  m48 "$edit"
+  out=$(inst --target "$T48" --plan 2>&1)
+  check "a manifest with $edit is still read as it was" \
+    "$(grep -c 'is not a manifest\|mode: adopt' <<<"$out")" "0"
+  git -C "$T48" checkout -q -- aiOS/.chiron-install.json
+done
+m48 'd["files"][next(k for k in d["files"] if k.endswith("researcher-scope.py"))]["installedAs"] = "../../outside.md"'
+check "an installedAs outside the repo is not followed" \
+  "$(inst --target "$T48" --plan --json 2>/dev/null | grep -c 'outside.md')" "0"
+git -C "$T48" checkout -q -- aiOS/.chiron-install.json
+# A record field nested past json.dumps's stack is dropped on read, so the re-write holds.
+python3 - "$T48/aiOS/.chiron-install.json" <<'PY22'
+import json, sys
+p = sys.argv[1]; d = json.load(open(p)); k = next(iter(d["files"]))
+s = json.dumps(d).replace('"files": {"%s": {' % k,
+                          '"files": {"%s": {"note": %s, ' % (k, "[" * 118000 + "]" * 118000), 1)
+open(p, "w").write(s)
+PY22
+out=$(inst --target "$T48" --apply 2>&1)
+check "a record nested too deep to re-write: --apply ends without a traceback" "$(grep -c Traceback <<<"$out")" "0"
+check "and writes a manifest that reads back" \
+  "$(python3 -c 'import json,sys;json.load(open(sys.argv[1]));print(1)' "$T48/aiOS/.chiron-install.json" 2>/dev/null)" "1"
+git -C "$T48" checkout -q -- aiOS/.chiron-install.json
+check "and a sound manifest is still read as it was" \
+  "$(inst --target "$T48" --plan 2>&1 | grep -c 'is not a manifest\|mode: adopt')" "0"
+# Paths the filesystem refuses, and a string read as a boolean: each ended a run, or
+# moved the vault, while passing a check that read only the path's text.
+for edit in 'd["files"][next(iter(d["files"]))]["installedAs"] = "."' \
+            'd["files"][next(iter(d["files"]))]["installedAs"] = "aiOS"' \
+            'd["vaultRoot"] = "do\0cs"'; do
+  for run in --plan --apply; do
+    m48 "$edit"
+    out=$(inst --target "$T48" $run 2>&1)
+    check "a manifest with $edit: $run ends without a traceback" "$(grep -c Traceback <<<"$out")" "0"
+    git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+  done
+done
+m48 'd["vaultAtRepoRoot"] = "false"'
+out=$(inst --target "$T48" --apply 2>&1)
+check "vaultAtRepoRoot \"false\" leaves the vault where it is" \
+  "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["vaultRoot"])' "$T48/aiOS/.chiron-install.json")" "docs"
+check "and adds no vault at the repo root" "$([ -e "$T48/vault" ] && echo 1 || echo 0)" "0"
+git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+# Paths whose text passes every check and the filesystem still refuses: a file standing
+# where a folder must go, a name past the limit. No check of the text predicts them all, so
+# --apply itself catches the refusal: listed as NOT WRITTEN, exit 1, and a manifest that
+# still reads back — never a traceback with half the files written and none recorded.
+long48=$(printf 'x%.0s' $(seq 300))
+SCOPE48='next(k for k in d["files"] if k.endswith("researcher-scope.py"))'
+for edit in 'd["vaultRoot"] = "aiOS/aios.config.json"' "d[\"vaultRoot\"] = \"$long48\"" \
+            "d[\"files\"][$SCOPE48][\"installedAs\"] = \"aiOS/aios.config.json/x.py\"" \
+            "d[\"files\"][$SCOPE48][\"installedAs\"] = \"$long48\""; do
+  label="${edit:0:60}"
+  m48 "$edit"
+  out=$(inst --target "$T48" --apply 2>&1); rc=$?
+  check "a manifest with $label…: --apply ends without a traceback" "$(grep -c Traceback <<<"$out")" "0"
+  check "and exits 1, a human needed" "$rc" "1"
+  case "$edit" in        # a recorded file at a bad name is planned as missing, not written
+    *vaultRoot*) check "and lists what was not written" "$(grep -c '^NOT WRITTEN' <<<"$out")" "1" ;;
+    *)           check "and lists it as a CONFLICT" "$(grep -c '^CONFLICT' <<<"$out")" "1" ;;
+  esac
+  check "and writes a manifest that reads back" \
+    "$(python3 -c 'import json,sys;json.load(open(sys.argv[1]));print(1)' "$T48/aiOS/.chiron-install.json" 2>/dev/null)" "1"
+  git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+done
+# A refused write is reason enough for exit 1 on its own: a run with nothing else to say
+# must not report success over a folder it could not make.
+rm -rf "$T48/aiOS/tools/vault/local"; printf 'x' > "$T48/aiOS/tools/vault/local"
+out=$(inst --target "$T48" --apply 2>&1); rc=$?
+check "a scaffold folder the filesystem refuses is listed as NOT WRITTEN" \
+  "$(sect "$out" NOT 'aiOS/tools/vault/local')" "1"
+check "and that alone exits 1" "$rc" "1"
+rm -f "$T48/aiOS/tools/vault/local"
+# The manifest itself refused: said, exit 1, never a traceback.
+mv "$T48/aiOS/.chiron-install.json" "$WORK/keep48m"; mkdir "$T48/aiOS/.chiron-install.json"
+out=$(inst --target "$T48" --apply 2>&1); rc=$?
+check "a manifest path the filesystem refuses: no traceback" "$(grep -c Traceback <<<"$out")" "0"
+check "and it is said" "$(grep -c '^✗ manifest not written' <<<"$out")" "1"
+check "and exits 1" "$rc" "1"
+rmdir "$T48/aiOS/.chiron-install.json"; mv "$WORK/keep48m" "$T48/aiOS/.chiron-install.json"
+git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+# A refused migration rename stops the apply. Migrations are chosen by version, so a run
+# that went on would stamp the new one and never offer the rename again: the re-run the
+# report asks for would add a fresh copy and say "Nothing to do", the consumer's edited
+# file stranded at its old path.
+T50=$(new_repo refused-rename)
+mkdir -p "$T50/docs/aiOS/scripts" "$T50/docs/ideaVerse"
+cp "$CHIRON/aiOS/tools/vault/note-review.py" "$T50/docs/aiOS/scripts/note-review.py"
+printf '\n# MY 1.x EDIT\n' >> "$T50/docs/aiOS/scripts/note-review.py"
+mine50=$(shasum < "$T50/docs/aiOS/scripts/note-review.py")
+cat > "$T50/docs/aiOS/.chiron-install.json" <<JSON
+{"chironVersion": "1.1.1", "installedAt": "2026-09-16", "upgradedAt": "2026-09-16",
+ "vaultRoot": "docs", "vaultAtRepoRoot": false,
+ "tokens": {"PROJECT_NAME": "Legacy", "BRIEFING_NOTE": "project-brief"}, "files": {}}
+JSON
+mkdir -p "$T50/aiOS"; printf 'x' > "$T50/aiOS/tools"     # where the renames must go
+out=$(inst --target "$T50" --apply 2>&1); rc=$?
+check "a refused rename: no traceback" "$(grep -c Traceback <<<"$out")" "0"
+check "and it is listed as NOT WRITTEN" \
+  "$(sect "$out" NOT 'docs/aiOS/scripts/note-review.py → ')" "1"
+check "and exits 1" "$rc" "1"
+check "and nothing past the renames is written: the old manifest stands" \
+  "$([ -e "$T50/aiOS/.chiron-install.json" ] && echo 1 || echo 0)$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["chironVersion"])' "$T50/docs/aiOS/.chiron-install.json")" "01.1.1"
+rm -f "$T50/aiOS/tools"
+inst --target "$T50" --apply >/dev/null 2>&1
+check "cleared and re-run, the edited file is moved, not replaced" \
+  "$(shasum < "$T50/aiOS/tools/vault/note-review.py" 2>/dev/null)" "$mine50"
+check "and nothing is left at the old path" \
+  "$([ -e "$T50/docs/aiOS/scripts/note-review.py" ] && echo 1 || echo 0)" "0"
+check "and the next plan keeps the edit a CONFLICT, nothing else to do" \
+  "$(inst --target "$T50" --plan 2>&1 | grep -E '^[A-Z]+ +\(' | grep -vc '^HOOKS')$(sect "$(inst --target "$T50" --plan 2>&1)" CONFLICT 'aiOS/tools/vault/note-review.py')" "11"
+# A refused directory move stops the apply too. Going on wrote the payload's UPDATE into a
+# half-made destination and stamped the version, and the next run was BLOCKED: two folders
+# holding files, for the user to merge by hand.
+T51=$(new_repo refused-move)
+inst --target "$T51" --apply --project-name "Moved" --base-branch main >/dev/null 2>&1
+mv "$T51/aiOS/tools/vault" "$T51/aiOS/tools/ideaVerse"
+printf 'print("mine")\n' > "$T51/aiOS/tools/ideaVerse/local/mine.py"
+printf '# an older shipped copy\n' > "$T51/aiOS/tools/ideaVerse/vault-report.py"
+python3 - "$T51/aiOS/.chiron-install.json" <<'PY22'
+import hashlib, json, sys
+p = sys.argv[1]; m = json.load(open(p)); m["chironVersion"] = "2.0.0"
+m["files"] = {k.replace("aiOS/tools/vault/", "aiOS/tools/ideaVerse/", 1): v for k, v in m["files"].items()}
+m["files"]["aiOS/tools/ideaVerse/vault-report.py"]["sha256"] = hashlib.sha256(b"# an older shipped copy\n").hexdigest()
+json.dump(m, open(p, "w"), indent=2)
+PY22
+check "fixture: the plan moves the folder and updates a file inside it" \
+  "$(inst --target "$T51" --plan 2>&1 | grep -c '^MOVE\|^  aiOS/tools/vault/vault-report.py')" "2"
+chmod 555 "$T51/aiOS/tools"
+out=$(inst --target "$T51" --apply 2>&1); rc=$?
+chmod 755 "$T51/aiOS/tools"
+check "a refused move: no traceback" "$(grep -c Traceback <<<"$out")" "0"
+check "and it stops, exit 1" "$(grep -c '^✗ stopped' <<<"$out")$rc" "11"
+check "and nothing is written into the destination, nor the version stamped" \
+  "$([ -e "$T51/aiOS/tools/vault" ] && echo 1 || echo 0)$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["chironVersion"])' "$T51/aiOS/.chiron-install.json")" "02.0.0"
+inst --target "$T51" --apply >/dev/null 2>&1
+check "cleared and re-run, the folder moves with the consumer's own script" \
+  "$(cat "$T51/aiOS/tools/vault/local/mine.py" 2>/dev/null)" 'print("mine")'
+check "and the next plan is not BLOCKED" "$(inst --target "$T51" --plan 2>&1 | grep -c '^BLOCKED')" "0"
+# What is refused when read is refused when asked for: the installer never writes a
+# manifest it would then refuse.
+T49=$(new_repo outside)
+inst --target "$T49" --plan --vault-root ../shared >/dev/null 2>&1
+check "--vault-root outside the repo is refused (exit 2)" "$?" "2"
+inst --target "$T49" --plan --map aiOS/tools/vault=../ext >/dev/null 2>&1
+check "--map outside the repo is refused (exit 2)" "$?" "2"
+inst --target "$T49" --plan --map aiOS/tools/vault= >/dev/null 2>&1
+check "--map with no destination is refused (exit 2)" "$?" "2"
+inst --target "$T49" --plan --map hooks=.claude/myhooks >/dev/null 2>&1
+check "--map inside the repo is still taken" "$?" "0"
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
