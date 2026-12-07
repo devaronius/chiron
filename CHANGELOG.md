@@ -62,9 +62,11 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   merged it by hand. The installer now appends each rule new to the vault — one no chiron
   version up to the vault's own shipped — and changes nothing already there: your floors,
   your own rules, and a rule you deleted stay as they are. A rule chiron changes that you
-  never edited is a REVIEW naming it. Each release records its rules in
-  `.chiron-seed-rules.json` (filled in from the tags for 3.0.0–3.1.0) so the installer can
-  tell a new rule from a deleted one.
+  never edited is a REVIEW naming it. To tell a new rule from a deleted one, the manifest
+  records the rules each vault was given, and each release records its rules in
+  `.chiron-seed-rules.json` (filled in from the tags for 3.0.0–3.1.0) for vaults upgraded
+  from before the record. On adopt, with neither, a released rule the list lacks is named
+  once as a REVIEW and never added.
 
 ### Changed
 

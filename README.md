@@ -321,7 +321,8 @@ before chiron existed can be *adopted*: a file matching any shipped hash is prov
 and safe to overwrite; one matching none is yours and is never touched.
 `.chiron-seed-rules.json` does the same for the severity rules, rule by rule, so an upgrade
 can tell a rule new to your vault, which it adds, from one you deleted, which it leaves.
-`chiron-release.py` writes both.
+`chiron-release.py` writes both. The manifest also records the rules your vault was given,
+which settles it for anything installed from an unreleased checkout.
 
 Two file classes, distinguished by which directory they ship from:
 
