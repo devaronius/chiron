@@ -1233,16 +1233,21 @@ json.dump(m, open(p, "w"), indent=2)
 PY22
 check "fixture: the plan moves the folder and updates a file inside it" \
   "$(inst --target "$T51" --plan 2>&1 | grep -c '^MOVE\|^  aiOS/tools/vault/vault-report.py')" "2"
-chmod 555 "$T51/aiOS/tools"
+# The refusal leaves the destination's parent writable, so that an apply which went on would
+# land the UPDATE in the destination and leave both folders holding files (#51). An empty
+# destination is cleared before the move, and here it holds a folder that cannot be emptied:
+# portable, since it is only a permission bit, where a flag on the source would be macOS-only.
+mkdir -p "$T51/aiOS/tools/vault/stuck/inner"
+chmod 555 "$T51/aiOS/tools/vault/stuck"
 out=$(inst --target "$T51" --apply 2>&1); rc=$?
-chmod 755 "$T51/aiOS/tools"
+chmod 755 "$T51/aiOS/tools/vault/stuck"
 check "a refused move: no traceback" "$(grep -c Traceback <<<"$out")" "0"
 check "and it stops, exit 1" "$(grep -c '^✗ stopped' <<<"$out")$rc" "11"
 check "the move that landed before it is named under MOVE, the refused one under NOT WRITTEN (#50)" \
   "$(sect "$out" MOVE 'docs/vault')$(sect "$out" MOVE 'aiOS/tools/vault')$(sect "$out" NOT 'aiOS/tools/vault')" "101"
 check "and it is on disk as named" "$([ -d "$T51/docs/vault" ] && [ ! -e "$T51/docs/ideaVerse" ] && echo 1 || echo 0)" "1"
 check "and nothing is written into the destination, nor the version stamped" \
-  "$([ -e "$T51/aiOS/tools/vault" ] && echo 1 || echo 0)$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["chironVersion"])' "$T51/aiOS/.chiron-install.json")" "02.0.0"
+  "$(find "$T51/aiOS/tools/vault" -type f 2>/dev/null | wc -l | tr -d ' ')$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["chironVersion"])' "$T51/aiOS/.chiron-install.json")" "02.0.0"
 inst --target "$T51" --apply >/dev/null 2>&1
 check "cleared and re-run, the folder moves with the consumer's own script" \
   "$(cat "$T51/aiOS/tools/vault/local/mine.py" 2>/dev/null)" 'print("mine")'
