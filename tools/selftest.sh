@@ -1336,6 +1336,36 @@ check "a plain key with the rule's name is the rule: no MERGE, no REVIEW" \
   "$(sect "$out" MERGE 'severity-rules.toml')$(sect "$out" REVIEW 'severity-rules.toml')" "00"
 check "and the list still parses" \
   "$(python3 -c 'import sys,tomllib;tomllib.load(open(sys.argv[1],"rb"));print(1)' "$R55" 2>/dev/null)" "1"
+# A merge the filesystem refuses gives nothing, so the rule is offered again once cleared.
+git -C "$T52" show HEAD:aiOS/runbooks/inspector/severity-rules.toml > "$R52" 2>/dev/null || true
+python3 - "$R52" <<'PY23'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r"\n\[resource-lifetime\]\n(?:[^\[\n].*\n)*", "\n", t))
+PY23
+norec23 "$T52"
+chmod 444 "$R52"
+out=$(inst --target "$T52" --apply 2>&1); rc=$?
+chmod 644 "$R52"
+check "a refused rule merge is NOT WRITTEN, exit 1" "$(sect "$out" NOT 'severity-rules.toml')$rc" "11"
+check "and the rule is offered again once cleared" \
+  "$(sect "$(inst --target "$T52" --plan 2>&1)" MERGE 'adds rule(s) resource-lifetime')" "1"
+# A list installed under another name keeps that name, and its record, through a merge.
+T56=$(new_repo rules-map)
+inst --target "$T56" --apply --project-name "Map" --base-branch main \
+     --map seeds/inspector-severity-rules.toml=aiOS/runbooks/inspector/team-rules.toml >/dev/null 2>&1
+python3 - "$T56/aiOS/runbooks/inspector/team-rules.toml" <<'PY23'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r"\[resource-lifetime\]\n(?:[^\[\n].*\n)*\n", "", t))
+PY23
+norec23 "$T56"
+inst --target "$T56" --apply >/dev/null 2>&1
+check "a merge into a --map'd list keeps its name and records its rules" \
+  "$(python3 -c 'import json,sys;r=json.load(open(sys.argv[1]))["files"]["aiOS/runbooks/inspector/severity-rules.toml"];print(r.get("installedAs"), "resource-lifetime" in r.get("rules", []))' "$T56/aiOS/.chiron-install.json")" \
+  "aiOS/runbooks/inspector/team-rules.toml True"
+out=$(inst --target "$T56" --plan 2>&1)
+check "and the next plan has nothing to say about it" "$(grep -c 'rules.toml' <<<"$out")" "0"
 # A list that does not parse is never written into: REVIEW, said why.
 printf '[broken\n' > "$R52"
 out=$(inst --target "$T52" --apply 2>&1)

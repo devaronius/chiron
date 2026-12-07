@@ -648,7 +648,8 @@ def plan_rule_seed(dest: Path, dest_rel: str, item, want: bytes,
                                  "as TOML — add them by hand"))
         else:
             out.append(dict(action="merge", dest=dest_rel, src=item.src, cls=item.cls,
-                            sha="", lines=lines, note=f"adds rule(s) {', '.join(new)} — yours stay"))
+                            sha="", lines=lines, adds=new,
+                            note=f"adds rule(s) {', '.join(new)} — yours stay"))
     if unsure:
         out.append(dict(action="review", dest=dest_rel, src=item.src, cls=item.cls, sha="",
                         note=f"lacks rule(s) {', '.join(unsure)}; with no manifest chiron "
@@ -1104,8 +1105,10 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                 sep = b"" if not have or have.endswith(b"\n") else eol
                 data = have + sep + b"".join(l.encode("utf-8") + eol for l in a["lines"])
                 dest.write_bytes(data)
-                files[item.dest] = dict(sha256=sha(data), shipped=version(), cls=item.cls,
-                                        src=item.src)
+                # In place: a --map name (installedAs) and a rule seed's record of the
+                # rules it was given belong to the file, not to this write.
+                files.setdefault(item.dest, {}).update(sha256=sha(data), shipped=version(),
+                                                       cls=item.cls, src=item.src)
             elif a["action"] in ("add", "update"):
                 item = by_src[a["src"]]
                 data = content_for(item, tokens)
@@ -1174,8 +1177,11 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
     # A rule-merged seed records the rules this vault has been given, once its list reads:
     # each is now in the file, added by this run, or one the team chose to leave out. It is
     # what tells a rule deleted later from one never delivered, on every later upgrade. A
-    # rule the plan could not add (`pending`) is not given yet, so it is offered again.
+    # rule the plan could not add (`pending`), or whose write the filesystem refused, is
+    # not given yet, so it is offered again.
+    unwritten = {f["dest"] for f in failed}
     pending = {n for a in actions for n in a.get("pending", [])}
+    pending |= {n for a in actions if a["dest"] in unwritten for n in a.get("adds", [])}
     for item in payload(vault_prefix, seed_dests, modules_of(tokens)):
         if item.src not in RULE_SEEDS or item.dest not in files:
             continue
