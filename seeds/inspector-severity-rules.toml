@@ -73,6 +73,12 @@ level = "medium"
 covers = "a PR with no linked or branch-named work item"
 why = "the review falls back to the PR description, which the author wrote about their own change"
 
+[resource-lifetime]
+level = "medium"
+ceiling = "medium"
+covers = "a registration, subscription, listener, stream, timer or controller the diff adds or changes that lives longer than its use, or that nothing releases"
+why = "it compiles and passes its tests while holding memory or work for nothing; ceilinged at medium until its false-positive rate is known"
+
 [conflicting-instructions]
 level = "medium"
 covers = "two agent-read documents (AGENTS.md, a runbook, a skill, an adapter) state conflicting rules, or one states a rule the code does not enforce"

@@ -236,6 +236,45 @@ class TestTheCommandLine(GradingCase):
         self.assertIn('Waiting for author', err)
 
 
+class TestTheShippedSeed(unittest.TestCase):
+    """The rules chiron seeds, graded through the real grader. Run where chiron's own
+    `seeds/` is; an installed vault grades against its own list, which is the human's."""
+
+    SEED = grading.REPO_ROOT / 'seeds' / 'inspector-severity-rules.toml'
+    LIFETIME = {'severity': 'medium', 'rule': 'resource-lifetime', 'slug': 'app-lifetime client',
+                'summary': 'an API client used on save is registered as a lazy singleton',
+                'fix': 'Register it as a factory, or create it where it is used.'}
+
+    def setUp(self):
+        if not self.SEED.is_file():
+            self.skipTest("not chiron's own checkout — no seeds/ to check")
+        patch = mock.patch.object(grading, 'RULES_PATH', self.SEED)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def lifetime(self, severity: str) -> dict:
+        finding = dict(self.LIFETIME, severity=severity)
+        if severity == 'high':
+            finding['failure'] = 'Open and close settings a thousand times → a thousand clients held.'
+        return report(findings=[finding])
+
+    def test_a_resource_lifetime_finding_at_medium_is_accepted(self):
+        self.assertEqual(grading.check_report(self.lifetime('medium'), 812)['findings'][0]['rule'],
+                         'resource-lifetime')
+
+    def test_a_resource_lifetime_finding_under_its_floor_is_refused(self):
+        rep = self.lifetime('low')
+        rep['recommendation'] = 'Approve'
+        with self.assertRaises(grading.InspectorError) as caught:
+            grading.check_report(rep, 812)
+        self.assertIn("below the floor of rule 'resource-lifetime'", str(caught.exception))
+
+    def test_a_resource_lifetime_finding_above_its_ceiling_is_refused(self):
+        with self.assertRaises(grading.InspectorError) as caught:
+            grading.check_report(self.lifetime('high'), 812)
+        self.assertIn("above the ceiling of rule 'resource-lifetime' (medium)", str(caught.exception))
+
+
 class TestTheInstalledRuleList(unittest.TestCase):
     """The installed list is the human's override; a malformed one silently changes every
     verdict, so its shape is checked rather than trusted."""

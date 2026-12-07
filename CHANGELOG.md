@@ -48,6 +48,16 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   (`[]`), `agentDocs.commandsRetired` (`false`). `code.*` keys keep chiron's rule: unset
   means the check is off — no language defaults.
 
+- **The inspector checks resource lifetime** (#52). A registration, subscription,
+  listener, stream, timer or controller the diff adds or changes is read for how long it
+  lives against how long it is used, and for what releases it. It reports under a new
+  seeded rule, `resource-lifetime`: floor and ceiling `medium`, so it is graded medium and
+  no higher until its false-positive rate is known. The runbook's Step 4 routing note now
+  names wiring files (DI registrations, service locators, providers) as a trigger, routed
+  to the skill that owns lifetimes. Found downstream: a service-locator registration kept
+  an API client in memory for the app's whole life although it was used only on save, and
+  nothing made the inspector look.
+
 ### Changed
 
 - **The open-items ledger is `open-items.local.md`, gitignored**, without the Dataview
@@ -237,6 +247,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `grill-with-docs`, which it already did). The researcher adapter's Orient line also
   carries #41's catalog path now: without the merge an installed researcher keeps grepping
   `wiki/wiki.catalog.jsonl` from the repo root, though the runbook (managed) says otherwise.
+- **`resource-lifetime` arrives in a seed** (#52). `aiOS/runbooks/inspector/severity-rules.toml`
+  is yours, so the upgrade reports it as REVIEW and adds nothing. Until you copy the new
+  `[resource-lifetime]` block into it, the grader refuses a finding under that rule as
+  unknown, so the runbook has the check report under `unlisted` meanwhile.
 - **An existing vault's `open-items.md` is the old generated table**, committed. The
   upgrade writes the new ledger to `open-items.local.md` and reports the seeded
   `open-items.md` as REVIEW, leaving the old table in place and stale. Replace it with the
