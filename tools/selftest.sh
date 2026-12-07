@@ -1178,6 +1178,36 @@ check "and it is said" "$(grep -c '^✗ manifest not written' <<<"$out")" "1"
 check "and exits 1" "$rc" "1"
 rmdir "$T48/aiOS/.chiron-install.json"; mv "$WORK/keep48m" "$T48/aiOS/.chiron-install.json"
 git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+# A refused migration rename stops the apply. Migrations are chosen by version, so a run
+# that went on would stamp the new one and never offer the rename again: the re-run the
+# report asks for would add a fresh copy and say "Nothing to do", the consumer's edited
+# file stranded at its old path.
+T50=$(new_repo refused-rename)
+mkdir -p "$T50/docs/aiOS/scripts" "$T50/docs/ideaVerse"
+cp "$CHIRON/aiOS/tools/vault/note-review.py" "$T50/docs/aiOS/scripts/note-review.py"
+printf '\n# MY 1.x EDIT\n' >> "$T50/docs/aiOS/scripts/note-review.py"
+mine50=$(shasum < "$T50/docs/aiOS/scripts/note-review.py")
+cat > "$T50/docs/aiOS/.chiron-install.json" <<JSON
+{"chironVersion": "1.1.1", "installedAt": "2026-09-16", "upgradedAt": "2026-09-16",
+ "vaultRoot": "docs", "vaultAtRepoRoot": false,
+ "tokens": {"PROJECT_NAME": "Legacy", "BRIEFING_NOTE": "project-brief"}, "files": {}}
+JSON
+mkdir -p "$T50/aiOS"; printf 'x' > "$T50/aiOS/tools"     # where the renames must go
+out=$(inst --target "$T50" --apply 2>&1); rc=$?
+check "a refused rename: no traceback" "$(grep -c Traceback <<<"$out")" "0"
+check "and it is listed as NOT WRITTEN" \
+  "$(sect "$out" NOT 'docs/aiOS/scripts/note-review.py → ')" "1"
+check "and exits 1" "$rc" "1"
+check "and nothing past the renames is written: the old manifest stands" \
+  "$([ -e "$T50/aiOS/.chiron-install.json" ] && echo 1 || echo 0)$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["chironVersion"])' "$T50/docs/aiOS/.chiron-install.json")" "01.1.1"
+rm -f "$T50/aiOS/tools"
+inst --target "$T50" --apply >/dev/null 2>&1
+check "cleared and re-run, the edited file is moved, not replaced" \
+  "$(shasum < "$T50/aiOS/tools/vault/note-review.py" 2>/dev/null)" "$mine50"
+check "and nothing is left at the old path" \
+  "$([ -e "$T50/docs/aiOS/scripts/note-review.py" ] && echo 1 || echo 0)" "0"
+check "and the next plan keeps the edit a CONFLICT, nothing else to do" \
+  "$(inst --target "$T50" --plan 2>&1 | grep -E '^[A-Z]+ +\(' | grep -vc '^HOOKS')$(sect "$(inst --target "$T50" --plan 2>&1)" CONFLICT 'aiOS/tools/vault/note-review.py')" "11"
 # What is refused when read is refused when asked for: the installer never writes a
 # manifest it would then refuse.
 T49=$(new_repo outside)

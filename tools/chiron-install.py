@@ -881,7 +881,7 @@ def plan_renames(vault_prefix: str, migrations: list[dict]) -> list[tuple[str, s
 
 def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                actions: list[dict], migrations: list[dict], manifest: dict,
-               failed: list[dict]) -> dict:
+               failed: list[dict]) -> dict | None:
     # Every write below can be refused by the filesystem for reasons no reading of the
     # path's text predicts — a file standing where a folder must go, a name too long, a
     # permission. One refused write must not abandon the run halfway: the files already
@@ -901,7 +901,7 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src), str(dst))
         except OSError as e:
-            refused(new, e)
+            refused(f"{old} → {new}", e)
             continue
         # A directory the rename emptied is not the consumer's; leaving `aiOS/scripts/`
         # standing with nothing in it reads as "some of the move failed".
@@ -912,6 +912,14 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                 d.rmdir()
             except OSError:
                 break
+
+    # A refused rename stops the apply here, as a BLOCKED move does before it starts.
+    # Renames are chosen by the manifest's version, so a run that went on would stamp the
+    # new one and never offer the rename again — the file it was moving stranded at its
+    # old path. Stopped now, nothing but renames has been written: the next run finds the
+    # same version, skips each rename whose source is gone, and retries the rest.
+    if failed:
+        return None
 
     # Directory moves next, and before the scaffold: creating `vault/atlas/…` first would
     # leave the destination standing, and a destination that exists cannot take a rename.
@@ -1528,6 +1536,13 @@ def main() -> int:
         failed: list[dict] = []
         new_manifest = apply_plan(target, vault_prefix, tokens, briefing,
                                   actions, migrations, manifest, failed)
+        if new_manifest is None:
+            report(mode, failed, shown, applied=True, new_keys=new_keys,
+                   base=(base, base_from), config_readable=config_readable)
+            print("✗ stopped: a migration rename was refused. The renames that succeeded "
+                  "stay done and nothing else was written; clear the paths above, then run "
+                  "--apply again.")
+            return 1
         # A refused write is listed under the path chiron meant to write; the action that
         # meant to write it is dropped from the report, or it would also read as done.
         refused = {f["dest"] for f in failed}
