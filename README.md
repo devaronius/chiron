@@ -194,7 +194,9 @@ names a rule from `aiOS/runbooks/inspector/severity-rules.toml`, whose level is 
 The grader refuses a `critical` finding with no reproduced evidence, a grade under its
 rule's floor, and a recommendation the grades contradict (medium or above means *Waiting for
 author*). The inspector runs it on its own report in either mode, and your client calls it
-before posting. The rule file is seeded: the floors are your team's call.
+before posting. The rule file is seeded: the floors are your team's call. An upgrade adds
+a rule new to your vault (MERGE) and never changes one already there; a rule chiron changed
+that you never edited comes up as REVIEW, and a rule you deleted stays deleted.
 
 ### Wiring the hooks
 
@@ -317,6 +319,10 @@ so an upgrade must either destroy local edits or never update anything.
 `.chiron-hashes.json` records every hash chiron has ever shipped, so even a vault created
 before chiron existed can be *adopted*: a file matching any shipped hash is provably ours
 and safe to overwrite; one matching none is yours and is never touched.
+`.chiron-seed-rules.json` does the same for the severity rules, rule by rule, so an upgrade
+can tell a rule new to your vault, which it adds, from one you deleted, which it leaves.
+`chiron-release.py` writes both. The manifest also records the rules your vault was given,
+which settles it for anything installed from an unreleased checkout.
 
 Two file classes, distinguished by which directory they ship from:
 
@@ -326,7 +332,9 @@ Two file classes, distinguished by which directory they ship from:
   `.claude/skills/vault-wiki-sync`.
 - **`seeds/`** — *seeded*. Rendered once from your project's facts, then yours forever. When
   upstream moves, you get a diff and a merge, never an overwrite. The maps live here, which
-  is why your own routing rules survive every upgrade.
+  is why your own routing rules survive every upgrade. Two seeds merge themselves, adding
+  only what you lack and touching nothing you have: the vault's `.gitignore` by line, and
+  the inspector's severity rules by rule.
 
 **Configure behaviour; edit prose freely.** Everything project-specific about *how chiron
 runs* — the briefing note's name, the wiki skill's name, capture vocabulary, repo-root mode —
@@ -343,7 +351,7 @@ that would otherwise be stranded somewhere less findable. That trade is usually 
 
 ```
 chiron/
-├── VERSION  CHANGELOG.md  migrations.json  .chiron-hashes.json
+├── VERSION  CHANGELOG.md  migrations.json  .chiron-hashes.json  .chiron-seed-rules.json
 ├── .claude-plugin/marketplace.json # both plugins, defined entirely here
 ├── aiOS/    seeds/    hooks/      # payload — installed into consumer repos
 ├── skills/                         # payload too, filed by category, installed flat

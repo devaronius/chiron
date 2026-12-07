@@ -19,6 +19,12 @@ files as conflicts.
 It is committed rather than derived from git tags at install time, so a `--depth 1` clone
 adopts just as correctly as a full one.
 
+`.chiron-seed-rules.json` does the same for a rule-merged seed (the inspector's severity
+rules): each release records every rule the seed ships, as a hash of what it says. That
+is how an upgrade tells a rule new to a vault, which it adds, from one the vault deleted,
+which it must not add back. Versions before it was kept (3.0.0–3.1.0) were filled in once
+from their tags.
+
 Usage:
   chiron-release.py --bump patch|minor|major
   chiron-release.py --set 1.2.0
@@ -40,6 +46,7 @@ from pathlib import Path
 
 CHIRON_ROOT = Path(__file__).resolve().parents[1]
 HASHES_PATH = CHIRON_ROOT / ".chiron-hashes.json"
+RULES_HISTORY_PATH = CHIRON_ROOT / ".chiron-seed-rules.json"
 VERSION_PATH = CHIRON_ROOT / "VERSION"
 CHANGELOG_PATH = CHIRON_ROOT / "CHANGELOG.md"
 MARKETPLACE_PATH = CHIRON_ROOT / ".claude-plugin" / "marketplace.json"
@@ -91,6 +98,23 @@ def record(label: str, root: Path, rel_paths: list[str] | None = None) -> tuple[
     return added, skipped
 
 
+def current_rules() -> dict[str, dict[str, str]]:
+    """Each rule-merged seed's rules as this checkout ships them, by name → hash."""
+    out = {}
+    for src in sorted(_installer.RULE_SEEDS):
+        tables = _installer.rule_tables((CHIRON_ROOT / src).read_bytes()) or {}
+        out[src] = {name: _installer.rule_sha(t) for name, t in sorted(tables.items())}
+    return out
+
+
+def record_rules(v: str) -> None:
+    history = _installer.read_json(RULES_HISTORY_PATH, {})
+    for src, rules in current_rules().items():
+        history.setdefault(src, {})[v] = rules
+    RULES_HISTORY_PATH.write_text(json.dumps(history, indent=2, sort_keys=True) + "\n",
+                                  encoding="utf-8")
+
+
 def marketplace_versions(v: str) -> list[str]:
     """Pin every marketplace plugin entry to `v`; returns the names that moved.
 
@@ -125,6 +149,9 @@ def check(v: str) -> int:
         print(f"✗ marketplace plugin(s) not at {v}: {', '.join(unpinned)}")
         print("   run: chiron-release.py --set " + v)
         return 1
+    rules = _installer.read_json(RULES_HISTORY_PATH, {})
+    stale += [f"{src} (its rules)" for src, want in current_rules().items()
+              if rules.get(src, {}).get(v) != want]
     if stale:
         print(f"✗ {len(stale)} payload file(s) not recorded at {v}:")
         for s in stale[:20]:
@@ -180,6 +207,7 @@ def main() -> int:
     VERSION_PATH.write_text(new + "\n", encoding="utf-8")
     pinned = marketplace_versions(new)
     added, _ = record(new, CHIRON_ROOT)
+    record_rules(new)
     print(f"✓ VERSION → {new}; recorded {added} payload file(s) in .chiron-hashes.json")
     if pinned:
         print(f"  pinned marketplace plugin(s) to {new}: {', '.join(pinned)}")

@@ -48,6 +48,26 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   (`[]`), `agentDocs.commandsRetired` (`false`). `code.*` keys keep chiron's rule: unset
   means the check is off — no language defaults.
 
+- **The inspector checks resource lifetime** (#52). A registration, subscription,
+  listener, stream, timer or controller the diff adds or changes is read for how long it
+  lives against how long it is used, and for what releases it. It reports under a new
+  seeded rule, `resource-lifetime`: floor and ceiling `medium`, so it is graded medium and
+  no higher until its false-positive rate is known. The runbook's Step 4 routing note now
+  names wiring files (DI registrations, service locators, providers) as a trigger, routed
+  to the skill that owns lifetimes. Found downstream: a service-locator registration kept
+  an API client in memory for the app's whole life although it was used only on save, and
+  nothing made the inspector look.
+- **The inspector's severity rules merge themselves on upgrade** (#52). The rule list was a
+  seed like any other: a new rule arrived as REVIEW and reached no vault until someone
+  merged it by hand. The installer now appends each rule new to the vault — one no chiron
+  version up to the vault's own shipped — and changes nothing already there: your floors,
+  your own rules, and a rule you deleted stay as they are. A rule chiron changes that you
+  never edited is a REVIEW naming it. To tell a new rule from a deleted one, the manifest
+  records the rules each vault was given, and each release records its rules in
+  `.chiron-seed-rules.json` (filled in from the tags for 3.0.0–3.1.0) for vaults upgraded
+  from before the record. On adopt, with neither, a released rule the list lacks is named
+  once as a REVIEW and never added.
+
 ### Changed
 
 - **The open-items ledger is `open-items.local.md`, gitignored**, without the Dataview
@@ -237,6 +257,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `grill-with-docs`, which it already did). The researcher adapter's Orient line also
   carries #41's catalog path now: without the merge an installed researcher keeps grepping
   `wiki/wiki.catalog.jsonl` from the repo root, though the runbook (managed) says otherwise.
+- **`resource-lifetime` is added to your severity rules on `--apply`** (#52), as a MERGE.
+  It is graded medium, so the first inspector run after the upgrade can send a PR back for
+  it. If your `severity-rules.toml` does not parse as TOML, it is a REVIEW instead and nothing
+  is added; the runbook then reports the check under `unlisted` until you fix it.
 - **An existing vault's `open-items.md` is the old generated table**, committed. The
   upgrade writes the new ledger to `open-items.local.md` and reports the seeded
   `open-items.md` as REVIEW, leaving the old table in place and stale. Replace it with the

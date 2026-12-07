@@ -118,7 +118,9 @@ PR health is the developer's responsibility, not yours. Never refuse a large PR 
 
 ### Step 4 — Read against the conventions
 
-**Load the skill that owns each convention rather than working from memory.** Which skill owns what is in [[skill-map]]; a project adds a routing table here naming the file type that triggers each one.
+**Load the skill that owns each convention rather than working from memory.** Which skill owns what is in [[skill-map]]; a project adds a routing table here naming what triggers each one. Route by file type, and route the **wiring files** too: dependency-injection registrations, service locators and providers. They are not a file type anyone thinks to route, yet they are where a lifetime is decided, so they go to the skill that owns lifetimes.
+
+**Resource lifetime** — check it whether or not a routed skill covers it. For each registration, subscription, listener, stream, timer or controller the diff adds or changes, read how long it lives against how long it is used, and find what releases it. An app-lifetime singleton for a client used once when a setting is saved, a subscription never cancelled, a controller never disposed: each compiles, passes its tests, and holds memory or work for longer than anything needs it. Report it under rule `resource-lifetime`, or `unlisted` while the project's rule list lacks it. A crash or failure from it that you reproduced is `check-red` or `ac-unmet` instead.
 
 Then the checks no skill owns. **The team's own pull-request template is the authority** where one exists, and it splits by what a diff can prove:
 
