@@ -1208,6 +1208,34 @@ check "and nothing is left at the old path" \
   "$([ -e "$T50/docs/aiOS/scripts/note-review.py" ] && echo 1 || echo 0)" "0"
 check "and the next plan keeps the edit a CONFLICT, nothing else to do" \
   "$(inst --target "$T50" --plan 2>&1 | grep -E '^[A-Z]+ +\(' | grep -vc '^HOOKS')$(sect "$(inst --target "$T50" --plan 2>&1)" CONFLICT 'aiOS/tools/vault/note-review.py')" "11"
+# A refused directory move stops the apply too. Going on wrote the payload's UPDATE into a
+# half-made destination and stamped the version, and the next run was BLOCKED: two folders
+# holding files, for the user to merge by hand.
+T51=$(new_repo refused-move)
+inst --target "$T51" --apply --project-name "Moved" --base-branch main >/dev/null 2>&1
+mv "$T51/aiOS/tools/vault" "$T51/aiOS/tools/ideaVerse"
+printf 'print("mine")\n' > "$T51/aiOS/tools/ideaVerse/local/mine.py"
+printf '# an older shipped copy\n' > "$T51/aiOS/tools/ideaVerse/vault-report.py"
+python3 - "$T51/aiOS/.chiron-install.json" <<'PY22'
+import hashlib, json, sys
+p = sys.argv[1]; m = json.load(open(p)); m["chironVersion"] = "2.0.0"
+m["files"] = {k.replace("aiOS/tools/vault/", "aiOS/tools/ideaVerse/", 1): v for k, v in m["files"].items()}
+m["files"]["aiOS/tools/ideaVerse/vault-report.py"]["sha256"] = hashlib.sha256(b"# an older shipped copy\n").hexdigest()
+json.dump(m, open(p, "w"), indent=2)
+PY22
+check "fixture: the plan moves the folder and updates a file inside it" \
+  "$(inst --target "$T51" --plan 2>&1 | grep -c '^MOVE\|^  aiOS/tools/vault/vault-report.py')" "2"
+chmod 555 "$T51/aiOS/tools"
+out=$(inst --target "$T51" --apply 2>&1); rc=$?
+chmod 755 "$T51/aiOS/tools"
+check "a refused move: no traceback" "$(grep -c Traceback <<<"$out")" "0"
+check "and it stops, exit 1" "$(grep -c '^✗ stopped' <<<"$out")$rc" "11"
+check "and nothing is written into the destination, nor the version stamped" \
+  "$([ -e "$T51/aiOS/tools/vault" ] && echo 1 || echo 0)$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["chironVersion"])' "$T51/aiOS/.chiron-install.json")" "02.0.0"
+inst --target "$T51" --apply >/dev/null 2>&1
+check "cleared and re-run, the folder moves with the consumer's own script" \
+  "$(cat "$T51/aiOS/tools/vault/local/mine.py" 2>/dev/null)" 'print("mine")'
+check "and the next plan is not BLOCKED" "$(inst --target "$T51" --plan 2>&1 | grep -c '^BLOCKED')" "0"
 # What is refused when read is refused when asked for: the installer never writes a
 # manifest it would then refuse.
 T49=$(new_repo outside)

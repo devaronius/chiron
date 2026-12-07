@@ -945,6 +945,12 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             except OSError:
                 break
 
+    # A refused move stops here too, for the same reason and one more: going on would write
+    # the payload into a half-made destination, and the next run would find both the old
+    # directory and the new one holding files — BLOCKED, for the user to merge by hand.
+    if failed:
+        return None
+
     mods = available_modules()
     scaffold = SCAFFOLD_DIRS + [x for m in modules_of(tokens)
                                 for x in mods.get(m, {}).get("scaffold", [])]
@@ -1539,9 +1545,9 @@ def main() -> int:
         if new_manifest is None:
             report(mode, failed, shown, applied=True, new_keys=new_keys,
                    base=(base, base_from), config_readable=config_readable)
-            print("✗ stopped: a migration rename was refused. The renames that succeeded "
-                  "stay done and nothing else was written; clear the paths above, then run "
-                  "--apply again.")
+            print("✗ stopped: a migration rename or directory move was refused. Those that "
+                  "succeeded stay done and nothing else was written; clear the paths above, "
+                  "then run --apply again.")
             return 1
         # A refused write is listed under the path chiron meant to write; the action that
         # meant to write it is dropped from the report, or it would also read as done.

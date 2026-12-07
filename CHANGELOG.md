@@ -148,8 +148,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   write. The config is now reported as unreadable; the manifest is cleaned on read and
   refused (read as an adopt) only when it names no vault inside the repo. A write the
   filesystem refuses is listed under the new **NOT WRITTEN** section and exits 1, with the
-  rest applied and the manifest written; a refused migration rename stops the apply before
-  anything else is written, so the next run retries it. `--vault-root` and `--map` outside the repo are
+  rest applied and the manifest written; a refused migration rename or directory move stops the
+  apply before anything else is written, so the next run retries it. `--vault-root` and `--map` outside the repo are
   refused with exit 2.
 - **A CONFLICT new to the manifest no longer records your edit's hash** (#22). The
   installer recorded the on-disk hash of every payload file the manifest did not know yet,

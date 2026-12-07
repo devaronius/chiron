@@ -83,8 +83,9 @@ Each file lands in one of seven buckets, and a directory a migration renames in 
   re-run once they have merged.
 - **NOT WRITTEN** — after `--apply` only: the filesystem refused a write (a file standing
   where a folder must go, a name too long, a permission). Everything else was applied, and
-  the manifest keeps the old record for that path — except a refused migration rename,
-  which stops the apply before anything but renames is written, so the next run retries it.
+  the manifest keeps the old record for that path — except a refused migration rename or
+  directory move, which stops the apply before anything else is written, so the next run
+  retries it.
   After the apply, name each path and its reason to the user; once they have cleared it,
   re-run `--apply`.
 
