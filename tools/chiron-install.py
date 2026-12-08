@@ -288,8 +288,17 @@ def tracker_flags(found: dict) -> str:
     return f"--tracker {found['tracker']}" if found else ""
 
 
-def tracker_config(found: dict) -> str:
-    """The `aios.config.toml` keys that turn the tracker on, for a config already seeded."""
+def tracker_config(found: dict, config_rel: str = "aiOS/aios.config.toml") -> str:
+    """The config keys that turn the tracker on, for a config already seeded — in the
+    syntax of the file the tools read (`config_rel`): a vault whose JSON config is not
+    yet converted is told JSON, since a TOML file made by hand would hide the JSON."""
+    if config_rel.endswith(".json"):
+        keys = (f'agents.inspector.tracker = "{found["tracker"]}", '
+                f'agents.inspector.scripts = ["{PR_CLIENT}"]')
+        if found.get("tracker") == "ado":
+            keys += ", " + json.dumps({"ado": {"org": found["org"], "project": found["project"],
+                                               "repoName": found["repo"]}})
+        return keys
     keys = (f'tracker = "{found["tracker"]}" and scripts = ["{PR_CLIENT}"] under '
             f'[agents.inspector]')
     if found.get("tracker") == "ado":
@@ -365,6 +374,9 @@ def toml_value(value, where: str) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
+        if not -2**63 <= value < 2**63:
+            raise ValueError(f"`{where}` is {value}, past the 64-bit integers TOML holds — "
+                             f"write it as a string")
         return str(value)
     if isinstance(value, float):
         if value != value:
@@ -416,7 +428,8 @@ def converted_config(legacy: bytes) -> str:
     text = CONVERTED_HEADER.format(version=version()) + to_toml(data)
     if tomllib.loads(text) != data:
         raise ValueError("its values do not read back the same from TOML")
-    return text
+    text.encode("utf-8")        # a lone surrogate from a `\ud800` escape: refused here, at
+    return text                 # plan time, not half way through the write
 
 
 def config_file(target: Path) -> Path | None:
@@ -426,6 +439,14 @@ def config_file(target: Path) -> Path | None:
         if (target / rel).is_file():
             return target / rel
     return None
+
+
+def config_in_use(target: Path) -> str:
+    """The config file the vault's tools read, relative to the repo — the one a person is
+    told to edit. While a JSON config awaits conversion that is the JSON: a TOML file
+    created by hand beside it would be read instead, and every value in the JSON lost."""
+    found = config_file(target)
+    return found.relative_to(target).as_posix() if found else CONFIG_REL
 
 
 def read_config(path: Path):
@@ -969,6 +990,15 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             actions += plan_rule_seed(dest, dest_rel, item, want, installed_version, received)
             continue
 
+        if item.src == CONFIG_SEED and dest.exists() and (target / LEGACY_CONFIG_REL).exists():
+            # Both: the TOML is read and the JSON is not — whatever only the JSON holds is
+            # silently out of effect. Said on every run until a person merges and deletes it.
+            actions.append(dict(action="unconverted", dest=LEGACY_CONFIG_REL, src=item.src,
+                                cls=item.cls, sha="",
+                                note=f"{CONFIG_REL} exists, so this JSON config is not read — "
+                                     f"move any value only it holds into the TOML, then "
+                                     f"delete it"))
+
         if item.src == CONFIG_SEED and not dest.exists():
             # A vault configured in JSON is converted, never seeded afresh: a new TOML
             # file beside it would be read first, and every value the team set would
@@ -1031,10 +1061,14 @@ def plan_convert(legacy: Path, dest_rel: str, item) -> dict:
     """CONVERT for a JSON config TOML can hold every value of, else UNCONVERTED saying
     which value it cannot — and nothing written, so the tools keep reading the JSON."""
     try:
+        if legacy.is_symlink():
+            raise ValueError("it is a symlink, and converting would replace the link with a "
+                             "file — convert the file it points to by hand")
         converted_config(legacy.read_bytes())
     except (*JSON_UNREADABLE, UnicodeError) as exc:
         return dict(action="unconverted", dest=LEGACY_CONFIG_REL, src=item.src, cls=item.cls,
-                    sha="", note=f"{exc} — the tools keep reading it; fix that, then re-run")
+                    sha="", note=f"not converted: {exc} — the tools keep reading the JSON; "
+                                 f"fix that, then re-run")
     return dict(action="convert", dest=dest_rel, src=item.src, cls=item.cls, sha="",
                 note=f"from {LEGACY_CONFIG_REL}: every value carried over, then the JSON "
                      f"file removed")
@@ -1280,30 +1314,35 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                     entry["installedAs"] = a["dest"]
                 files[item.dest] = entry
             elif a["action"] == "convert":
-                # Renames have run, so a 1.x config is at the JSON path by now. Written
-                # with "x": a TOML file that appeared since the plan is never replaced.
-                legacy = target / LEGACY_CONFIG_REL
+                # Renames have run, so a 1.x config is at the JSON path by now. Written to a
+                # temp file, read back and compared, then linked into place — never a
+                # half-written aios.config.toml, which every reader would take over the
+                # JSON. The link refuses a TOML file that appeared since the plan.
+                legacy, tmp = target / LEGACY_CONFIG_REL, dest.with_name(dest.name + ".chiron-tmp")
                 try:
                     text = converted_config(legacy.read_bytes())
-                except (ValueError, UnicodeError) as exc:
-                    failed.append({"action": "failed", "dest": a["dest"], "note": str(exc)})
-                    continue
-                with open(dest, "xb") as f:         # bytes: the hash recorded is these
-                    f.write(text.encode("utf-8"))
-                if read_config(dest) != json.loads(legacy.read_text(encoding="utf-8")):
-                    dest.unlink()
+                    data = text.encode("utf-8")
+                    tmp.write_bytes(data)
+                    if read_config(tmp) != json.loads(legacy.read_text(encoding="utf-8")):
+                        raise ValueError("the TOML written did not read back as the JSON")
+                    os.link(tmp, dest)
+                except (OSError, ValueError) as exc:
+                    why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
                     failed.append({"action": "failed", "dest": a["dest"],
-                                   "note": "the TOML written did not read back as the JSON; "
-                                           "nothing changed"})
+                                   "note": f"not converted, {LEGACY_CONFIG_REL} kept: {why}"})
                     continue
+                finally:
+                    tmp.unlink(missing_ok=True)
                 legacy.unlink()
-                files.pop(LEGACY_CONFIG_REL, None)
+                # The JSON's record, under whatever path it was installed at.
+                for key in [k for k, r in files.items()
+                            if r.get("src") == "seeds/aios.config.json" or k == LEGACY_CONFIG_REL]:
+                    files.pop(key)
                 # The team's values, not ours: no sha256, as for any seed that differs
                 # from what chiron ships, but the converted bytes' hash, so the file is
                 # not a REVIEW until someone edits it.
                 item = by_src[a["src"]]
-                files[item.dest] = dict(cls=item.cls, src=item.src,
-                                        converted=sha(text.encode("utf-8")))
+                files[item.dest] = dict(cls=item.cls, src=item.src, converted=sha(data))
             elif a["action"] == "chmod":
                 copy_exec(by_src[a["src"]].abs_src, dest)
             elif a["action"] == "retire":
@@ -1541,7 +1580,7 @@ def report_hooks(unwired: list[dict]) -> None:
 
 def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool,
            new_keys: list[dict] = (), base: tuple[str, str] | None = None,
-           config_readable: bool = True) -> int:
+           config_readable: bool = True, config_rel: str = CONFIG_REL) -> int:
     order = ["renamed", "move", "blocked", "failed", "add", "update", "convert", "merge", "chmod",
              "conflict", "review", "unconverted", "retire", "keep"]
     groups = {k: [a for a in actions if a["action"] == k] for k in order}
@@ -1582,7 +1621,7 @@ def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool
         "chmod": "CHMOD     (executable bit missing — mode only)",
         "conflict": "CONFLICT  (you edited it — left alone)",
         "review": "REVIEW    (seeded — yours; upstream differs)",
-        "unconverted": "UNCONVERTED (your JSON config holds a value TOML cannot — left as JSON)",
+        "unconverted": "UNCONVERTED (your JSON config, left as it is — the note says why)",
         "retire": "RETIRE    (deleted upstream, pristine here)",
         "keep": "KEEP      (retired upstream, modified here)",
     }
@@ -1596,17 +1635,21 @@ def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool
         print()
 
     if new_keys:
-        print(f"CONFIG    (project values your {CONFIG_REL} does not set — "
+        as_json = config_rel.endswith(".json")
+        fmt = ((lambda v, key: json.dumps(v)) if as_json else toml_value)
+        print(f"CONFIG    (project values your {config_rel} does not set — "
               f"recommended value shown; unset, the tools use their own default) — "
               f"{len(new_keys)}")
         for k in new_keys:
             unset = ("" if k["default"] is None or k["default"] == k["recommended"]
-                     else f" (unset: {toml_value(k['default'], k['key'])})")
-            print(f"  {k['key']} = {toml_value(k['recommended'], k['key'])}{unset}  — "
+                     else f" (unset: {fmt(k['default'], k['key'])})")
+            print(f"  {k['key']} = {fmt(k['recommended'], k['key'])}{unset}  — "
                   f"{k['help']}")
-        print(f"  Ask the user for each, then add it to {CONFIG_REL}, under the table its "
-              "path names (`agents.inspector.acHeadings` is `acHeadings` in "
-              "[agents.inspector]) — "
+        where = ("at its dotted path — it stays JSON until an upgrade converts it, so do not "
+                 "create aios.config.toml by hand" if as_json else
+                 "under the table its path names (`agents.inspector.acHeadings` is "
+                 "`acHeadings` in [agents.inspector])")
+        print(f"  Ask the user for each, then add it to {config_rel}, {where} — "
               "set to the default, it stops being listed.\n")
 
     if not actions and not migrations:
@@ -1838,21 +1881,27 @@ def main() -> int:
     # --json returns before anything is applied, so `--apply --json` is still a plan.
     applying = args.apply and not args.json
     via = "" if not found else ("flag" if seeding and not applying else "config")
-    hint_text = ""
-    if found:
+
+    def hint_text() -> str:
+        """Built when it is printed: an apply that just converted the config changes
+        which file, and which syntax, the keys belong in."""
+        if not found:
+            return ""
+        rel = config_in_use(target)
         how = (f"Add {hint} to this run to turn PR reviews on"
                if via == "flag" else
-               f"{CONFIG_REL} is seeded, so a re-run will not write it. Set "
-               f"{tracker_config(found)} there to turn PR reviews on")
-        hint_text = (f"⚠ no tracker chosen, so the inspector's PR mode stays off. origin "
-                     f"suggests: {hint}\n  {how}, or ignore this to keep session-only reviews.")
+               f"{rel} is seeded, so a re-run will not write it. Set "
+               f"{tracker_config(found, rel)} there to turn PR reviews on")
+        return (f"⚠ no tracker chosen, so the inspector's PR mode stays off. origin "
+                f"suggests: {hint}\n  {how}, or ignore this to keep session-only reviews.")
 
     if args.json:
         print(json.dumps({"chironVersion": version(), "mode": mode, "trackerHint": hint,
                           # "flag": pass trackerHint on this run. "config": the config is
                           # already seeded, so set trackerHintConfig in it instead.
                           "trackerHintVia": via,
-                          "trackerHintConfig": tracker_config(found) if via == "config" else "",
+                          "trackerHintConfig": (tracker_config(found, config_in_use(target))
+                                                if via == "config" else ""),
                           "vaultRoot": vault_prefix.rstrip("/") or ".",
                           "tokens": tokens, "baseBranchFrom": base_from, "migrations": shown,
                           "newConfigKeys": new_keys, "configReadable": config_readable,
@@ -1865,7 +1914,8 @@ def main() -> int:
     # which the migration, and its after-upgrade note, never runs again.
     if args.apply and any(a["action"] == "blocked" for a in actions):
         report(mode, actions, shown, applied=False, new_keys=new_keys,
-                    base=(base, base_from), config_readable=config_readable)
+                    base=(base, base_from), config_readable=config_readable,
+                    config_rel=config_in_use(target))
         print("✗ nothing written: a directory move is BLOCKED. Merge the two directories "
               "named above, then run --apply again.")
         return 1
@@ -1881,7 +1931,8 @@ def main() -> int:
                                   actions, migrations, manifest, failed, done)
         if new_manifest is None:
             report(mode, done + failed, shown, applied=True, new_keys=new_keys,
-                   base=(base, base_from), config_readable=config_readable)
+                   base=(base, base_from), config_readable=config_readable,
+                    config_rel=config_in_use(target))
             print("✗ stopped: a migration rename or directory move was refused. The renames "
                   "and moves listed above are done and nothing else was written; clear the "
                   "NOT WRITTEN paths, then run --apply again.")
@@ -1896,7 +1947,8 @@ def main() -> int:
             mpath.write_text(json.dumps(new_manifest, indent=2) + "\n", encoding="utf-8")
         except OSError as e:
             report(mode, actions, shown, applied=True, new_keys=new_keys,
-                   base=(base, base_from), config_readable=config_readable)
+                   base=(base, base_from), config_readable=config_readable,
+                    config_rel=config_in_use(target))
             print(f"✗ manifest not written: {MANIFEST_REL} — {e.strerror or e}. The files "
                   "above were; the next run reads them against the old manifest.")
             return 1
@@ -1905,18 +1957,20 @@ def main() -> int:
             if legacy != mpath:
                 legacy.unlink(missing_ok=True)
         rc = report(mode, actions, shown, applied=True, new_keys=new_keys,
-                    base=(base, base_from), config_readable=config_readable)
+                    base=(base, base_from), config_readable=config_readable,
+                    config_rel=config_in_use(target))
         print(f"✓ manifest written: {mpath.relative_to(target)}")
         report_hooks(unwired)
-        if hint_text:
-            print(hint_text)
+        if hint_text():
+            print(hint_text())
         return rc
 
     rc = report(mode, actions, shown, applied=False, new_keys=new_keys,
-                    base=(base, base_from), config_readable=config_readable)
+                    base=(base, base_from), config_readable=config_readable,
+                    config_rel=config_in_use(target))
     report_hooks(unwired)
-    if hint_text:
-        print(hint_text)
+    if hint_text():
+        print(hint_text())
     return rc
 
 

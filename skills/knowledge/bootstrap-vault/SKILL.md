@@ -76,9 +76,13 @@ Each file lands in one of ten buckets, and a directory a migration renames in on
   rewritten as `aios.config.toml` with every value kept, checked by reading it back, and the
   JSON deleted. Tell the user, and that any script of theirs that reads the config as JSON
   needs to read TOML now.
-- **UNCONVERTED** — that JSON config holds a value TOML cannot (a `null`; the note names
-  the key). Nothing is written and the tools keep reading the JSON. Ask the user what the
-  key should be — usually it can simply be removed — fix it, and re-run `--apply`.
+- **UNCONVERTED** — that JSON config was left as it is; the note says why: a value TOML
+  cannot hold (a `null`, named), JSON that does not parse, a symlink — or an
+  `aios.config.toml` already beside it, which is read instead, so the JSON's values are out
+  of effect. Fix what the note names (a `null` key can usually just be removed) and re-run
+  `--apply`. **Never create `aios.config.toml` by hand while the JSON is the config**: it
+  would be read in its place and every value in the JSON lost. Until the conversion, put
+  CONFIG keys in the JSON — the CONFIG section names the file and its syntax.
 - **MERGE** — a seed that merges itself: the vault's `.gitignore` gains the lines it lacks,
   and the inspector's `severity-rules.toml` gains each rule new to this vault. Nothing
   already in the file changes, and a rule the user deleted is not added back. Name each

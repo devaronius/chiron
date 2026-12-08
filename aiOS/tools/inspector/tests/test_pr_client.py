@@ -182,7 +182,10 @@ class GivenConfiguredACHeadings(unittest.TestCase):
         self.assertEqual(cli.ac_headings({}), ('Acceptance', 'Acceptance criteria'))
 
     def test_WHEN_the_key_is_not_a_list_of_texts_THEN_it_is_refused_by_name(self):
-        for bad in ('Done when', ['Done when', ''], ['Done when', 3], {'a': 1}):
+        # A date is what TOML makes of a bare `2026-01-01`: the message must still print.
+        import datetime
+        for bad in ('Done when', '', False, ['Done when', ''], ['Done when', 3], {'a': 1},
+                    [datetime.date(2026, 1, 1)]):
             with self.assertRaisesRegex(core.InspectorError, 'agents.inspector.acHeadings'):
                 cli.ac_headings({'agents': {'inspector': {'acHeadings': bad}}})
 

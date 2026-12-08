@@ -48,7 +48,7 @@ def settings(config: dict) -> dict:
 
 def ac_headings(config: dict) -> tuple[str, ...]:
     """The headings a ticket's criteria sit under: `agents.inspector.acHeadings`, or the
-    default when it is unset or empty.
+    default when it is unset or `[]`.
 
     The list replaces the default rather than adding to it, so a project that writes both
     names both. A value that is not a list of heading texts is refused by name: read as
@@ -56,13 +56,14 @@ def ac_headings(config: dict) -> tuple[str, ...]:
     tickets' fault.
     """
     names = settings(config).get('acHeadings')
-    if not names:
+    if names is None or names == []:
         return core.AC_HEADINGS
     if not (isinstance(names, list)
             and all(isinstance(n, str) and n.strip() for n in names)):
+        # repr, not json.dumps: TOML has dates, which JSON cannot print.
         raise core.InspectorError(
             f'agents.inspector.acHeadings in aios.config.toml must be a list of heading '
-            f'texts, such as ["Done when"]; it is {json.dumps(names)}')
+            f'texts, such as ["Done when"]; it is {names!r}')
     return tuple(names)
 
 

@@ -51,7 +51,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from aios.vault.vault_lib import DEFAULT_CONFIG, Vault, today
@@ -282,14 +282,16 @@ def absences(vault: Vault) -> list[tuple[date, date, str]]:
     not take the whole coverage check offline, and a dropped range simply shows up
     as the gaps it would have hidden.
     """
+    def day(value) -> date:
+        # TOML writes a bare `2026-12-24` as a date; a quoted one, or JSON, as a string.
+        if isinstance(value, date) and not isinstance(value, datetime):
+            return value
+        return date.fromisoformat(value)
+
     out = []
     for e in calendar_config(vault).get("absences") or []:
         try:
-            out.append((
-                date.fromisoformat(e["from"]),
-                date.fromisoformat(e["to"]),
-                str(e.get("why", "")).strip(),
-            ))
+            out.append((day(e["from"]), day(e["to"]), str(e.get("why", "")).strip()))
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     return out

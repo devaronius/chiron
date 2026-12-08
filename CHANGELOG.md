@@ -38,7 +38,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `aios/core`.
 - **The installer asks for the project's values, and an upgrade lists the ones a vault
   lacks.** `--base-branch` (default: what `origin/HEAD` names) writes `baseBranch`; the
-  seeded `aios.config.json` carries every key. An upgrade's plan shows a **CONFIG** section
+  seeded `aios.config.toml` carries every key. An upgrade's plan shows a **CONFIG** section
   — each key the vault's own config lacks, with its default and what it does
   (`newConfigKeys` in `--json`) — and bootstrap-vault asks the user for each.
 - **`commit_rules`** checks Conventional Commits types with any scope; `commits.types` and
@@ -195,7 +195,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   done but unnamed, though the user was told to clear a path and re-run. They are now
   listed: renamed files under **RENAMED**, directories under **MOVE**. A run that is not
   stopped reports as before.
-- **A run finishes whatever `aiOS/aios.config.json` and the manifest hold** (#48). A file
+- **A run finishes whatever `aiOS/aios.config.toml` and the manifest hold** (#48). A file
   nested past the parser's stack, a manifest of the wrong shape, or a path in it that the
   filesystem refuses each ended plan, apply and verify in a traceback, part-way through a
   write. The config is now reported as unreadable; the manifest is cleaned on read and
@@ -265,7 +265,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   vault `docs/vault/`, so in a repo-root install, or one with `--vault-root` naming another
   folder, 7 failed against a hook that was right: a red suite telling a consumer their
   boundary was broken when it was not. They now work the path out from
-  `aios.config.json` and check the hook's `VAULT` against it, and the selftest runs the
+  `aios.config.toml` and check the hook's `VAULT` against it, and the selftest runs the
   installed copies in all three layouts.
 - **An unwired hook is reported, and the docs say how to wire all three** (#42). chiron
   installs `researcher-scope.py`, `inspector-scope.py` and `open-items-lane.py` but never

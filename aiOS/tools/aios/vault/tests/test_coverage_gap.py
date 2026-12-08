@@ -99,7 +99,7 @@ class TestThisVaultsConfigIsLive(unittest.TestCase):
         if SOURCE_TREE:
             self.skipTest("chiron's source tree carries aios.config.toml only as a seed; "
                           'tools/selftest.sh runs this inside an installed vault')
-        self.code = (Config.load(CONFIG_PATH).get('code') or {}
+        self.code = (Config.load().get('code') or {}
                      if CONFIG_PATH.is_file() else {})
         self.layout = cg.code_layout(Vault.default())
 
@@ -351,6 +351,15 @@ class TestCalendarAbsences(TempRepo):
         vault = self.vault(calendar={'absences': [
             {'from': '2026-11-03'}, {'from': 'soon', 'to': '2026-11-05'}, 'oops', self.AWAY]})
         self.assertEqual(len(cg.absences(vault)), 1)
+        self.assertEqual(cg.collect(False, True, vault, on=date(2026, 11, 6)), [])
+
+    def test_a_date_written_bare_in_TOML_counts_like_a_quoted_one(self):
+        # `from = 2026-11-03` in aios.config.toml reads as a date, not a string.
+        import tomllib
+        away = tomllib.loads('absences = [{ from = 2026-11-03, to = 2026-11-05, why = "on '
+                             'leave" }]')['absences']
+        vault = self.vault(calendar={'absences': away})
+        self.assertEqual(cg.absences(vault), [(date(2026, 11, 3), date(2026, 11, 5), 'on leave')])
         self.assertEqual(cg.collect(False, True, vault, on=date(2026, 11, 6)), [])
 
     def test_no_absences_means_no_absence_lines(self):

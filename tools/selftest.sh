@@ -1470,6 +1470,8 @@ PY24
     "$(python3 -c 'import json,sys,tomllib;print(tomllib.load(open(sys.argv[1],"rb"))==json.load(open(sys.argv[2])))' \
        "$T56/aiOS/aios.config.toml" "$WORK/json56")" "True"
   [ -e "$T56/aiOS/aios.config.json" ] && bad "the JSON config is removed" || ok "the JSON config is removed"
+  check "and so is its manifest record, and no temp file is left" \
+    "$(grep -c 'aios.config.json' "$T56/aiOS/.chiron-install.json"; ls "$T56/aiOS" | grep -c chiron-tmp)" "$(printf '0\n0')"
   out=$(inst --target "$T56" --plan 2>&1)
   check "a re-run neither converts again nor asks for a review" \
     "$(sect "$out" CONVERT '')$(sect "$out" REVIEW 'aios.config.toml')" "00"
@@ -1497,6 +1499,20 @@ PY24
   out=$( cd "$T57" && python3 -c \
     'import sys; sys.path.insert(0, "aiOS/tools"); from aios.vault.vault_lib import Vault; print(Vault.default().base_branch)' 2>&1 )
   check "and the tools keep reading the JSON" "$out" "trunk"
+  out=$(inst --target "$T57" --plan 2>&1)
+  grep -q "add it to aiOS/aios.config.json, at its dotted path .* do not create aios.config.toml by hand" <<<"$out" \
+    && ok "CONFIG names the JSON as the file to edit while it is the config" \
+    || bad "CONFIG names the JSON as the file to edit while it is the config"
+  grep -q '^  agents.inspector.acHeadings = \["Acceptance", "Acceptance criteria"\]' <<<"$out" \
+    && ok "and gives each value in JSON" || bad "and gives each value in JSON"
+  # A TOML file beside the JSON is read in its place: the JSON's values are out of effect,
+  # and every run says so until a person merges and deletes it.
+  cp -R "$T57" "$WORK/json-both"; T58="$WORK/json-both"
+  printf 'baseBranch = "main"\n' > "$T58/aiOS/aios.config.toml"
+  out=$(inst --target "$T58" --plan 2>&1); rc=$?
+  check "a JSON config beside a TOML one is UNCONVERTED, said to be unread" \
+    "$(sect "$out" UNCONVERTED 'aios.config.toml exists, so this JSON config is not read')" "1"
+  check "and needs a human" "$rc" "1"
   python3 - "$T57/aiOS/aios.config.json" <<'PY24'
 import json, sys
 p = sys.argv[1]; c = json.load(open(p)); del c["code"]["testCommand"]; json.dump(c, open(p, "w"))
@@ -1504,6 +1520,38 @@ PY24
   inst --target "$T57" --apply >/dev/null 2>&1
   check "once the key is fixed, the next run converts it" \
     "$(tget "$T57/aiOS/aios.config.toml" "c['baseBranch']"; [ -e "$T57/aiOS/aios.config.json" ] && echo json-left)" "trunk"
+  # Refused at plan time, not half way through the write: a JSON `\ud800` escape is a
+  # string Python reads and no UTF-8 file can hold.
+  T59=$(new_repo json-config-surrogate)
+  python3 "$OLD/tools/chiron-install.py" --target "$T59" --apply --project-name "Sur" >/dev/null 2>&1
+  python3 - "$T59/aiOS/aios.config.json" <<'PY24'
+import sys
+p = sys.argv[1]; t = open(p).read(); open(p, "w").write(t.replace('"self": ""', '"self": "me\\ud800"', 1))
+PY24
+  out=$(inst --target "$T59" --apply 2>&1)
+  check "a lone surrogate is UNCONVERTED at plan time, without a traceback" \
+    "$(sect "$out" UNCONVERTED 'not converted'; grep -c Traceback <<<"$out")" "$(printf '1\n0')"
+  [ -e "$T59/aiOS/aios.config.toml" ] && bad "and no TOML file is left to hide the JSON" \
+                                      || ok "and no TOML file is left to hide the JSON"
+  # A write the filesystem refuses mid-conversion leaves nothing behind but the JSON.
+  T60=$(new_repo json-config-refused)
+  python3 "$OLD/tools/chiron-install.py" --target "$T60" --apply --project-name "Ro" >/dev/null 2>&1
+  cp "$T60/aiOS/aios.config.json" "$WORK/json60"
+  chmod a-w "$T60/aiOS"
+  out=$(inst --target "$T60" --apply 2>&1)
+  chmod u+w "$T60/aiOS"
+  check "a refused conversion is NOT WRITTEN, the JSON kept" \
+    "$(sect "$out" NOT 'not converted, aiOS/aios.config.json kept'; grep -c Traceback <<<"$out")" "$(printf '1\n0')"
+  check "and nothing of it is left on disk" \
+    "$(ls "$T60/aiOS" | grep -c 'aios.config.toml'; cmp -s "$T60/aiOS/aios.config.json" "$WORK/json60"; echo $?)" \
+    "$(printf '0\n0')"
+  # A symlinked config is not replaced by a file.
+  T61=$(new_repo json-config-link)
+  python3 "$OLD/tools/chiron-install.py" --target "$T61" --apply --project-name "Ln" >/dev/null 2>&1
+  mv "$T61/aiOS/aios.config.json" "$WORK/shared61.json"; ln -s "$WORK/shared61.json" "$T61/aiOS/aios.config.json"
+  out=$(inst --target "$T61" --apply 2>&1)
+  check "a symlinked JSON config is UNCONVERTED, the link kept" \
+    "$(sect "$out" UNCONVERTED 'it is a symlink'; [ -L "$T61/aiOS/aios.config.json" ] && echo link)" "$(printf '1\nlink')"
 else
   bad "v3.1.0 is not in this clone: fetch the tags, then re-run"
 fi
