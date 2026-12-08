@@ -1074,7 +1074,7 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             sha=upstream_sha if pristine else have_sha, note=why))
 
     actions += plan_retires(target, vault_prefix, migrations, files, hashes)
-    hold_conversion(target, actions)
+    hold_conversion(target, actions, incoming_of)
     return actions, migrations
 
 
@@ -1088,7 +1088,7 @@ def config_literal(name: str) -> re.Pattern:
 JSON_LITERAL, TOML_LITERAL = config_literal("aios.config.json"), config_literal("aios.config.toml")
 
 
-def reads_only_json_config(path: Path) -> bool:
+def reads_only_json_config(path: Path, rel: str | None = None) -> bool:
     """Whether a script opens `aios.config.json` and not `aios.config.toml` — one written
     before 4.0.0, which reads the JSON config and nothing else. Judged by content, not by
     name: earlier releases read the config from files this one no longer ships, and a
@@ -1096,7 +1096,10 @@ def reads_only_json_config(path: Path) -> bool:
     mentions the name, and reads the config through vault_lib, does not count; nor does a
     test, which fails loudly on a missing file rather than running on defaults, and may
     write a JSON fixture of its own."""
-    if path.suffix != ".py" or "tests" in path.parts or not path.is_file() or path.is_symlink():
+    # `rel`, the path inside the repo, is what says "a test": a repo that itself sits
+    # under a directory called tests/ is not all tests.
+    if path.suffix != ".py" or "tests" in Path(rel if rel is not None else path).parts \
+            or not path.is_file() or path.is_symlink():
         return False
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -1105,7 +1108,7 @@ def reads_only_json_config(path: Path) -> bool:
     return bool(JSON_LITERAL.search(text)) and not TOML_LITERAL.search(text)
 
 
-def hold_conversion(target: Path, actions: list[dict]) -> None:
+def hold_conversion(target: Path, actions: list[dict], incoming_of=lambda rel: rel) -> None:
     """Turn a CONVERT into UNCONVERTED while a script this run leaves in place still reads
     only the JSON config.
 
@@ -1113,9 +1116,16 @@ def hold_conversion(target: Path, actions: list[dict]) -> None:
     their copy. If that copy predates 4.0.0 it reads only aios.config.json; converting
     deletes the file, and the script runs on no config at all — a scope hook with no
     `protectedPaths`, a vault_lib with the default vault directory. Once each is merged,
-    the conversion runs."""
+    the conversion runs.
+
+    The plan is built before any MOVE or rename has run, so a file a move will carry is
+    still at its old path (`incoming_of`): a 2.x vault's edited tools/ideaVerse/vault_lib.py
+    is the CONFLICT on tools/vault/vault_lib.py."""
+    def opens_json(rel: str) -> bool:
+        here = rel if (target / rel).exists() else incoming_of(rel)
+        return reads_only_json_config(target / here, here)
     held = {kind: sorted(a["dest"] for a in actions if a["action"] == kind
-                         and reads_only_json_config(target / a["dest"]))
+                         and opens_json(a["dest"]))
             for kind in ("conflict", "keep")}
     if not any(held.values()):
         return
@@ -1431,6 +1441,16 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             failed.append({"action": "failed", "dest": a["dest"],
                            "note": f"not converted, {LEGACY_CONFIG_REL} kept: other writes in "
                                    f"this run were refused — clear them, then run --apply again"})
+            continue
+        # The plan already held the conversion for a kept JSON reader; asked again now the
+        # moves have run and every kept file is where it stays.
+        kept = [b["dest"] for b in actions if b["action"] in ("conflict", "keep")
+                and reads_only_json_config(target / b["dest"], b["dest"])]
+        if kept:
+            failed.append({"action": "failed", "dest": a["dest"],
+                           "note": f"not converted, {LEGACY_CONFIG_REL} kept: "
+                                   f"{', '.join(kept)} still opens only the JSON — reconcile "
+                                   f"it, then run --apply again"})
             continue
         # Renames have run, so a 1.x config is at the JSON path by now. Written to a temp
         # file, read back and compared, then linked into place — never a half-written

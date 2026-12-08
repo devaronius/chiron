@@ -1628,6 +1628,30 @@ NOLINK
     && [ -z "$(ls "$T68/aiOS" | grep chiron-tmp)" ] \
     && ok "without hard links the conversion renames into place" \
     || bad "without hard links the conversion renames into place"
+  # The hold is judged where the repo sits, not by its parents: a repo under a directory
+  # called tests/ is not a test.
+  mkdir -p "$WORK/tests"
+  T70=$(new_repo tests/json-config-under-tests)
+  python3 "$OLD/tools/chiron-install.py" --target "$T70" --apply --project-name "Ut" >/dev/null 2>&1
+  printf '\n# ours\n' >> "$T70/.claude/hooks/researcher-scope.py"
+  out=$(inst --target "$T70" --apply 2>&1)
+  check "a repo under a tests/ directory still holds the conversion" \
+    "$(sect "$out" UNCONVERTED 'researcher-scope.py (CONFLICT)'; [ -e "$T70/aiOS/aios.config.json" ] && echo kept)" \
+    "$(printf '1\nkept')"
+  # A 2.x vault's tools move in the same run (ideaVerse → vault): the edited vault_lib is
+  # still at its old path when the plan is made, and must hold the conversion all the same.
+  if git -C "$CHIRON" rev-parse -q --verify "v2.0.0^{commit}" >/dev/null; then
+    OLD2="$WORK/chiron-v2"; mkdir -p "$OLD2" && git -C "$CHIRON" archive v2.0.0 | tar -x -C "$OLD2"
+    T69=$(new_repo json-config-moved-reader)
+    python3 "$OLD2/tools/chiron-install.py" --target "$T69" --apply --project-name "Mv" >/dev/null 2>&1
+    printf '\n# ours\n' >> "$T69/aiOS/tools/ideaVerse/vault_lib.py"
+    out=$(inst --target "$T69" --apply 2>&1)
+    check "an edited reader a MOVE carries holds the conversion" \
+      "$(sect "$out" UNCONVERTED 'aiOS/tools/vault/vault_lib.py (CONFLICT)'; [ -e "$T69/aiOS/aios.config.json" ] && [ ! -e "$T69/aiOS/aios.config.toml" ] && echo kept)" \
+      "$(printf '1\nkept')"
+  else
+    bad "v2.0.0 is not in this clone: fetch the tags, then re-run"
+  fi
   # Nothing chiron ships may itself hold the conversion: once a consumer takes chiron's
   # version of every file, it must run.
   held=$(cd "$CHIRON" && git ls-files '*.py' | python3 -c '
