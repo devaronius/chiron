@@ -1576,10 +1576,33 @@ PY24
     "$(sect "$out" UNCONVERTED '.claude/hooks/researcher-scope.py is your edited copy')" "1"
   [ -e "$T62/aiOS/aios.config.json" ] && [ ! -e "$T62/aiOS/aios.config.toml" ] \
     && ok "and the JSON stays the config" || bad "and the JSON stays the config"
-  cp "$CHIRON/hooks/researcher-scope.py" "$T62/.claude/hooks/researcher-scope.py"
+  # Merged the way the note asks — chiron's version plus their own edit — it is still a
+  # CONFLICT, and no longer holds anything: it reads the TOML now.
+  { cat "$CHIRON/hooks/researcher-scope.py"; printf '\n# ours\n'; } > "$T62/.claude/hooks/researcher-scope.py"
   inst --target "$T62" --apply >/dev/null 2>&1
   [ -e "$T62/aiOS/aios.config.toml" ] && [ ! -e "$T62/aiOS/aios.config.json" ] \
     && ok "once it is merged, the next run converts" || bad "once it is merged, the next run converts"
+  # A reader of an earlier release, under a name this one no longer ships: 3.1.0's
+  # vault_lib, edited, kept as CONFLICT, still imported by `local/` scripts.
+  T64=$(new_repo json-config-old-reader)
+  python3 "$OLD/tools/chiron-install.py" --target "$T64" --apply --project-name "Vl" >/dev/null 2>&1
+  printf '\n# ours\n' >> "$T64/aiOS/tools/vault/vault_lib.py"
+  out=$(inst --target "$T64" --apply 2>&1)
+  check "an edited reader of an earlier release holds the conversion too" \
+    "$(sect "$out" UNCONVERTED 'aiOS/tools/vault/vault_lib.py is your edited copy')" "1"
+  # A reader whose update the filesystem refuses is still the old one: no conversion.
+  T65=$(new_repo json-config-reader-refused)
+  python3 "$OLD/tools/chiron-install.py" --target "$T65" --apply --project-name "Rf" >/dev/null 2>&1
+  chmod 444 "$T65/.claude/hooks/researcher-scope.py"
+  out=$(inst --target "$T65" --apply 2>&1)
+  chmod 644 "$T65/.claude/hooks/researcher-scope.py"
+  check "a refused write elsewhere in the run holds the conversion" \
+    "$(sect "$out" NOT 'not converted, aiOS/aios.config.json kept: other writes'; [ -e "$T65/aiOS/aios.config.json" ] && echo kept)" \
+    "$(printf '1\nkept')"
+  inst --target "$T65" --apply >/dev/null 2>&1
+  [ -e "$T65/aiOS/aios.config.toml" ] && [ ! -e "$T65/aiOS/aios.config.json" ] \
+    && ok "and the next run, with nothing refused, converts" \
+    || bad "and the next run, with nothing refused, converts"
   # The manifest write failing after a conversion must not leave the TOML a REVIEW for good.
   T63=$(new_repo json-config-no-manifest)
   python3 "$OLD/tools/chiron-install.py" --target "$T63" --apply --project-name "Mf" >/dev/null 2>&1

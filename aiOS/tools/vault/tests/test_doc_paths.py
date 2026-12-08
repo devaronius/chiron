@@ -65,8 +65,11 @@ GENERATED = {
 #: names the old path; it resolves while the new one exists. The upgrade reports the seed
 #: as REVIEW, which is where the wording gets fixed — not by failing this suite.
 RENAMED = {
-    # 4.0.0: the config became TOML, and an upgrade converts it in place.
+    # 4.0.0: the config became TOML, and an upgrade converts it in place. Either name
+    # stands for the other: an old seeded map names the JSON after the conversion, and
+    # the new docs name the TOML while a conversion is still held (UNCONVERTED).
     'aiOS/aios.config.json': 'aiOS/aios.config.toml',
+    'aiOS/aios.config.toml': 'aiOS/aios.config.json',
 }
 
 

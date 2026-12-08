@@ -77,7 +77,9 @@ Each file lands in one of ten buckets, and a directory a migration renames in on
   JSON deleted. Tell the user, and that any script of theirs that reads the config as JSON
   needs to read TOML now.
 - **UNCONVERTED** — that JSON config was left as it is; the note says why: a value TOML
-  cannot hold (a `null`, named), JSON that does not parse, a symlink — or an
+  cannot hold (a `null`, named), JSON that does not parse, a symlink, an edited copy of a
+  chiron tool that still reads only the JSON (reconcile that CONFLICT first), a write
+  elsewhere in the run that failed — or an
   `aios.config.toml` already beside it, which is read instead, so the JSON's values are out
   of effect. Fix what the note names (a `null` key can usually just be removed) and re-run
   `--apply`. **Never create `aios.config.toml` by hand while the JSON is the config**: it

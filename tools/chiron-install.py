@@ -353,10 +353,6 @@ def clean_branch(name: str) -> str:
 CONFIG_REL = "aiOS/aios.config.toml"
 LEGACY_CONFIG_REL = "aiOS/aios.config.json"
 CONFIG_SEED = "seeds/aios.config.toml"
-# The shipped files that read the config. One the consumer edited is a CONFLICT and keeps
-# their copy, which reads only aios.config.json: converting would delete the file it reads.
-CONFIG_READERS = ("aiOS/tools/aios/core/config.py", "hooks/inspector-scope.py",
-                  "hooks/researcher-scope.py", "skills/knowledge/pdf-builder/tests/_harness.py")
 CONVERTED_HEADER = ("# Converted from aios.config.json by chiron {version}: every value carried "
                     "over.\n# What each key does: the comments in chiron's seeds/aios.config.toml"
                     ".\n\n")
@@ -1045,7 +1041,8 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             continue                                        # already exactly what we ship
 
         if item.cls == "seeded" and (recorded.get("converted") == have_sha or (
-                item.src == CONFIG_SEED and looks_converted(dest.read_bytes()))):
+                not recorded.get("converted") and item.src == CONFIG_SEED
+                and looks_converted(dest.read_bytes()))):
             # A config converted from JSON and untouched since: it differs from the seed
             # only by the seed's comments and any key CONFIG already lists. Reported as
             # REVIEW, every vault that upgraded would need a human on every run after.
@@ -1076,24 +1073,42 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             sha=upstream_sha if pristine else have_sha, note=why))
 
     actions += plan_retires(target, vault_prefix, migrations, files, hashes)
-    hold_conversion(actions)
+    hold_conversion(target, actions)
     return actions, migrations
 
 
-def hold_conversion(actions: list[dict]) -> None:
-    """Turn a CONVERT into UNCONVERTED while an edited config reader stays behind.
+def reads_only_json_config(path: Path) -> bool:
+    """Whether a script names `aios.config.json` and not `aios.config.toml` — one written
+    before 4.0.0, which reads the JSON config and nothing else. Judged by content, not by
+    name: earlier releases read the config from files this one no longer ships, and a
+    consumer's merge of chiron's change into their edit names both."""
+    if path.suffix != ".py" or not path.is_file() or path.is_symlink():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return "aios.config.json" in text and "aios.config.toml" not in text
 
-    A reader the consumer edited is a CONFLICT and keeps their copy, which reads only the
-    JSON; converting deletes that file, and the reader runs on no config at all — a scope
-    hook with no `protectedPaths`. Once each such reader is merged, the conversion runs."""
-    held = sorted(a["dest"] for a in actions
-                  if a["action"] == "conflict" and a["src"] in CONFIG_READERS)
+
+def hold_conversion(target: Path, actions: list[dict]) -> None:
+    """Turn a CONVERT into UNCONVERTED while a script this run leaves in place still reads
+    only the JSON config.
+
+    A shipped script the consumer edited is a CONFLICT (or, retired, a KEEP) and keeps
+    their copy. If that copy predates 4.0.0 it reads only aios.config.json; converting
+    deletes the file, and the script runs on no config at all — a scope hook with no
+    `protectedPaths`, a vault_lib with the default vault directory. Once each is merged,
+    the conversion runs."""
+    held = sorted(a["dest"] for a in actions if a["action"] in ("conflict", "keep")
+                  and reads_only_json_config(target / a["dest"]))
     for a in actions:
         if a["action"] == "convert" and held:
+            one = len(held) == 1
             a.update(action="unconverted", dest=LEGACY_CONFIG_REL,
-                     note=f"not converted: {', '.join(held)} {'is' if len(held) == 1 else 'are'} "
-                          f"your edited copy, still reading only the JSON — take chiron's "
-                          f"change into {'it' if len(held) == 1 else 'them'} (CONFLICT above), "
+                     note=f"not converted: {', '.join(held)} {'is' if one else 'are'} your "
+                          f"edited copy, still reading only aios.config.json — take chiron's "
+                          f"version of {'it' if one else 'them'} into yours (listed above), "
                           f"then re-run; the tools keep reading the JSON meanwhile")
 
 
@@ -1363,35 +1378,7 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                     entry["installedAs"] = a["dest"]
                 files[item.dest] = entry
             elif a["action"] == "convert":
-                # Renames have run, so a 1.x config is at the JSON path by now. Written to a
-                # temp file, read back and compared, then linked into place — never a
-                # half-written aios.config.toml, which every reader would take over the
-                # JSON. The link refuses a TOML file that appeared since the plan.
-                legacy, tmp = target / LEGACY_CONFIG_REL, dest.with_name(dest.name + ".chiron-tmp")
-                try:
-                    text = converted_config(legacy.read_bytes())
-                    data = text.encode("utf-8")
-                    tmp.write_bytes(data)
-                    if read_config(tmp) != json.loads(legacy.read_text(encoding="utf-8")):
-                        raise ValueError("the TOML written did not read back as the JSON")
-                    os.link(tmp, dest)
-                except (OSError, ValueError) as exc:
-                    why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
-                    failed.append({"action": "failed", "dest": a["dest"],
-                                   "note": f"not converted, {LEGACY_CONFIG_REL} kept: {why}"})
-                    continue
-                finally:
-                    tmp.unlink(missing_ok=True)
-                legacy.unlink()
-                # The JSON's record, under whatever path it was installed at.
-                for key in [k for k, r in files.items()
-                            if r.get("src") == "seeds/aios.config.json" or k == LEGACY_CONFIG_REL]:
-                    files.pop(key)
-                # The team's values, not ours: no sha256, as for any seed that differs
-                # from what chiron ships, but the converted bytes' hash, so the file is
-                # not a REVIEW until someone edits it.
-                item = by_src[a["src"]]
-                files[item.dest] = dict(cls=item.cls, src=item.src, converted=sha(data))
+                continue                        # last, below: after every other write
             elif a["action"] == "chmod":
                 copy_exec(by_src[a["src"]].abs_src, dest)
             elif a["action"] == "retire":
@@ -1411,6 +1398,55 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                     entry.update(cls=item.cls, src=item.src, installedAs=a["dest"])
         except OSError as e:
             refused(a["dest"], e)          # the old record for it stays as it was
+
+    # The conversion runs last, and only when every other write landed: a script this run
+    # meant to replace and could not is still the old one, reading only the JSON — which
+    # the conversion would delete, leaving it on no config at all.
+    for a in actions:
+        if a["action"] != "convert":
+            continue
+        if failed:
+            failed.append({"action": "failed", "dest": a["dest"],
+                           "note": f"not converted, {LEGACY_CONFIG_REL} kept: other writes in "
+                                   f"this run were refused — clear them, then run --apply again"})
+            continue
+        # Renames have run, so a 1.x config is at the JSON path by now. Written to a temp
+        # file, read back and compared, then linked into place — never a half-written
+        # aios.config.toml, which every reader would take over the JSON. The link refuses
+        # a TOML file that appeared since the plan.
+        dest = target / a["dest"]
+        legacy, tmp = target / LEGACY_CONFIG_REL, dest.with_name(dest.name + ".chiron-tmp")
+        try:
+            text = converted_config(legacy.read_bytes())
+            data = text.encode("utf-8")
+            tmp.write_bytes(data)
+            if read_config(tmp) != json.loads(legacy.read_text(encoding="utf-8")):
+                raise ValueError("the TOML written did not read back as the JSON")
+            os.link(tmp, dest)
+        except (OSError, ValueError) as exc:
+            why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
+            failed.append({"action": "failed", "dest": a["dest"],
+                           "note": f"not converted, {LEGACY_CONFIG_REL} kept: {why}"})
+            continue
+        finally:
+            tmp.unlink(missing_ok=True)
+        try:
+            legacy.unlink()
+        except OSError as exc:
+            # Converted, and the TOML is what the tools read now; the JSON beside it is
+            # reported UNCONVERTED (not read) on every run until it goes.
+            failed.append({"action": "failed", "dest": LEGACY_CONFIG_REL,
+                           "note": f"converted to {CONFIG_REL}, but this JSON could not be "
+                                   f"deleted ({exc.strerror or exc}) — delete it by hand"})
+        # The JSON's record, under whatever path it was installed at.
+        for key in [k for k, r in files.items()
+                    if r.get("src") == "seeds/aios.config.json" or k == LEGACY_CONFIG_REL]:
+            files.pop(key)
+        # The team's values, not ours: no sha256, as for any seed that differs from what
+        # chiron ships, but the converted bytes' hash, so the file is not a REVIEW until
+        # someone edits it.
+        item = by_src[a["src"]]
+        files[item.dest] = dict(cls=item.cls, src=item.src, converted=sha(data))
 
     # Record every in-sync file too, so the next run has the third fact for all of them.
     #
