@@ -1093,8 +1093,10 @@ def reads_only_json_config(path: Path) -> bool:
     before 4.0.0, which reads the JSON config and nothing else. Judged by content, not by
     name: earlier releases read the config from files this one no longer ships, and a
     consumer's merge of chiron's change into their edit opens both. A script that only
-    mentions the name, and reads the config through vault_lib, does not count."""
-    if path.suffix != ".py" or not path.is_file() or path.is_symlink():
+    mentions the name, and reads the config through vault_lib, does not count; nor does a
+    test, which fails loudly on a missing file rather than running on defaults, and may
+    write a JSON fixture of its own."""
+    if path.suffix != ".py" or "tests" in path.parts or not path.is_file() or path.is_symlink():
         return False
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -1123,7 +1125,7 @@ def hold_conversion(target: Path, actions: list[dict]) -> None:
                    f"your edit")
     if held["keep"]:
         why.append(f"{', '.join(held['keep'])} (KEEP, retired upstream) — delete it, or make "
-                   f"it read aios.config.toml")
+                   f"it read aios.config.toml when that exists and the JSON otherwise")
     for a in actions:
         if a["action"] == "convert":
             a.update(action="unconverted", dest=LEGACY_CONFIG_REL,

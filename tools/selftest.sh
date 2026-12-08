@@ -1601,14 +1601,42 @@ PY24
     "$(sect "$out" CONFLICT 'contradiction-check.py'; sect "$out" UNCONVERTED 'aios.config.json')" "$(printf '1\n0')"
   check "the TOML keeps the JSON's file mode" \
     "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$T66/aiOS/aios.config.toml")" "0o600"
-  # A retired script the consumer edited (KEEP) that opens the JSON holds it, and the note
-  # says what to do with a file chiron no longer ships.
-  T67=$(new_repo json-config-kept-reader)
+  # A test that opens the JSON fails loudly instead of running on defaults, so it does
+  # not hold the conversion — chiron's own hook tests write a JSON fixture.
+  T67=$(new_repo json-config-edited-test)
   python3 "$OLD/tools/chiron-install.py" --target "$T67" --apply --project-name "Kp" >/dev/null 2>&1
   printf '\n# ours\n' >> "$T67/aiOS/tools/vault/tests/test_coverage_gap.py"
+  printf '\n# ours\n' >> "$T67/.claude/hooks/tests/test_inspector_scope.py"
   out=$(inst --target "$T67" --apply 2>&1)
-  check "an edited retired reader (KEEP) holds the conversion, and says to delete it" \
-    "$(sect "$out" UNCONVERTED 'test_coverage_gap.py (KEEP, retired upstream) — delete it')" "1"
+  check "an edited test does not hold the conversion" \
+    "$(sect "$out" UNCONVERTED 'aios.config.json'; [ -e "$T67/aiOS/aios.config.toml" ] && echo converted)" \
+    "$(printf '0\nconverted')"
+  # A filesystem without hard links (exFAT): the conversion falls back to a checked rename.
+  T68=$(new_repo json-config-no-hardlinks)
+  python3 "$OLD/tools/chiron-install.py" --target "$T68" --apply --project-name "Ex" >/dev/null 2>&1
+  python3 - "$CHIRON/tools/chiron-install.py" "$T68" >/dev/null 2>&1 <<'NOLINK'
+import errno, importlib.util, os, sys
+def no_link(*_):
+    raise OSError(errno.ENOTSUP, "Operation not supported")
+os.link = no_link
+s = importlib.util.spec_from_file_location("ci", sys.argv[1])
+m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+sys.argv = ["chiron-install.py", "--target", sys.argv[2], "--apply"]
+m.main()
+NOLINK
+  [ -e "$T68/aiOS/aios.config.toml" ] && [ ! -e "$T68/aiOS/aios.config.json" ] \
+    && [ -z "$(ls "$T68/aiOS" | grep chiron-tmp)" ] \
+    && ok "without hard links the conversion renames into place" \
+    || bad "without hard links the conversion renames into place"
+  # Nothing chiron ships may itself hold the conversion: once a consumer takes chiron's
+  # version of every file, it must run.
+  held=$(cd "$CHIRON" && git ls-files '*.py' | python3 -c '
+import importlib.util, sys
+from pathlib import Path
+s = importlib.util.spec_from_file_location("ci", "tools/chiron-install.py")
+m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(" ".join(p for p in sys.stdin.read().split() if m.reads_only_json_config(Path(p))))')
+  check "no shipped script opens only the JSON config" "$held" ""
   # A reader whose update the filesystem refuses is still the old one: no conversion.
   T65=$(new_repo json-config-reader-refused)
   python3 "$OLD/tools/chiron-install.py" --target "$T65" --apply --project-name "Rf" >/dev/null 2>&1
