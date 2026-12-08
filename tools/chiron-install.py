@@ -61,6 +61,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import errno
 import hashlib
 import json
 import re
@@ -358,7 +359,7 @@ CONVERTED_HEADER = ("# Converted from aios.config.json by chiron {version}: ever
                     ".\n\n")
 CONVERTED_RE = re.compile(r"\A# Converted from aios\.config\.json by chiron [^\n:]*: every value "
                           r"carried over\.\n# What each key does:[^\n]*\n\n")
-BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
+BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 
 
 def toml_str(value: str) -> str:
@@ -368,7 +369,7 @@ def toml_str(value: str) -> str:
 
 
 def toml_key(key: str) -> str:
-    return key if BARE_KEY.match(key) else toml_str(key)
+    return key if BARE_KEY.fullmatch(key) else toml_str(key)
 
 
 def toml_value(value, where: str) -> str:
@@ -1077,18 +1078,29 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
     return actions, migrations
 
 
+def config_literal(name: str) -> re.Pattern:
+    """A string literal that is the config file's name or a path ending in it —
+    `'aios.config.json'`, `"aiOS/aios.config.json"` — which is how a script opens it. A
+    mention in a comment, docstring or message sits inside longer text and does not match."""
+    return re.compile(r"""(['"])(?:[\w.-]*/)*%s\1""" % re.escape(name))
+
+
+JSON_LITERAL, TOML_LITERAL = config_literal("aios.config.json"), config_literal("aios.config.toml")
+
+
 def reads_only_json_config(path: Path) -> bool:
-    """Whether a script names `aios.config.json` and not `aios.config.toml` — one written
+    """Whether a script opens `aios.config.json` and not `aios.config.toml` — one written
     before 4.0.0, which reads the JSON config and nothing else. Judged by content, not by
     name: earlier releases read the config from files this one no longer ships, and a
-    consumer's merge of chiron's change into their edit names both."""
+    consumer's merge of chiron's change into their edit opens both. A script that only
+    mentions the name, and reads the config through vault_lib, does not count."""
     if path.suffix != ".py" or not path.is_file() or path.is_symlink():
         return False
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    return "aios.config.json" in text and "aios.config.toml" not in text
+    return bool(JSON_LITERAL.search(text)) and not TOML_LITERAL.search(text)
 
 
 def hold_conversion(target: Path, actions: list[dict]) -> None:
@@ -1100,16 +1112,24 @@ def hold_conversion(target: Path, actions: list[dict]) -> None:
     deletes the file, and the script runs on no config at all — a scope hook with no
     `protectedPaths`, a vault_lib with the default vault directory. Once each is merged,
     the conversion runs."""
-    held = sorted(a["dest"] for a in actions if a["action"] in ("conflict", "keep")
-                  and reads_only_json_config(target / a["dest"]))
+    held = {kind: sorted(a["dest"] for a in actions if a["action"] == kind
+                         and reads_only_json_config(target / a["dest"]))
+            for kind in ("conflict", "keep")}
+    if not any(held.values()):
+        return
+    why = []
+    if held["conflict"]:
+        why.append(f"{', '.join(held['conflict'])} (CONFLICT) — take chiron's version into "
+                   f"your edit")
+    if held["keep"]:
+        why.append(f"{', '.join(held['keep'])} (KEEP, retired upstream) — delete it, or make "
+                   f"it read aios.config.toml")
     for a in actions:
-        if a["action"] == "convert" and held:
-            one = len(held) == 1
+        if a["action"] == "convert":
             a.update(action="unconverted", dest=LEGACY_CONFIG_REL,
-                     note=f"not converted: {', '.join(held)} {'is' if one else 'are'} your "
-                          f"edited copy, still reading only aios.config.json — take chiron's "
-                          f"version of {'it' if one else 'them'} into yours (listed above), "
-                          f"then re-run; the tools keep reading the JSON meanwhile")
+                     note=f"not converted: your edited copy still opens only aios.config.json: "
+                          f"{'; '.join(why)}; then re-run — the tools keep reading the JSON "
+                          f"meanwhile")
 
 
 def plan_convert(legacy: Path, dest_rel: str, item) -> dict:
@@ -1420,9 +1440,18 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             text = converted_config(legacy.read_bytes())
             data = text.encode("utf-8")
             tmp.write_bytes(data)
+            shutil.copymode(legacy, tmp)  # a config kept private stays private
             if read_config(tmp) != json.loads(legacy.read_text(encoding="utf-8")):
                 raise ValueError("the TOML written did not read back as the JSON")
-            os.link(tmp, dest)
+            try:
+                os.link(tmp, dest)
+            except OSError as exc:
+                # A filesystem without hard links (exFAT, some network shares): a rename
+                # after checking, which only a TOML created in this instant could beat.
+                if exc.errno not in (errno.ENOTSUP, errno.EOPNOTSUPP, errno.EPERM) \
+                        or dest.exists() or dest.is_symlink():
+                    raise
+                os.rename(tmp, dest)
         except (OSError, ValueError) as exc:
             why = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
             failed.append({"action": "failed", "dest": a["dest"],

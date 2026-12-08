@@ -89,7 +89,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   every value back to the default. A value TOML cannot hold, a `null`, stops the
   conversion and names the key (**UNCONVERTED**); nothing is written and every reader,
   the scope hooks included, falls back to the JSON until the key is fixed. The conversion
-  is also held while a tool that still reads only the JSON stays — an edited copy of a
+  is also held while a tool that still opens only the JSON stays — an edited copy of a
   hook or library left as CONFLICT or KEEP — and when any other write in the run was
   refused, so a reader is never left behind looking for a file that is gone. A converted
   config is recorded in the manifest and is not REVIEW until it is edited. The CONFIG

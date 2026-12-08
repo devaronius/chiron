@@ -62,7 +62,7 @@ python3 ~/.chiron/tools/chiron-install.py --target "$REPO" --plan
 | **install** | no vault | interview (Step 3), then apply |
 | **adopt** | vault, no manifest | classify, apply the safe part, report the rest |
 | **upgrade** | manifest older than chiron | migrations + three-way diff |
-| **verify** | manifest current | report drift; apply only repairs that lose nothing (CHMOD, a due MOVE, UPDATE of a pristine file, ADD of a file the manifest never recorded) |
+| **verify** | manifest current | report drift; apply only repairs that lose nothing (CHMOD, a due MOVE, UPDATE of a pristine file, ADD of a file the manifest never recorded, CONVERT of a JSON config) |
 
 Each file lands in one of ten buckets, and a directory a migration renames in one of two more. Understand them before you show a plan:
 
@@ -78,7 +78,7 @@ Each file lands in one of ten buckets, and a directory a migration renames in on
   needs to read TOML now.
 - **UNCONVERTED** — that JSON config was left as it is; the note says why: a value TOML
   cannot hold (a `null`, named), JSON that does not parse, a symlink, an edited copy of a
-  chiron tool that still reads only the JSON (reconcile that CONFLICT first), a write
+  chiron tool that still opens the JSON (reconcile that CONFLICT, or delete that KEEP, first), a write
   elsewhere in the run that failed — or an
   `aios.config.toml` already beside it, which is read instead, so the JSON's values are out
   of effect. Fix what the note names (a `null` key can usually just be removed) and re-run

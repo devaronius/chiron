@@ -1573,7 +1573,7 @@ PY24
   printf '\n# ours\n' >> "$T62/.claude/hooks/researcher-scope.py"
   out=$(inst --target "$T62" --apply 2>&1)
   check "an edited config reader holds the conversion, named" \
-    "$(sect "$out" UNCONVERTED '.claude/hooks/researcher-scope.py is your edited copy')" "1"
+    "$(sect "$out" UNCONVERTED '.claude/hooks/researcher-scope.py (CONFLICT) — take chiron')" "1"
   [ -e "$T62/aiOS/aios.config.json" ] && [ ! -e "$T62/aiOS/aios.config.toml" ] \
     && ok "and the JSON stays the config" || bad "and the JSON stays the config"
   # Merged the way the note asks — chiron's version plus their own edit — it is still a
@@ -1589,7 +1589,26 @@ PY24
   printf '\n# ours\n' >> "$T64/aiOS/tools/vault/vault_lib.py"
   out=$(inst --target "$T64" --apply 2>&1)
   check "an edited reader of an earlier release holds the conversion too" \
-    "$(sect "$out" UNCONVERTED 'aiOS/tools/vault/vault_lib.py is your edited copy')" "1"
+    "$(sect "$out" UNCONVERTED 'aiOS/tools/vault/vault_lib.py (CONFLICT)')" "1"
+  # A script that only names the JSON in a comment or message reads the config through
+  # vault_lib: its edit is a CONFLICT, and the conversion goes ahead — and keeps the mode.
+  T66=$(new_repo json-config-mention-only)
+  python3 "$OLD/tools/chiron-install.py" --target "$T66" --apply --project-name "Mo" >/dev/null 2>&1
+  printf '\n# ours\n' >> "$T66/aiOS/tools/vault/contradiction-check.py"
+  chmod 600 "$T66/aiOS/aios.config.json"
+  out=$(inst --target "$T66" --apply 2>&1)
+  check "a script that only mentions the JSON does not hold the conversion" \
+    "$(sect "$out" CONFLICT 'contradiction-check.py'; sect "$out" UNCONVERTED 'aios.config.json')" "$(printf '1\n0')"
+  check "the TOML keeps the JSON's file mode" \
+    "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$T66/aiOS/aios.config.toml")" "0o600"
+  # A retired script the consumer edited (KEEP) that opens the JSON holds it, and the note
+  # says what to do with a file chiron no longer ships.
+  T67=$(new_repo json-config-kept-reader)
+  python3 "$OLD/tools/chiron-install.py" --target "$T67" --apply --project-name "Kp" >/dev/null 2>&1
+  printf '\n# ours\n' >> "$T67/aiOS/tools/vault/tests/test_coverage_gap.py"
+  out=$(inst --target "$T67" --apply 2>&1)
+  check "an edited retired reader (KEEP) holds the conversion, and says to delete it" \
+    "$(sect "$out" UNCONVERTED 'test_coverage_gap.py (KEEP, retired upstream) — delete it')" "1"
   # A reader whose update the filesystem refuses is still the old one: no conversion.
   T65=$(new_repo json-config-reader-refused)
   python3 "$OLD/tools/chiron-install.py" --target "$T65" --apply --project-name "Rf" >/dev/null 2>&1

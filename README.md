@@ -335,7 +335,7 @@ upgrade rewrites it as `aiOS/aios.config.toml` with every value carried over (**
 reads the TOML back to check, and only then deletes the JSON. A value TOML cannot hold — a
 `null` — leaves the JSON where it is (**UNCONVERTED**, naming the key), and the tools go on
 reading it until the key is fixed and the upgrade re-run. The conversion also waits while
-an edited copy of a chiron tool that still reads only the JSON is left as CONFLICT, and when
+an edited copy of a chiron tool that still opens the JSON is left as CONFLICT or KEEP, and when
 any other write in the run failed; the note names what to reconcile first. A script of your own that parses
 the config as JSON (a `local/` script, a `queue-select.py`) needs changing to read TOML, or
 to use `vault_lib.CONFIG`, which reads either.
