@@ -62,7 +62,7 @@ def ac_headings(config: dict) -> tuple[str, ...]:
             and all(isinstance(n, str) and n.strip() for n in names)):
         # repr, not json.dumps: TOML has dates, which JSON cannot print.
         raise core.InspectorError(
-            f'agents.inspector.acHeadings in aios.config.toml must be a list of heading '
+            f'agents.inspector.acHeadings in the aiOS config must be a list of heading '
             f'texts, such as ["Done when"]; it is {names!r}')
     return tuple(names)
 

@@ -91,20 +91,36 @@ AGENT = 'inspector'
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
+#: Why the config could not be read, when a config file exists and could not be: every
+#: call this hook judges is then refused. Read as empty instead, the boundaries the
+#: project configured (`protectedPaths`, the vault's own path) would silently lift.
+CONFIG_ERROR = ''
+
+
 def _config() -> dict:
     """`aios.config.toml` (or a not-yet-converted `aios.config.json`), or an empty config
-    if the aiOS is not installed here or it cannot be read — which narrows this agent to
-    its fixed allowances, never widens it. The TOML parser is Python 3.11's; on an older
-    interpreter the config reads as empty rather than crashing the hook open."""
+    if the aiOS is not installed here. A file that exists but cannot be read — it does
+    not parse, or this interpreter predates Python 3.11's TOML parser — sets
+    CONFIG_ERROR, and the hook refuses rather than run unconfigured."""
+    global CONFIG_ERROR
     aios = REPO_ROOT / 'aiOS'
     toml, legacy = aios / 'aios.config.toml', aios / 'aios.config.json'
+    path = legacy if not toml.exists() and legacy.exists() else toml
+    if not path.exists():
+        return {}
     try:
-        if not toml.exists() and legacy.exists():
+        if path is legacy:
             return json.loads(legacy.read_text(encoding='utf-8'))
         import tomllib
         return tomllib.loads(toml.read_text(encoding='utf-8'))
-    except (OSError, ValueError, RecursionError, ImportError):
-        return {}
+    except ImportError:
+        CONFIG_ERROR = (f'aiOS/{path.name} needs Python 3.11 or newer to read, and this hook '
+                        f'runs on {sys.version.split()[0]} ({sys.executable}). Wire the hook '
+                        f'to a newer python3.')
+    except (OSError, ValueError, RecursionError) as error:
+        CONFIG_ERROR = (f'aiOS/{path.name} cannot be read ({type(error).__name__}), so the '
+                        f'boundaries it configures are unknown. Fix the file.')
+    return {}
 
 
 def _section(config) -> dict:
@@ -1126,7 +1142,9 @@ def decide(payload: dict) -> int:
     tool = payload.get('tool_name')
     supplied = payload.get('tool_input') or {}
 
-    if tool == 'Bash':
+    if tool in ('Bash', 'Write', 'Edit', 'NotebookEdit') and CONFIG_ERROR:
+        reason = CONFIG_ERROR
+    elif tool == 'Bash':
         reason = refuse_bash(supplied.get('command', ''),
                              pathlib.Path(payload.get('cwd') or REPO_ROOT))
     elif tool in ('Write', 'Edit', 'NotebookEdit'):

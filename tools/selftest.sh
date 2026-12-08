@@ -1143,6 +1143,20 @@ check "vaultAtRepoRoot \"false\" leaves the vault where it is" \
   "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["vaultRoot"])' "$T48/aiOS/.chiron-install.json")" "docs"
 check "and adds no vault at the repo root" "$([ -e "$T48/vault" ] && echo 1 || echo 0)" "0"
 git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+# TOML has dates and times, which JSON never did: a value of the wrong type is said, not a
+# traceback.
+cp "$T48/aiOS/aios.config.toml" "$WORK/keep48t"
+python3 - "$T48/aiOS/aios.config.toml" <<'PY22'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r'(?m)^baseBranch = .*$', 'baseBranch = 2026-01-01', t, count=1))
+PY22
+for run in --plan --apply; do
+  out=$(inst --target "$T48" $run 2>&1)
+  check "a date for baseBranch: $run ends without a traceback, and says so" \
+    "$(grep -c Traceback <<<"$out"; grep -c 'sets baseBranch to "2026-01-01"' <<<"$out")" "$(printf '0\n1')"
+done
+cp "$WORK/keep48t" "$T48/aiOS/aios.config.toml"
 # Paths whose text passes every check and the filesystem still refuses: a file standing
 # where a folder must go, a name past the limit. No check of the text predicts them all, so
 # --apply itself catches the refusal: listed as NOT WRITTEN, exit 1, and a manifest that
@@ -1552,6 +1566,31 @@ PY24
   out=$(inst --target "$T61" --apply 2>&1)
   check "a symlinked JSON config is UNCONVERTED, the link kept" \
     "$(sect "$out" UNCONVERTED 'it is a symlink'; [ -L "$T61/aiOS/aios.config.json" ] && echo link)" "$(printf '1\nlink')"
+  # A reader the consumer edited keeps their copy (CONFLICT), which reads only the JSON:
+  # converting would delete the file it reads, and a scope hook would run unconfigured.
+  T62=$(new_repo json-config-edited-hook)
+  python3 "$OLD/tools/chiron-install.py" --target "$T62" --apply --project-name "Hk" >/dev/null 2>&1
+  printf '\n# ours\n' >> "$T62/.claude/hooks/researcher-scope.py"
+  out=$(inst --target "$T62" --apply 2>&1)
+  check "an edited config reader holds the conversion, named" \
+    "$(sect "$out" UNCONVERTED '.claude/hooks/researcher-scope.py is your edited copy')" "1"
+  [ -e "$T62/aiOS/aios.config.json" ] && [ ! -e "$T62/aiOS/aios.config.toml" ] \
+    && ok "and the JSON stays the config" || bad "and the JSON stays the config"
+  cp "$CHIRON/hooks/researcher-scope.py" "$T62/.claude/hooks/researcher-scope.py"
+  inst --target "$T62" --apply >/dev/null 2>&1
+  [ -e "$T62/aiOS/aios.config.toml" ] && [ ! -e "$T62/aiOS/aios.config.json" ] \
+    && ok "once it is merged, the next run converts" || bad "once it is merged, the next run converts"
+  # The manifest write failing after a conversion must not leave the TOML a REVIEW for good.
+  T63=$(new_repo json-config-no-manifest)
+  python3 "$OLD/tools/chiron-install.py" --target "$T63" --apply --project-name "Mf" >/dev/null 2>&1
+  chmod 444 "$T63/aiOS/.chiron-install.json"
+  inst --target "$T63" --apply >/dev/null 2>&1
+  chmod 644 "$T63/aiOS/.chiron-install.json"
+  inst --target "$T63" --apply >/dev/null 2>&1
+  out=$(inst --target "$T63" --plan 2>&1)
+  check "a conversion whose manifest write failed is still known for one" \
+    "$(sect "$out" REVIEW 'aios.config.toml'; grep -c 'aios.config.json' "$T63/aiOS/.chiron-install.json")" \
+    "$(printf '0\n0')"
 else
   bad "v3.1.0 is not in this clone: fetch the tags, then re-run"
 fi

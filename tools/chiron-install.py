@@ -353,8 +353,15 @@ def clean_branch(name: str) -> str:
 CONFIG_REL = "aiOS/aios.config.toml"
 LEGACY_CONFIG_REL = "aiOS/aios.config.json"
 CONFIG_SEED = "seeds/aios.config.toml"
+# The shipped files that read the config. One the consumer edited is a CONFLICT and keeps
+# their copy, which reads only aios.config.json: converting would delete the file it reads.
+CONFIG_READERS = ("aiOS/tools/aios/core/config.py", "hooks/inspector-scope.py",
+                  "hooks/researcher-scope.py", "skills/knowledge/pdf-builder/tests/_harness.py")
 CONVERTED_HEADER = ("# Converted from aios.config.json by chiron {version}: every value carried "
-                    "over.\n# What each key does: chiron's README, § Configuration.\n\n")
+                    "over.\n# What each key does: the comments in chiron's seeds/aios.config.toml"
+                    ".\n\n")
+CONVERTED_RE = re.compile(r"\A# Converted from aios\.config\.json by chiron [^\n:]*: every value "
+                          r"carried over\.\n# What each key does:[^\n]*\n\n")
 BARE_KEY = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -432,20 +439,33 @@ def converted_config(legacy: bytes) -> str:
     return text                 # plan time, not half way through the write
 
 
-def config_file(target: Path) -> Path | None:
+def looks_converted(raw: bytes) -> bool:
+    """Whether a config is exactly what a conversion wrote: the header, then `to_toml` of
+    its own values. Recognised by content, so a conversion whose manifest write failed is
+    still known for one, not a REVIEW on every run after."""
+    try:
+        text = raw.decode("utf-8")
+        found = CONVERTED_RE.match(text)
+        return bool(found) and text[found.end():] == to_toml(tomllib.loads(text))
+    except (UnicodeError, ValueError, RecursionError):
+        return False
+
+
+def config_file(target: Path, vault_prefix: str = "") -> Path | None:
     """The config the vault's tools read — the TOML one, else a not-yet-converted JSON
-    one — or None when there is neither."""
-    for rel in (CONFIG_REL, LEGACY_CONFIG_REL):
+    one, else a 1.x one still under the vault (`<vault>/aiOS/`, which an upgrade's rename
+    brings to the root) — or None when there is none."""
+    for rel in (CONFIG_REL, LEGACY_CONFIG_REL, f"{vault_prefix}{LEGACY_CONFIG_REL}"):
         if (target / rel).is_file():
             return target / rel
     return None
 
 
-def config_in_use(target: Path) -> str:
+def config_in_use(target: Path, vault_prefix: str = "") -> str:
     """The config file the vault's tools read, relative to the repo — the one a person is
     told to edit. While a JSON config awaits conversion that is the JSON: a TOML file
     created by hand beside it would be read instead, and every value in the JSON lost."""
-    found = config_file(target)
+    found = config_file(target, vault_prefix)
     return found.relative_to(target).as_posix() if found else CONFIG_REL
 
 
@@ -512,7 +532,8 @@ def _tool_default(path: str):
             sys.path.remove(tools)
 
 
-def new_config_keys(target: Path, tokens: dict) -> tuple[list[dict], bool]:
+def new_config_keys(target: Path, tokens: dict,
+                    vault_prefix: str = "") -> tuple[list[dict], bool]:
     """(the project-shaped keys the vault's own config does not set, whether the
     config could be read at all).
 
@@ -524,7 +545,7 @@ def new_config_keys(target: Path, tokens: dict) -> tuple[list[dict], bool]:
     seed, rendered) and what the tools use while it stays unset — they can differ, as the
     base branch does.
     """
-    path = config_file(target)
+    path = config_file(target, vault_prefix)
     if path is None:
         return [], True
     try:
@@ -1023,7 +1044,8 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                                     note="executable upstream — content untouched"))
             continue                                        # already exactly what we ship
 
-        if item.cls == "seeded" and recorded.get("converted") == have_sha:
+        if item.cls == "seeded" and (recorded.get("converted") == have_sha or (
+                item.src == CONFIG_SEED and looks_converted(dest.read_bytes()))):
             # A config converted from JSON and untouched since: it differs from the seed
             # only by the seed's comments and any key CONFIG already lists. Reported as
             # REVIEW, every vault that upgraded would need a human on every run after.
@@ -1054,17 +1076,44 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             sha=upstream_sha if pristine else have_sha, note=why))
 
     actions += plan_retires(target, vault_prefix, migrations, files, hashes)
+    hold_conversion(actions)
     return actions, migrations
+
+
+def hold_conversion(actions: list[dict]) -> None:
+    """Turn a CONVERT into UNCONVERTED while an edited config reader stays behind.
+
+    A reader the consumer edited is a CONFLICT and keeps their copy, which reads only the
+    JSON; converting deletes that file, and the reader runs on no config at all — a scope
+    hook with no `protectedPaths`. Once each such reader is merged, the conversion runs."""
+    held = sorted(a["dest"] for a in actions
+                  if a["action"] == "conflict" and a["src"] in CONFIG_READERS)
+    for a in actions:
+        if a["action"] == "convert" and held:
+            a.update(action="unconverted", dest=LEGACY_CONFIG_REL,
+                     note=f"not converted: {', '.join(held)} {'is' if len(held) == 1 else 'are'} "
+                          f"your edited copy, still reading only the JSON — take chiron's "
+                          f"change into {'it' if len(held) == 1 else 'them'} (CONFLICT above), "
+                          f"then re-run; the tools keep reading the JSON meanwhile")
 
 
 def plan_convert(legacy: Path, dest_rel: str, item) -> dict:
     """CONVERT for a JSON config TOML can hold every value of, else UNCONVERTED saying
     which value it cannot — and nothing written, so the tools keep reading the JSON."""
     try:
+        raw = legacy.read_bytes()
+        if not isinstance(json.loads(raw.decode("utf-8")), dict):
+            raise ValueError("it is not a JSON object")
+    except (*JSON_UNREADABLE, UnicodeError) as exc:
+        return dict(action="unconverted", dest=LEGACY_CONFIG_REL, src=item.src, cls=item.cls,
+                    sha="", note=f"not converted: it is not readable JSON ({exc}) — the tools "
+                                 f"cannot read it either and run on their defaults; fix it, "
+                                 f"then re-run")
+    try:
         if legacy.is_symlink():
             raise ValueError("it is a symlink, and converting would replace the link with a "
                              "file — convert the file it points to by hand")
-        converted_config(legacy.read_bytes())
+        converted_config(raw)
     except (*JSON_UNREADABLE, UnicodeError) as exc:
         return dict(action="unconverted", dest=LEGACY_CONFIG_REL, src=item.src, cls=item.cls,
                     sha="", note=f"not converted: {exc} — the tools keep reading the JSON; "
@@ -1396,6 +1445,19 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             # a CONFLICT for good; recording what is on disk now heals it.
             rec.update(sha256=want_sha, shipped=version(), cls=item.cls)
 
+    # A converted config the manifest never recorded (its write failed after the
+    # conversion) is recorded now, and the JSON's record goes once the JSON has.
+    rec = files.get(CONFIG_REL)
+    toml_path = target / CONFIG_REL
+    if rec is not None and not rec.get("converted") and toml_path.is_file():
+        raw = toml_path.read_bytes()
+        if looks_converted(raw):
+            rec["converted"] = sha(raw)
+    if toml_path.is_file() and not (target / LEGACY_CONFIG_REL).exists():
+        for key in [k for k, r in files.items()
+                    if r.get("src") == "seeds/aios.config.json" or k == LEGACY_CONFIG_REL]:
+            files.pop(key)
+
     # A rule-merged seed records the rules this vault has been given, once its list reads:
     # each is now in the file, added by this run, or one the team chose to leave out. It is
     # what tells a rule deleted later from one never delivered, on every later upgrade. A
@@ -1648,7 +1710,8 @@ def report(mode: str, actions: list[dict], migrations: list[dict], applied: bool
         where = ("at its dotted path — it stays JSON until an upgrade converts it, so do not "
                  "create aios.config.toml by hand" if as_json else
                  "under the table its path names (`agents.inspector.acHeadings` is "
-                 "`acHeadings` in [agents.inspector])")
+                 "`acHeadings` in [agents.inspector]; a key with no table in its path, such as "
+                 "`baseBranch`, goes above the first [table])")
         print(f"  Ask the user for each, then add it to {config_rel}, {where} — "
               "set to the default, it stops being listed.\n")
 
@@ -1788,7 +1851,7 @@ def main() -> int:
         # never rewritten, so proposing anything else would name a branch that never
         # applies. Then what the manifest recorded, then what the repo says — each checked,
         # since a manifest can be hand-edited and an origin/HEAD can name anything.
-        where = config_file(target)
+        where = config_file(target, vault_prefix)
         try:
             have = read_config(where) if where else None
             configured = have.get("baseBranch") if isinstance(have, dict) else None
@@ -1811,7 +1874,7 @@ def main() -> int:
             # The config names one chiron cannot use; the tools still read it. Say so, and
             # name what the plan uses instead — in every mode, since only install and adopt
             # print the base-branch line.
-            print(f"⚠ {config_rel} sets baseBranch to {json.dumps(configured)}, which "
+            print(f"⚠ {config_rel} sets baseBranch to {json.dumps(configured, default=str)}, which "
                   f"chiron cannot use (the tools still read it); using {base!r} from "
                   f"{base_from}.", file=sys.stderr)
     tokens["BASE_BRANCH"] = base
@@ -1869,7 +1932,7 @@ def main() -> int:
 
     shown = pending_migrations(target, vault_prefix, migrations, actions)
     unwired = hook_wiring(target, actions, manifest)
-    new_keys, config_readable = new_config_keys(target, tokens)
+    new_keys, config_readable = new_config_keys(target, tokens, vault_prefix)
 
     # Not on verify: a current install has already had this choice put to it once.
     found = tracker_hint(target) if not tracker and mode != "verify" else {}
@@ -1887,7 +1950,7 @@ def main() -> int:
         which file, and which syntax, the keys belong in."""
         if not found:
             return ""
-        rel = config_in_use(target)
+        rel = config_in_use(target, vault_prefix)
         how = (f"Add {hint} to this run to turn PR reviews on"
                if via == "flag" else
                f"{rel} is seeded, so a re-run will not write it. Set "
@@ -1900,7 +1963,7 @@ def main() -> int:
                           # "flag": pass trackerHint on this run. "config": the config is
                           # already seeded, so set trackerHintConfig in it instead.
                           "trackerHintVia": via,
-                          "trackerHintConfig": (tracker_config(found, config_in_use(target))
+                          "trackerHintConfig": (tracker_config(found, config_in_use(target, vault_prefix))
                                                 if via == "config" else ""),
                           "vaultRoot": vault_prefix.rstrip("/") or ".",
                           "tokens": tokens, "baseBranchFrom": base_from, "migrations": shown,
@@ -1915,7 +1978,7 @@ def main() -> int:
     if args.apply and any(a["action"] == "blocked" for a in actions):
         report(mode, actions, shown, applied=False, new_keys=new_keys,
                     base=(base, base_from), config_readable=config_readable,
-                    config_rel=config_in_use(target))
+                    config_rel=config_in_use(target, vault_prefix))
         print("✗ nothing written: a directory move is BLOCKED. Merge the two directories "
               "named above, then run --apply again.")
         return 1
@@ -1932,7 +1995,7 @@ def main() -> int:
         if new_manifest is None:
             report(mode, done + failed, shown, applied=True, new_keys=new_keys,
                    base=(base, base_from), config_readable=config_readable,
-                    config_rel=config_in_use(target))
+                    config_rel=config_in_use(target, vault_prefix))
             print("✗ stopped: a migration rename or directory move was refused. The renames "
                   "and moves listed above are done and nothing else was written; clear the "
                   "NOT WRITTEN paths, then run --apply again.")
@@ -1948,7 +2011,7 @@ def main() -> int:
         except OSError as e:
             report(mode, actions, shown, applied=True, new_keys=new_keys,
                    base=(base, base_from), config_readable=config_readable,
-                    config_rel=config_in_use(target))
+                    config_rel=config_in_use(target, vault_prefix))
             print(f"✗ manifest not written: {MANIFEST_REL} — {e.strerror or e}. The files "
                   "above were; the next run reads them against the old manifest.")
             return 1
@@ -1958,7 +2021,7 @@ def main() -> int:
                 legacy.unlink(missing_ok=True)
         rc = report(mode, actions, shown, applied=True, new_keys=new_keys,
                     base=(base, base_from), config_readable=config_readable,
-                    config_rel=config_in_use(target))
+                    config_rel=config_in_use(target, vault_prefix))
         print(f"✓ manifest written: {mpath.relative_to(target)}")
         report_hooks(unwired)
         if hint_text():
@@ -1967,7 +2030,7 @@ def main() -> int:
 
     rc = report(mode, actions, shown, applied=False, new_keys=new_keys,
                     base=(base, base_from), config_readable=config_readable,
-                    config_rel=config_in_use(target))
+                    config_rel=config_in_use(target, vault_prefix))
     report_hooks(unwired)
     if hint_text():
         print(hint_text())

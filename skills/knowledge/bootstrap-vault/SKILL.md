@@ -127,16 +127,17 @@ and every CONFLICT, REVIEW, MOVE and BLOCKED named individually, since those are
 with consequences. Then get confirmation.
 
 If the plan ends with **"⚠ no tracker chosen"**, the tracker question was skipped or answered
-*neither*. Put it to the user now. What a yes means depends on whether `aiOS/aios.config.toml`
-exists yet — not on the mode: an adopt of a vault with no `aiOS/` still seeds it fresh. The
-warning's second line says which (`--json`: `trackerHintVia`):
+*neither*. Put it to the user now. What a yes means depends on whether the vault has a config
+yet — `aiOS/aios.config.toml`, or a JSON one awaiting conversion — not on the mode: an adopt
+of a vault with no `aiOS/` still seeds it fresh. The warning's second line says which
+(`--json`: `trackerHintVia`):
 
 - **Config not seeded yet** (`flag`) — add the suggested flags to this `--apply`. Do not
   create the config by hand first: the seed would then never be written.
 - **Config already seeded** (`config`) — the flags would only list it under REVIEW and turn
-  nothing on. Set the keys the warning names (`trackerHintConfig`) in
-  `aiOS/aios.config.toml` yourself, then also pass the flags on the next `--apply` so the
-  manifest records the choice for later upgrades.
+  nothing on. Set the keys the warning names (`trackerHintConfig`) yourself, in the file
+  and syntax it names — the JSON one while the vault is still on JSON — then also pass the
+  flags on the next `--apply` so the manifest records the choice for later upgrades.
 
 Before applying anything to an existing vault, take a baseline so you can prove you did no
 harm:
@@ -204,12 +205,13 @@ sections. Fold the new framework material in and **keep every local rule intact*
 whole reason these files are never overwritten is that the local content is the valuable
 half. Show the user what you propose to merge before writing it.
 
-**CONFIG** lists the project values the vault's own `aiOS/aios.config.toml` does not set —
+**CONFIG** lists the project values the vault's own config does not set —
 the config is seeded, so a key added upstream never reaches it by itself, and until it is set
 the tools' own default decides silently (shown as `unset:` where it differs from the
 recommendation). For each one, tell the user what it does (the plan says), say what you
-recommend for this repo and why, and ask; then add it to `aiOS/aios.config.toml` — set, even
-to the default, it leaves the list.
+recommend for this repo and why, and ask; then add it to the file the CONFIG section names, in
+its syntax (`aiOS/aios.config.json` until the conversion has run) — set, even to the default,
+it leaves the list.
 Recommend from the repo, not from habit: `baseBranch` from `origin/HEAD`, `pathRoots` from
 the top-level folders that hold code, `commits` from the convention in the project's
 `CLAUDE.md`/`AGENTS.md`, `calendar.cadence` from whether `calendar/days/` is kept. Re-run
