@@ -1275,11 +1275,24 @@ def origin_resolver(renames: list[tuple[str, str]], moves: list[tuple[str, str]]
 
 
 def plan_renames(vault_prefix: str, migrations: list[dict]) -> list[tuple[str, str]]:
+    """The renames the given migrations make, less any a later directory move undoes.
+
+    2.0.0 renames skills/vault-health/SKILL.md into ideaverse-vault-health/, and 3.0.0
+    moves that directory back to vault-health/: the file ends where it started. Run, the
+    rename empties vault-health/ for the move to refill — so a vault-health/ holding
+    anything else of the consumer's BLOCKed every 1.x upgrade, and one moved back by hand
+    had its edited SKILL.md looked for at the wrong end of the chain and overwritten.
+    Dropped, the file is never touched; directory moves are not filtered by version, so
+    the move that would undo the rename still runs wherever its old directory exists."""
+    moves = migration_moves(vault_prefix)
     out = []
     for m in migrations:
         for old, new in m.get("renames", []):
-            out.append((old.replace("{vault}/", vault_prefix),
-                        new.replace("{vault}/", vault_prefix)))
+            old, new = (old.replace("{vault}/", vault_prefix),
+                        new.replace("{vault}/", vault_prefix))
+            if not any(new.startswith(m_old + "/") and m_new + new[len(m_old):] == old
+                       for m_old, m_new in moves):
+                out.append((old, new))
     return out
 
 

@@ -1699,5 +1699,58 @@ for py in /usr/bin/python3 python3.9 python3.10; do
   break
 done
 
+# ── 25. a real 1.x vault, upgraded to today ─────────────────
+head1 "25. 1.x — a real v1.0.0 vault upgrades, vault-health's round trip and all"
+# 2.0.0 renames skills/vault-health/ to ideaverse-vault-health/ and 3.0.0 moves it back,
+# so the file ends where it started. Run as two steps, the move found vault-health/ full and
+# BLOCKED every 1.x upgrade; moved back by hand, the edited SKILL.md was planned as an ADD
+# and overwritten. The rename is now dropped: vault-health/ is not touched at all, the
+# consumer's own files and links in it included. Built from the real v1.0.0 tree, as
+# section 15 is, so the test is of what 1.x consumers have.
+if git -C "$CHIRON" rev-parse -q --verify "v1.0.0^{commit}" >/dev/null; then
+  OLD1="$WORK/chiron-v1"; mkdir -p "$OLD1" && git -C "$CHIRON" archive v1.0.0 | tar -x -C "$OLD1"
+  for how in as-installed moved-by-hand own-files; do
+    T71=$(new_repo "v1-$how")
+    python3 "$OLD1/tools/chiron-install.py" --target "$T71" --apply --project-name "V1" >/dev/null 2>&1
+    printf '\n# MY 1.x EDIT\n' >> "$T71/.claude/skills/vault-health/SKILL.md"
+    mine=$(shasum < "$T71/.claude/skills/vault-health/SKILL.md")
+    [ "$how" = moved-by-hand ] && mv "$T71/.claude/skills/vault-health" "$T71/.claude/skills/ideaverse-vault-health"
+    if [ "$how" = own-files ]; then
+      mkdir -p "$T71/.claude/skills/vault-health/references" "$T71/shared"
+      echo mine > "$T71/.claude/skills/vault-health/references/notes.md"
+      ln -s ../../../shared "$T71/.claude/skills/vault-health/refs"
+    fi
+    out=$(inst --target "$T71" --plan 2>&1)
+    # Only a directory moved back by hand has anything to move; otherwise there is none.
+    want_moves=0; [ "$how" = moved-by-hand ] && want_moves=1
+    check "$how: nothing is BLOCKED, and vault-health moves only if it was moved away" \
+      "$(sect "$out" BLOCKED ''; sect "$out" MOVE '.claude/skills/vault-health ')" \
+      "$(printf '0\n%s' "$want_moves")"
+    check "$how: the edited SKILL.md is a CONFLICT, not an ADD" \
+      "$(sect "$out" CONFLICT 'vault-health/SKILL.md'; sect "$out" ADD 'vault-health/SKILL.md')" \
+      "$(printf '1\n0')"
+    inst --target "$T71" --apply >/dev/null 2>&1
+    check "$how: the edit survives the apply" \
+      "$(shasum < "$T71/.claude/skills/vault-health/SKILL.md")" "$mine"
+    if [ -e "$T71/.claude/skills/ideaverse-vault-health" ] || [ -e "$T71/.claude/skills/ideaverse-wiki-sync" ]
+      then bad "$how: no ideaverse-* skill directory left behind"
+      else ok "$how: no ideaverse-* skill directory left behind"; fi
+    [ -f "$T71/aiOS/aios.config.toml" ] && [ ! -e "$T71/aiOS/aios.config.json" ] \
+      && ok "$how: and the JSON config is converted" || bad "$how: and the JSON config is converted"
+    if [ "$how" = own-files ]; then
+      [ "$(cat "$T71/.claude/skills/vault-health/references/notes.md" 2>/dev/null)" = mine ] \
+        && [ -L "$T71/.claude/skills/vault-health/refs" ] \
+        && ok "$how: the consumer's own file and link in vault-health/ stay" \
+        || bad "$how: the consumer's own file and link in vault-health/ stay"
+    fi
+    out=$(inst --target "$T71" --plan 2>&1)
+    check "$how: a second run moves and adds nothing" \
+      "$(sect "$out" MOVE ''; sect "$out" ADD ''; sect "$out" CONFLICT 'vault-health/SKILL.md')" \
+      "$(printf '0\n0\n1')"
+  done
+else
+  bad "v1.0.0 is not in this clone: fetch the tags, then re-run"
+fi
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
