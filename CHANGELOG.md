@@ -292,8 +292,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   this release's seed changes. The shipped doc-path test accepts the old name meanwhile.
 - **Every vault tool now needs Python 3.11**, not only the installer and the inspector:
   they share the config loader. Under an older `python3`, the SessionStart lane hook says
-  nothing (it never blocks a session), and the scope hooks read the config as empty, which
-  narrows the agents to their fixed allowances rather than widening them.
+  nothing (it never blocks a session), and the scope hooks refuse every call they judge,
+  naming Python 3.11: read as empty, the config would have lifted the researcher's
+  `protectedPaths`. Wire the hooks to a 3.11+ `python3`. A config that does not parse now
+  refuses the same way; before, it read as empty.
 - **Seeds are never overwritten, and most of #27 is in seeds.** These arrive as REVIEW and
   need a hand merge: `.claude/agents/{inspector,librarian,researcher}.md`,
   `aiOS/maps/{skill,vault}-map.md`, the vault's `CLAUDE.md`, `open_item.md` and the wiki's
