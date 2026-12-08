@@ -23,7 +23,7 @@ Three levels, drawn by hand as inline SVG, each checked against one Structurizr 
 - **Level 2 · Containers:** zoom into the system in scope. A **container** is an application or a data store that must be running for the system to work: a web app, an API, a background worker, a database. **A library is not a container** (an SDK lives inside the app that links it), and **a package is not a container**.
   - **A data store whose contents we control is our container**, even when a vendor's library writes it. Example: a vendor SDK's offline cache on our device is our container when we choose what it holds.
   - A store another system owns and fills is external.
-- **Level 3 · Components:** zoom into one container. A **component is one of our packages or modules** (the units `code.packageDir` in `aios.config.json` names, where it is set); its type tag says what kind.
+- **Level 3 · Components:** zoom into one container. A **component is one of our packages or modules** (the units `code.packageDir` in `aios.config.toml` names, where it is set); its type tag says what kind.
   - **Departure:** c4model.com's component is a grouping of code behind an interface. A package is the unit a reader can find in the repo and a reviewer sees in a diff, so the drawing names what exists.
   - Shared helper packages may be left off.
   - Draw Level 3 **only when it adds value**: a proposal whose package split is the decision, or a feature spread over several packages.

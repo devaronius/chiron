@@ -11,6 +11,11 @@ and need no vault at all.
 
 ## Install for Claude
 
+**Needs Python 3.11 or newer.** The installer and the vault's tools read TOML with the
+standard library's parser, which arrived in 3.11 (3.10 and older are end-of-life). The
+installer checks first and says which interpreter it was given: macOS's own
+`/usr/bin/python3` is 3.9, so use the one Homebrew or python.org installs.
+
 Add the marketplace once, then install whichever plugins you want:
 
 ```
@@ -120,7 +125,7 @@ python3 ~/.chiron/tools/chiron-install.py --target . --apply --project-name "Acm
 ```
 <repo>/
 ├── aiOS/                        # the operating layer — repo root, beside the vault
-│   ├── aios.config.json         # ← all project-specific behaviour lives here
+│   ├── aios.config.toml         # ← all project-specific behaviour lives here
 │   ├── maps/                    # vault-map (taxonomy) · skill-map (intent → skill)
 │   ├── runbooks/                # vendor-neutral agent runbooks (librarian, day note, …)
 │   ├── schedules/               # scheduled routines, one per file
@@ -262,10 +267,18 @@ python3 ~/.chiron/tools/chiron-install.py --target . --apply --tracker ado \
 ```
 
 The choice is kept in the manifest, so upgrades re-render the same config. On an existing
-install, `aios.config.json` is already yours, so set the keys below by hand. With no
+install, `aios.config.toml` is already yours, so set the keys below by hand. With no
 tracker, mode 2 is unavailable. On another tracker, name your own client in `scripts`.
 
-Every setting lives in `aiOS/aios.config.json`:
+Every setting lives in `aiOS/aios.config.toml`. A dotted key names a table and the key in it
+— `agents.inspector.acHeadings` is written
+
+```toml
+[agents.inspector]
+acHeadings = ["Done when"]
+```
+
+and the seeded file says what each key does in a comment beside it.
 
 | Key | What it does | Default |
 |---|---|---|
@@ -275,6 +288,7 @@ Every setting lives in `aiOS/aios.config.json`:
 | `agents.inspector.testAffecting` | what `tree` counts as able to change a test result: an entry ending in `/` matches a directory, any other a path suffix (`.dart`, `pubspec.yaml`, `goldens/`) | `[]` (every dirty path counts) |
 | `agents.inspector.releaseTargets` | PRs into these branches are release integration, which `sync` refuses without `--force` | `[]` (nothing gated) |
 | `agents.inspector.releaseSources` | PRs out of these branches are release integration too | `[]` |
+| `agents.inspector.acHeadings` | the headings a ticket's acceptance criteria sit under, matched at level 2 or 3 in any case; the list replaces the default, so name every one your tickets use (`["Done when"]`) | `["Acceptance", "Acceptance criteria"]` |
 | `agents.inspector.bodyCheck` | GitHub only: the CI check that already fails a body missing a template heading, so `body` leaves that to it | `""` |
 | `ado.org`, `ado.project`, `ado.repoName` | the Azure DevOps board (`--ado-org`, `--ado-project`, `--ado-repo`) | none; required for `ado` |
 | `ado.repoId` | optional; the API uses it in place of the name | none |
@@ -316,6 +330,16 @@ so an upgrade must either destroy local edits or never update anything.
 | missing | exists | **added** |
 | exists | retired | **deleted** only if untouched — otherwise kept |
 
+**A JSON config is converted, once.** Before 4.0.0 the config was `aiOS/aios.config.json`. An
+upgrade rewrites it as `aiOS/aios.config.toml` with every value carried over (**CONVERT**),
+reads the TOML back to check, and only then deletes the JSON. A value TOML cannot hold — a
+`null` — leaves the JSON where it is (**UNCONVERTED**, naming the key), and the tools go on
+reading it until the key is fixed and the upgrade re-run. The conversion also waits while
+an edited copy of a chiron tool that still opens the JSON is left as CONFLICT or KEEP, and when
+any other write in the run failed; the note names what to reconcile first. A script of your own that parses
+the config as JSON (a `local/` script, a `queue-select.py`) needs changing to read TOML, or
+to use `vault_lib.CONFIG`, which reads either.
+
 `.chiron-hashes.json` records every hash chiron has ever shipped, so even a vault created
 before chiron existed can be *adopted*: a file matching any shipped hash is provably ours
 and safe to overwrite; one matching none is yours and is never touched.
@@ -338,7 +362,7 @@ Two file classes, distinguished by which directory they ship from:
 
 **Configure behaviour; edit prose freely.** Everything project-specific about *how chiron
 runs* — the briefing note's name, the wiki skill's name, capture vocabulary, repo-root mode —
-is in `aiOS/aios.config.json`. Editing a **script** instead forks it permanently from upstream
+is in `aiOS/aios.config.toml`. Editing a **script** instead forks it permanently from upstream
 bug fixes, so project-specific scripts belong in `aiOS/tools/vault/local/`, which the installer
 never manages.
 

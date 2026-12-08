@@ -154,7 +154,7 @@ class LintEndToEnd(unittest.TestCase):
         # The lint runs on the aios package, which sits beside the tool groups.
         shutil.copytree(TOOLS.parent / "aios", tools.parent / "aios",
                         ignore=shutil.ignore_patterns("__pycache__", "tests"))
-        (self.root / "aiOS" / "aios.config.json").write_text('{"vaultDir": "docs", "vaultAtRepoRoot": false}')
+        (self.root / "aiOS" / "aios.config.toml").write_text('vaultDir = "docs"\nvaultAtRepoRoot = false\n')
         self.vault = self.root / "docs" / "vault" / "atlas"
         (self.vault / "people" / "sub").mkdir(parents=True)
         (self.vault / "collections").mkdir(parents=True)

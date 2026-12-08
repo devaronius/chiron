@@ -62,16 +62,29 @@ python3 ~/.chiron/tools/chiron-install.py --target "$REPO" --plan
 | **install** | no vault | interview (Step 3), then apply |
 | **adopt** | vault, no manifest | classify, apply the safe part, report the rest |
 | **upgrade** | manifest older than chiron | migrations + three-way diff |
-| **verify** | manifest current | report drift; apply only repairs that lose nothing (CHMOD, a due MOVE, UPDATE of a pristine file, ADD of a file the manifest never recorded) |
+| **verify** | manifest current | report drift; apply only repairs that lose nothing (CHMOD, a due MOVE, UPDATE of a pristine file, ADD of a file the manifest never recorded, CONVERT of a JSON config) |
 
-Each file lands in one of eight buckets, and a directory a migration renames in one of two more. Understand them before you show a plan:
+Each file lands in one of ten buckets, and a directory a migration renames in one of two more. Understand them before you show a plan:
 
 - **ADD** — missing here; will be written.
 - **UPDATE** — provably unmodified since it was shipped, so overwriting loses nothing.
 - **CONFLICT** — you changed it. Never overwritten. Yours to reconcile.
-- **REVIEW** — a `seeded` file (the briefing, the maps, `aios.config.json`, the wiki
+- **REVIEW** — a `seeded` file (the briefing, the maps, `aios.config.toml`, the wiki
   baseline). Written once at install, then yours forever; upstream has moved but the
   installer will not touch it. **This is where you come in** — see Step 6.
+- **CONVERT** — the vault's config is still `aiOS/aios.config.json` (from before 4.0.0); it is
+  rewritten as `aios.config.toml` with every value kept, checked by reading it back, and the
+  JSON deleted. Tell the user, and that any script of theirs that reads the config as JSON
+  needs to read TOML now.
+- **UNCONVERTED** — that JSON config was left as it is; the note says why: a value TOML
+  cannot hold (a `null`, named), JSON that does not parse, a symlink, an edited copy of a
+  chiron tool that still opens the JSON (reconcile that CONFLICT, or delete that KEEP, first), a write
+  elsewhere in the run that failed — or an
+  `aios.config.toml` already beside it, which is read instead, so the JSON's values are out
+  of effect. Fix what the note names (a `null` key can usually just be removed) and re-run
+  `--apply`. **Never create `aios.config.toml` by hand while the JSON is the config**: it
+  would be read in its place and every value in the JSON lost. Until the conversion, put
+  CONFIG keys in the JSON — the CONFIG section names the file and its syntax.
 - **MERGE** — a seed that merges itself: the vault's `.gitignore` gains the lines it lacks,
   and the inspector's `severity-rules.toml` gains each rule new to this vault. Nothing
   already in the file changes, and a rule the user deleted is not added back. Name each
@@ -116,16 +129,17 @@ and every CONFLICT, REVIEW, MOVE and BLOCKED named individually, since those are
 with consequences. Then get confirmation.
 
 If the plan ends with **"⚠ no tracker chosen"**, the tracker question was skipped or answered
-*neither*. Put it to the user now. What a yes means depends on whether `aiOS/aios.config.json`
-exists yet — not on the mode: an adopt of a vault with no `aiOS/` still seeds it fresh. The
-warning's second line says which (`--json`: `trackerHintVia`):
+*neither*. Put it to the user now. What a yes means depends on whether the vault has a config
+yet — `aiOS/aios.config.toml`, or a JSON one awaiting conversion — not on the mode: an adopt
+of a vault with no `aiOS/` still seeds it fresh. The warning's second line says which
+(`--json`: `trackerHintVia`):
 
 - **Config not seeded yet** (`flag`) — add the suggested flags to this `--apply`. Do not
   create the config by hand first: the seed would then never be written.
 - **Config already seeded** (`config`) — the flags would only list it under REVIEW and turn
-  nothing on. Set the keys the warning names (`trackerHintConfig`) in
-  `aiOS/aios.config.json` yourself, then also pass the flags on the next `--apply` so the
-  manifest records the choice for later upgrades.
+  nothing on. Set the keys the warning names (`trackerHintConfig`) yourself, in the file
+  and syntax it names — the JSON one while the vault is still on JSON — then also pass the
+  flags on the next `--apply` so the manifest records the choice for later upgrades.
 
 Before applying anything to an existing vault, take a baseline so you can prove you did no
 harm:
@@ -193,12 +207,13 @@ sections. Fold the new framework material in and **keep every local rule intact*
 whole reason these files are never overwritten is that the local content is the valuable
 half. Show the user what you propose to merge before writing it.
 
-**CONFIG** lists the project values the vault's own `aiOS/aios.config.json` does not set —
+**CONFIG** lists the project values the vault's own config does not set —
 the config is seeded, so a key added upstream never reaches it by itself, and until it is set
 the tools' own default decides silently (shown as `unset:` where it differs from the
 recommendation). For each one, tell the user what it does (the plan says), say what you
-recommend for this repo and why, and ask; then add it to `aiOS/aios.config.json` — set, even
-to the default, it leaves the list.
+recommend for this repo and why, and ask; then add it to the file the CONFIG section names, in
+its syntax (`aiOS/aios.config.json` until the conversion has run) — set, even to the default,
+it leaves the list.
 Recommend from the repo, not from habit: `baseBranch` from `origin/HEAD`, `pathRoots` from
 the top-level folders that hold code, `commits` from the convention in the project's
 `CLAUDE.md`/`AGENTS.md`, `calendar.cadence` from whether `calendar/days/` is kept. Re-run
@@ -261,7 +276,7 @@ than replacing it:
 
 Re-run the plan afterwards: the `HOOKS` block is gone when all three are wired.
 
-### Fill in `aios.config.json`
+### Fill in `aios.config.toml`
 
 Two keys decide whether the lane machinery does anything, and both are empty on a fresh
 install: **`assignees.self`** (your handle — with it unset, every item reads as *unrouted*)
@@ -299,10 +314,13 @@ scope hook is not wired. Then suggest the next step rather than taking it:
     legitimately lands. Editing it is expected.
   - **Behaviour** — anything under `aiOS/tools/` — should stay byte-identical, because an
     edited script forks permanently from upstream bug fixes. Put project-specific behaviour
-    in `aiOS/aios.config.json`, and project-specific scripts in `aiOS/tools/vault/local/`,
+    in `aiOS/aios.config.toml`, and project-specific scripts in `aiOS/tools/vault/local/`,
     which the installer never manages.
 - **This skill is user-level.** It belongs in `~/.claude/skills/`, one copy for every repo.
   Do not commit it into a target repo — a per-repo copy is exactly how the previous version
   of this skill drifted from its own payload.
+- **Python 3.11 or newer.** The installer refuses an older one with exit 2 and names the
+  interpreter it was given. Retry with a newer `python3` (`python3.12`, Homebrew's) rather
+  than reporting chiron as broken; if none is installed, tell the user that is what is needed.
 - **Report honestly.** If Python is missing, the clone failed, or a step was skipped, say
   so. A silent omission reads as "nothing was wrong".

@@ -34,6 +34,18 @@ bad  () { FAIL=$((FAIL+1)); printf '    \033[31m✗\033[0m %s\n' "$1"; }
 check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$3', got '$2')"; fi; }
 head1() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 inst () { python3 "$CHIRON/tools/chiron-install.py" "$@"; }
+# The vault's TOML config: `tget FILE EXPR` prints EXPR over it as `c`; `tedit FILE CODE`
+# runs CODE on it as `c` and writes it back with the installer's own TOML writer.
+tget () { python3 -c 'import sys,tomllib;c=tomllib.load(open(sys.argv[1],"rb"));print(eval(sys.argv[2]))' "$1" "$2"; }
+tedit () { python3 - "$1" "$2" "$CHIRON/tools/chiron-install.py" <<'PYT'
+import importlib.util, sys, tomllib
+path, code, installer = sys.argv[1:4]
+spec = importlib.util.spec_from_file_location("chiron_install", installer)
+ci = importlib.util.module_from_spec(spec); spec.loader.exec_module(ci)
+c = tomllib.load(open(path, "rb")); exec(code)
+open(path, "w", encoding="utf-8").write(ci.to_toml(c))
+PYT
+}
 
 cleanup() { if [ "$KEEP" = 1 ]; then echo "kept: $WORK"; else rm -rf "$WORK"; fi; }
 trap cleanup EXIT
@@ -70,8 +82,9 @@ if grep -q '{{' "$T/docs/project-brief.md"
 if grep -rq '{{PROJECT_NAME}}\|{{VAULT_PREFIX}}' "$T/aiOS/runbooks/" "$T/aiOS/tools/" "$T/aiOS/templates/" "$T/.claude/skills/" "$T/.claude/hooks/"
   then bad "managed payload carries no install tokens"
   else ok "managed payload carries no install tokens"; fi
-if python3 -c "import json;json.load(open('$T/aiOS/aios.config.json'))" 2>/dev/null
-  then ok "aios.config.json is valid JSON"; else bad "aios.config.json is valid JSON"; fi
+if python3 -c "import tomllib;tomllib.load(open('$T/aiOS/aios.config.toml','rb'))" 2>/dev/null
+  then ok "aios.config.toml is valid TOML"; else bad "aios.config.toml is valid TOML"; fi
+[ -e "$T/aiOS/aios.config.json" ] && bad "no JSON config beside it" || ok "no JSON config beside it"
 ( cd "$T" && python3 aiOS/tools/wiki/wiki-sync.py --update >/dev/null 2>&1 )
 out=$( cd "$T" && python3 aiOS/tools/wiki/wiki-sync.py 2>&1 )
 grep -q "Wiki is in sync" <<<"$out" && ok "wiki baseline in sync" || bad "wiki baseline in sync"
@@ -448,7 +461,7 @@ inst --target "$T10" --apply --module archive >/dev/null
 [ -f "$T10/docs/vault/atlas/collections/collections.md" ] && ok "module hub seeded" || bad "module hub seeded"
 check "module recorded in the manifest" \
   "$(python3 -c "import json;print(json.load(open('$T10/aiOS/.chiron-install.json'))['modules'])")" "['archive']"
-grep -q '"modules"' "$T10/aiOS/aios.config.json" && bad "config carries no modules key" || ok "config carries no modules key"
+[ "$(tget "$T10/aiOS/aios.config.toml" "'modules' in c")" = True ] && bad "config carries no modules key" || ok "config carries no modules key"
 T11=$(new_repo modules-fresh)
 inst --target "$T11" --apply --project-name "Archive" --module archive >/dev/null
 grep -q "atlas/collections/" "$T11/aiOS/maps/vault-map.md" && ok "fresh install: map has the archive section" || bad "fresh install: map has the archive section"
@@ -467,7 +480,7 @@ check "an unknown module is refused" "$?" "2"
 
 # ── 12. the inspector's PR client ────────────────────────────
 head1 "12. --tracker — the inspector's PR client, chosen at install"
-cfg () { python3 -c "import json;c=json.load(open('$1/aiOS/aios.config.json'));print(repr(($2)))"; }
+cfg () { tget "$1/aiOS/aios.config.toml" "repr(($2))"; }
 check "no tracker by default: no client, no ado section" \
   "$(cfg "$T" "c['agents']['inspector']['tracker'], c['agents']['inspector']['scripts'], 'ado' in c")" "('', [], False)"
 T13=$(new_repo tracker-github)
@@ -486,7 +499,7 @@ check "ado: the board is written under ado" \
   "('ado', {'org': 'acme', 'project': 'Cargo App', 'repoName': 'mobile'})"
 out=$(inst --target "$T14" --plan)
 check "a re-run keeps the tracker without the flags" \
-  "$(sect "$out" REVIEW "aios.config.json")$(sect "$out" CONFLICT "aios.config.json")" "00"
+  "$(sect "$out" REVIEW "aios.config.toml")$(sect "$out" CONFLICT "aios.config.toml")" "00"
 # No token reachable, so the run stops before any request leaves the machine.
 out=$( cd "$T14" && env -u SYSTEM_ACCESSTOKEN AZURE_DEVOPS_EXT_PAT= USER=chiron-selftest-nobody \
     python3 aiOS/tools/inspector/pr.py show --pr 1 2>&1 )
@@ -553,7 +566,7 @@ out=$(inst --target "$T16b" --plan)
 grep -q "Add --tracker github to this run" <<<"$out" \
   && ok "before install, the hint says to add the flag" || bad "before install, the hint says to add the flag"
 out=$(inst --target "$T16b" --apply --project-name "Shop")
-grep -q "seeded, so a re-run will not write it.*agents.inspector.tracker = \"github\"" <<<"$out" \
+grep -q "seeded, so a re-run will not write it.*tracker = \"github\".*under \[agents.inspector\]" <<<"$out" \
   && ok "after install, the hint names the config keys, not a re-run" \
   || bad "after install, the hint names the config keys, not a re-run"
 hint_for () {
@@ -578,7 +591,7 @@ check "--json says flag before install" \
 inst --target "$d" --apply --project-name "Shop" >/dev/null
 rm "$d/aiOS/.chiron-install.json"                              # adopt: config exists, no manifest
 check "--json says config, with the keys, once the config is seeded" \
-  "$(inst --target "$d" --plan --json | python3 -c "import json,sys;j=json.load(sys.stdin);print(j['mode'],j['trackerHintVia'],'agents.inspector.tracker = \"github\"' in j['trackerHintConfig'])")" "adopt config True"
+  "$(inst --target "$d" --plan --json | python3 -c "import json,sys;j=json.load(sys.stdin);print(j['mode'],j['trackerHintVia'],'tracker = \"github\"' in j['trackerHintConfig'])")" "adopt config True"
 d=$(new_repo hint-adopt); git -C "$d" remote add origin git@github.com:acme/shop.git
 mkdir -p "$d/docs/vault/atlas" "$d/docs/vault/efforts"
 printf -- '---\ntitle: Note\n---\n\nA note.\n' > "$d/docs/vault/atlas/note.md"
@@ -744,7 +757,7 @@ T28=$(new_repo config-base)
 ( cd "$T28" && git checkout -q -b feat/x && git commit -q --allow-empty -m init )
 inst --target "$T28" --apply --project-name "Base" >/dev/null 2>&1
 check "a feature branch is never taken for the base" \
-  "$(python3 -c "import json;print(json.load(open('$T28/aiOS/aios.config.json'))['baseBranch'])")" "main"
+  "$(tget "$T28/aiOS/aios.config.toml" "c['baseBranch']")" "main"
 git init -q --bare "$WORK/origin-dev.git"
 ( cd "$T28" && git push -q "$WORK/origin-dev.git" HEAD:refs/heads/development )
 git -C "$WORK/origin-dev.git" symbolic-ref HEAD refs/heads/development
@@ -756,10 +769,7 @@ grep -q "base branch: development  (from origin/HEAD" <<<"$out" \
 # What the plan shows vs what applies while unset: the clone's base is `development`, the
 # tools' own default `main` — both are said, and --json keeps them apart.
 inst --target "$WORK/config-clone" --apply --project-name "Clone" >/dev/null 2>&1
-python3 - "$WORK/config-clone/aiOS/aios.config.json" <<'PY2'
-import json, sys
-p = sys.argv[1]; c = json.load(open(p)); c.pop("baseBranch"); json.dump(c, open(p, "w"))
-PY2
+tedit "$WORK/config-clone/aiOS/aios.config.toml" 'c.pop("baseBranch")'
 out=$(inst --target "$WORK/config-clone" --plan 2>&1)
 grep -qF 'baseBranch = "development" (unset: "main")' <<<"$out" \
   && ok "CONFIG shows the recommendation and what applies while unset" \
@@ -772,20 +782,17 @@ import json, sys
 p = sys.argv[1]; m = json.load(open(p)); m["tokens"]["BASE_BRANCH"] = 'a"b'; json.dump(m, open(p, "w"))
 PY2
 out=$(inst --target "$WORK/config-clone" --plan 2>&1)
-grep -q "is not a readable JSON object" <<<"$out" && bad "a bad stored base branch falls back" \
+grep -q "is not a readable table" <<<"$out" && bad "a bad stored base branch falls back" \
   || { grep -qF 'baseBranch = "development"' <<<"$out" && ok "a bad stored base branch falls back" \
                                                         || bad "a bad stored base branch falls back"; }
 T31=$(new_repo config-quotes)
 inst --target "$T31" --apply --project-name "Q" --briefing-note 'a"b' --wiki-skill 'w"x' >/dev/null 2>&1
-check "a quote in a name still makes valid JSON" \
-  "$(python3 -c "import json;c=json.load(open('$T31/aiOS/aios.config.json'));print(c['briefingNote'], c['wikiSkillName'])")" 'a"b w"x'
+check "a quote in a name still makes valid TOML" \
+  "$(tget "$T31/aiOS/aios.config.toml" "c['briefingNote'], c['wikiSkillName']")" "('a\"b', 'w\"x')"
 grep -q "Nothing to do" <<<"$(inst --target "$T31" --plan 2>&1)" \
   && ok "and a re-run keeps the names it was installed with" \
   || bad "and a re-run keeps the names it was installed with"
-python3 - "$T31/aiOS/aios.config.json" <<'PY2'
-import json, sys
-p = sys.argv[1]; c = json.load(open(p)); c["baseBranch"] = "a b"; json.dump(c, open(p, "w"))
-PY2
+tedit "$T31/aiOS/aios.config.toml" 'c["baseBranch"] = "a b"'
 grep -q "sets baseBranch to \"a b\", which chiron cannot use (the tools still read it); using 'main'" \
   <<<"$(inst --target "$T31" --plan 2>&1)" \
   && ok "a config baseBranch chiron cannot use is said, with what is used instead" \
@@ -793,12 +800,12 @@ grep -q "sets baseBranch to \"a b\", which chiron cannot use (the tools still re
 # chiron's own seed broken (a bug, never the vault's): the plan says so and goes on.
 BROKEN="$WORK/chiron-broken-seed"; mkdir -p "$BROKEN"
 ( cd "$CHIRON" && tar cf - --exclude=./.git --exclude=./.git/* . ) | ( cd "$BROKEN" && tar xf - )
-python3 - "$BROKEN/seeds/aios.config.json" <<'PY2'
+python3 - "$BROKEN/seeds/aios.config.toml" <<'PY2'
 import sys
-p = sys.argv[1]; s = open(p).read(); open(p, "w").write(s.replace('"rootNotes": [],', '"rootNotes": [],,', 1))
+p = sys.argv[1]; s = open(p).read(); open(p, "w").write(s.replace('rootNotes = []', 'rootNotes = [],,', 1))
 PY2
 out=$(python3 "$BROKEN/tools/chiron-install.py" --target "$T31" --plan 2>&1)
-grep -q "chiron's seeded aios.config.json does not render" <<<"$out" && ! grep -q Traceback <<<"$out" \
+grep -q "chiron's seeded aios.config.toml does not render" <<<"$out" && ! grep -q Traceback <<<"$out" \
   && ok "a seed of ours that does not parse is said, and the plan goes on" \
   || bad "a seed of ours that does not parse is said, and the plan goes on"
 T30=$(new_repo config-adopt)
@@ -806,7 +813,7 @@ T30=$(new_repo config-adopt)
 inst --target "$T30" --apply --project-name "Adopt" --base-branch development >/dev/null 2>&1
 rm -f "$T30/aiOS/.chiron-install.json"
 out=$(inst --target "$T30" --plan 2>&1)
-grep -q "base branch: development  (from aiOS/aios.config.json" <<<"$out" \
+grep -q "base branch: development  (from aiOS/aios.config.toml" <<<"$out" \
   && ok "adopt names the branch the config already sets" \
   || bad "adopt names the branch the config already sets"
 check "a branch name the config cannot hold is refused" \
@@ -814,17 +821,13 @@ check "a branch name the config cannot hold is refused" \
 T29=$(new_repo config-flag)
 inst --target "$T29" --apply --project-name "Flag" --base-branch origin/development >/dev/null 2>&1
 check "--base-branch is written, origin/ stripped" \
-  "$(python3 -c "import json;print(json.load(open('$T29/aiOS/aios.config.json'))['baseBranch'])")" "development"
+  "$(tget "$T29/aiOS/aios.config.toml" "c['baseBranch']")" "development"
 out=$(inst --target "$T29" --plan 2>&1)
 grep -q "^CONFIG" <<<"$out" && bad "a fresh config lacks nothing" || ok "a fresh config lacks nothing"
-python3 - "$T29/aiOS/aios.config.json" <<'PY2'
-import json, sys
-p = sys.argv[1]; c = json.load(open(p))
+tedit "$T29/aiOS/aios.config.toml" '
 for k in ("baseBranch", "pathRoots", "commits", "rootNotes"):
     c.pop(k)
-c["calendar"].pop("cadence")
-json.dump(c, open(p, "w"), indent=2)
-PY2
+c["calendar"].pop("cadence")'
 out=$(inst --target "$T29" --plan 2>&1)
 check "an upgrade lists each missing key" "$(sect "$out" CONFIG '= ')" "4"
 grep -q "  calendar.cadence = " <<<"$out" && ok "a nested key is named by its path" \
@@ -834,8 +837,8 @@ check "--json carries them" \
   "['baseBranch', 'calendar.cadence', 'commits', 'pathRoots']"
 grep -q "  rootNotes = " <<<"$out" && bad "a framework key you removed is not nagged about" \
                                  || ok "a framework key you removed is not nagged about"
-printf '[' > "$T29/aiOS/aios.config.json"
-grep -q "is not a readable JSON object" <<<"$(inst --target "$T29" --plan 2>&1)" \
+printf '[' > "$T29/aiOS/aios.config.toml"
+grep -q "is not a readable table" <<<"$(inst --target "$T29" --plan 2>&1)" \
   && ok "an unreadable config is said, not skipped silently" \
   || bad "an unreadable config is said, not skipped silently"
 
@@ -1051,7 +1054,7 @@ mkdir -p "$T43/.claude" && tail -1 <<<"$wiring" | sed 's#/.claude/hooks/#/.claud
 check "wired at that path, nothing is listed" "$(inst --target "$T43" --plan 2>&1 | grep -c '^HOOKS')" "0"
 
 # ── 22. the config and the manifest survive any content ─────
-head1 "22. aios.config.json and the manifest — whatever they hold, a run finishes and says so"
+head1 "22. aios.config.toml and the manifest — whatever they hold, a run finishes and says so"
 # Both sit in the consumer's repo and can hold anything. A file nested past the parser's
 # stack raised RecursionError past the readers' catch, and a manifest of the wrong shape
 # raised KeyError on a field access: every plan, apply and verify ended in a traceback
@@ -1060,7 +1063,7 @@ T48=$(new_repo unreadable)
 inst --target "$T48" --apply --project-name "Odd" --base-branch main >/dev/null 2>&1
 ( cd "$T48" && git add -A && git commit -qm install )
 deep48 () { python3 -c 'import sys; open(sys.argv[1], "w").write("[" * 200000 + "]" * 200000)' "$1"; }
-for file in aiOS/aios.config.json aiOS/.chiron-install.json; do
+for file in aiOS/aios.config.toml aiOS/.chiron-install.json; do
   cp "$T48/$file" "$WORK/keep48"
   for shape in deep '[]' 'not json' '{"files": 5}'; do
     for run in --plan --apply; do
@@ -1071,8 +1074,8 @@ for file in aiOS/aios.config.json aiOS/.chiron-install.json; do
       [ "$rc" -le 1 ] && ok "$file holding $shape: $run exits 0 or 1 (got $rc)" \
                       || bad "$file holding $shape: $run exits 0 or 1 (got $rc)"
       case "$file" in
-        *config*) [ "$shape" = '{"files": 5}' ] || check "$file holding $shape: $run names it" \
-                    "$(grep -c 'aios.config.json is not a readable JSON object' <<<"$out")" "1" ;;
+        *config*) check "$file holding $shape: $run names it" \
+                    "$(grep -c 'aios.config is not a readable table' <<<"$out")" "1" ;;
         *)        [ "$run" = --plan ] && check "$file holding $shape: $run names it" \
                     "$(grep -c 'is not a manifest this chiron can read' <<<"$out")" "1" ;;
       esac
@@ -1140,14 +1143,28 @@ check "vaultAtRepoRoot \"false\" leaves the vault where it is" \
   "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["vaultRoot"])' "$T48/aiOS/.chiron-install.json")" "docs"
 check "and adds no vault at the repo root" "$([ -e "$T48/vault" ] && echo 1 || echo 0)" "0"
 git -C "$T48" checkout -q -- . && git -C "$T48" clean -qfd
+# TOML has dates and times, which JSON never did: a value of the wrong type is said, not a
+# traceback.
+cp "$T48/aiOS/aios.config.toml" "$WORK/keep48t"
+python3 - "$T48/aiOS/aios.config.toml" <<'PY22'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r'(?m)^baseBranch = .*$', 'baseBranch = 2026-01-01', t, count=1))
+PY22
+for run in --plan --apply; do
+  out=$(inst --target "$T48" $run 2>&1)
+  check "a date for baseBranch: $run ends without a traceback, and says so" \
+    "$(grep -c Traceback <<<"$out"; grep -c 'sets baseBranch to "2026-01-01"' <<<"$out")" "$(printf '0\n1')"
+done
+cp "$WORK/keep48t" "$T48/aiOS/aios.config.toml"
 # Paths whose text passes every check and the filesystem still refuses: a file standing
 # where a folder must go, a name past the limit. No check of the text predicts them all, so
 # --apply itself catches the refusal: listed as NOT WRITTEN, exit 1, and a manifest that
 # still reads back — never a traceback with half the files written and none recorded.
 long48=$(printf 'x%.0s' $(seq 300))
 SCOPE48='next(k for k in d["files"] if k.endswith("researcher-scope.py"))'
-for edit in 'd["vaultRoot"] = "aiOS/aios.config.json"' "d[\"vaultRoot\"] = \"$long48\"" \
-            "d[\"files\"][$SCOPE48][\"installedAs\"] = \"aiOS/aios.config.json/x.py\"" \
+for edit in 'd["vaultRoot"] = "aiOS/aios.config.toml"' "d[\"vaultRoot\"] = \"$long48\"" \
+            "d[\"files\"][$SCOPE48][\"installedAs\"] = \"aiOS/aios.config.toml/x.py\"" \
             "d[\"files\"][$SCOPE48][\"installedAs\"] = \"$long48\""; do
   label="${edit:0:60}"
   m48 "$edit"
@@ -1437,6 +1454,250 @@ check "and the vault's copy is not rewritten" \
 sed -i.bak '/^\[pr-title-format\]/,/^why/ s/^level = "medium"/level = "low"/' "$T53/aiOS/runbooks/inspector/severity-rules.toml"
 check "a rule the vault tuned itself is left unmentioned" \
   "$(python3 "$RFIX/tools/chiron-install.py" --target "$T53" --plan 2>&1 | grep -c 'severity-rules.toml')" "0"
+
+# ── 24. the config moves from JSON to TOML ──────────────────
+head1 "24. aios.config — an upgrade converts a JSON config to TOML, every value kept"
+# A vault configured before 4.0.0 holds aios.config.json, edited by its team. A TOML seed
+# added beside it would be read first and silently put every value back to the default,
+# so the upgrade converts the JSON instead, and removes it only once the TOML reads back
+# the same. Built from the real 3.1.0 tree, as section 15 is.
+if [ -d "$OLD/tools" ]; then
+  T56=$(new_repo json-config)
+  python3 "$OLD/tools/chiron-install.py" --target "$T56" --apply --project-name "Json" \
+    --tracker github >/dev/null 2>&1
+  python3 - "$T56/aiOS/aios.config.json" <<'PY24'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p))
+c["baseBranch"] = "develop"
+c["assignees"]["people"] = {"sam@example.com": "sam", "a.b@example.com": "ab"}
+c["calendar"]["absences"] = [{"from": "2026-12-24", "to": "2026-12-26", "why": "holidays"}]
+c["commits"]["scope"] = "\\d+"
+c["agents"]["inspector"]["testAffecting"] = [".dart", "goldens/"]
+json.dump(c, open(p, "w"), indent=2)
+PY24
+  cp "$T56/aiOS/aios.config.json" "$WORK/json56"
+  out=$(inst --target "$T56" --plan 2>&1)
+  check "the plan converts the JSON config" "$(sect "$out" CONVERT 'aiOS/aios.config.toml')" "1"
+  check "and does not seed a TOML one beside it" "$(sect "$out" ADD 'aios.config.toml')" "0"
+  inst --target "$T56" --apply >/dev/null 2>&1
+  check "every value is carried over" \
+    "$(python3 -c 'import json,sys,tomllib;print(tomllib.load(open(sys.argv[1],"rb"))==json.load(open(sys.argv[2])))' \
+       "$T56/aiOS/aios.config.toml" "$WORK/json56")" "True"
+  [ -e "$T56/aiOS/aios.config.json" ] && bad "the JSON config is removed" || ok "the JSON config is removed"
+  check "and so is its manifest record, and no temp file is left" \
+    "$(grep -c 'aios.config.json' "$T56/aiOS/.chiron-install.json"; ls "$T56/aiOS" | grep -c chiron-tmp)" "$(printf '0\n0')"
+  out=$(inst --target "$T56" --plan 2>&1)
+  check "a re-run neither converts again nor asks for a review" \
+    "$(sect "$out" CONVERT '')$(sect "$out" REVIEW 'aios.config.toml')" "00"
+  out=$( cd "$T56" && python3 -c \
+    'import sys; sys.path.insert(0, "aiOS/tools"); from aios.inspector import pr; print(pr.settings(pr.load_config())["tracker"])' 2>&1 )
+  check "the tools read the converted config" "$out" "github"
+  printf '\n# ours\n' >> "$T56/aiOS/aios.config.toml"
+  check "edited afterwards, it is the team's seed like any other: REVIEW" \
+    "$(sect "$(inst --target "$T56" --plan 2>&1)" REVIEW 'aios.config.toml')" "1"
+
+  T57=$(new_repo json-config-null)
+  python3 "$OLD/tools/chiron-install.py" --target "$T57" --apply --project-name "Null" >/dev/null 2>&1
+  python3 - "$T57/aiOS/aios.config.json" <<'PY24'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p)); c["baseBranch"] = "trunk"; c["code"]["testCommand"] = None
+json.dump(c, open(p, "w"), indent=2)
+PY24
+  cp "$T57/aiOS/aios.config.json" "$WORK/json57"
+  out=$(inst --target "$T57" --apply 2>&1); rc=$?
+  check "a null TOML cannot hold is UNCONVERTED, naming the key" \
+    "$(sect "$out" UNCONVERTED '`code.testCommand` is null')" "1"
+  check "and needs a human" "$rc" "1"
+  [ -e "$T57/aiOS/aios.config.toml" ] && bad "and no TOML config is written" || ok "and no TOML config is written"
+  check "and the JSON is untouched" "$(cmp -s "$T57/aiOS/aios.config.json" "$WORK/json57"; echo $?)" "0"
+  out=$( cd "$T57" && python3 -c \
+    'import sys; sys.path.insert(0, "aiOS/tools"); from aios.vault.vault_lib import Vault; print(Vault.default().base_branch)' 2>&1 )
+  check "and the tools keep reading the JSON" "$out" "trunk"
+  out=$(inst --target "$T57" --plan 2>&1)
+  grep -q "add it to aiOS/aios.config.json, at its dotted path .* do not create aios.config.toml by hand" <<<"$out" \
+    && ok "CONFIG names the JSON as the file to edit while it is the config" \
+    || bad "CONFIG names the JSON as the file to edit while it is the config"
+  grep -q '^  agents.inspector.acHeadings = \["Acceptance", "Acceptance criteria"\]' <<<"$out" \
+    && ok "and gives each value in JSON" || bad "and gives each value in JSON"
+  # A TOML file beside the JSON is read in its place: the JSON's values are out of effect,
+  # and every run says so until a person merges and deletes it.
+  cp -R "$T57" "$WORK/json-both"; T58="$WORK/json-both"
+  printf 'baseBranch = "main"\n' > "$T58/aiOS/aios.config.toml"
+  out=$(inst --target "$T58" --plan 2>&1); rc=$?
+  check "a JSON config beside a TOML one is UNCONVERTED, said to be unread" \
+    "$(sect "$out" UNCONVERTED 'aios.config.toml exists, so this JSON config is not read')" "1"
+  check "and needs a human" "$rc" "1"
+  python3 - "$T57/aiOS/aios.config.json" <<'PY24'
+import json, sys
+p = sys.argv[1]; c = json.load(open(p)); del c["code"]["testCommand"]; json.dump(c, open(p, "w"))
+PY24
+  inst --target "$T57" --apply >/dev/null 2>&1
+  check "once the key is fixed, the next run converts it" \
+    "$(tget "$T57/aiOS/aios.config.toml" "c['baseBranch']"; [ -e "$T57/aiOS/aios.config.json" ] && echo json-left)" "trunk"
+  # Refused at plan time, not half way through the write: a JSON `\ud800` escape is a
+  # string Python reads and no UTF-8 file can hold.
+  T59=$(new_repo json-config-surrogate)
+  python3 "$OLD/tools/chiron-install.py" --target "$T59" --apply --project-name "Sur" >/dev/null 2>&1
+  python3 - "$T59/aiOS/aios.config.json" <<'PY24'
+import sys
+p = sys.argv[1]; t = open(p).read(); open(p, "w").write(t.replace('"self": ""', '"self": "me\\ud800"', 1))
+PY24
+  out=$(inst --target "$T59" --apply 2>&1)
+  check "a lone surrogate is UNCONVERTED at plan time, without a traceback" \
+    "$(sect "$out" UNCONVERTED 'not converted'; grep -c Traceback <<<"$out")" "$(printf '1\n0')"
+  [ -e "$T59/aiOS/aios.config.toml" ] && bad "and no TOML file is left to hide the JSON" \
+                                      || ok "and no TOML file is left to hide the JSON"
+  # A write the filesystem refuses mid-conversion leaves nothing behind but the JSON.
+  T60=$(new_repo json-config-refused)
+  python3 "$OLD/tools/chiron-install.py" --target "$T60" --apply --project-name "Ro" >/dev/null 2>&1
+  cp "$T60/aiOS/aios.config.json" "$WORK/json60"
+  chmod a-w "$T60/aiOS"
+  out=$(inst --target "$T60" --apply 2>&1)
+  chmod u+w "$T60/aiOS"
+  check "a refused conversion is NOT WRITTEN, the JSON kept" \
+    "$(sect "$out" NOT 'not converted, aiOS/aios.config.json kept'; grep -c Traceback <<<"$out")" "$(printf '1\n0')"
+  check "and nothing of it is left on disk" \
+    "$(ls "$T60/aiOS" | grep -c 'aios.config.toml'; cmp -s "$T60/aiOS/aios.config.json" "$WORK/json60"; echo $?)" \
+    "$(printf '0\n0')"
+  # A symlinked config is not replaced by a file.
+  T61=$(new_repo json-config-link)
+  python3 "$OLD/tools/chiron-install.py" --target "$T61" --apply --project-name "Ln" >/dev/null 2>&1
+  mv "$T61/aiOS/aios.config.json" "$WORK/shared61.json"; ln -s "$WORK/shared61.json" "$T61/aiOS/aios.config.json"
+  out=$(inst --target "$T61" --apply 2>&1)
+  check "a symlinked JSON config is UNCONVERTED, the link kept" \
+    "$(sect "$out" UNCONVERTED 'it is a symlink'; [ -L "$T61/aiOS/aios.config.json" ] && echo link)" "$(printf '1\nlink')"
+  # A reader the consumer edited keeps their copy (CONFLICT), which reads only the JSON:
+  # converting would delete the file it reads, and a scope hook would run unconfigured.
+  T62=$(new_repo json-config-edited-hook)
+  python3 "$OLD/tools/chiron-install.py" --target "$T62" --apply --project-name "Hk" >/dev/null 2>&1
+  printf '\n# ours\n' >> "$T62/.claude/hooks/researcher-scope.py"
+  out=$(inst --target "$T62" --apply 2>&1)
+  check "an edited config reader holds the conversion, named" \
+    "$(sect "$out" UNCONVERTED '.claude/hooks/researcher-scope.py (CONFLICT) — take chiron')" "1"
+  [ -e "$T62/aiOS/aios.config.json" ] && [ ! -e "$T62/aiOS/aios.config.toml" ] \
+    && ok "and the JSON stays the config" || bad "and the JSON stays the config"
+  # Merged the way the note asks — chiron's version plus their own edit — it is still a
+  # CONFLICT, and no longer holds anything: it reads the TOML now.
+  { cat "$CHIRON/hooks/researcher-scope.py"; printf '\n# ours\n'; } > "$T62/.claude/hooks/researcher-scope.py"
+  inst --target "$T62" --apply >/dev/null 2>&1
+  [ -e "$T62/aiOS/aios.config.toml" ] && [ ! -e "$T62/aiOS/aios.config.json" ] \
+    && ok "once it is merged, the next run converts" || bad "once it is merged, the next run converts"
+  # A reader of an earlier release, under a name this one no longer ships: 3.1.0's
+  # vault_lib, edited, kept as CONFLICT, still imported by `local/` scripts.
+  T64=$(new_repo json-config-old-reader)
+  python3 "$OLD/tools/chiron-install.py" --target "$T64" --apply --project-name "Vl" >/dev/null 2>&1
+  printf '\n# ours\n' >> "$T64/aiOS/tools/vault/vault_lib.py"
+  out=$(inst --target "$T64" --apply 2>&1)
+  check "an edited reader of an earlier release holds the conversion too" \
+    "$(sect "$out" UNCONVERTED 'aiOS/tools/vault/vault_lib.py (CONFLICT)')" "1"
+  # A script that only names the JSON in a comment or message reads the config through
+  # vault_lib: its edit is a CONFLICT, and the conversion goes ahead — and keeps the mode.
+  T66=$(new_repo json-config-mention-only)
+  python3 "$OLD/tools/chiron-install.py" --target "$T66" --apply --project-name "Mo" >/dev/null 2>&1
+  printf '\n# ours\n' >> "$T66/aiOS/tools/vault/contradiction-check.py"
+  chmod 600 "$T66/aiOS/aios.config.json"
+  out=$(inst --target "$T66" --apply 2>&1)
+  check "a script that only mentions the JSON does not hold the conversion" \
+    "$(sect "$out" CONFLICT 'contradiction-check.py'; sect "$out" UNCONVERTED 'aios.config.json')" "$(printf '1\n0')"
+  check "the TOML keeps the JSON's file mode" \
+    "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$T66/aiOS/aios.config.toml")" "0o600"
+  # A test that opens the JSON fails loudly instead of running on defaults, so it does
+  # not hold the conversion — chiron's own hook tests write a JSON fixture.
+  T67=$(new_repo json-config-edited-test)
+  python3 "$OLD/tools/chiron-install.py" --target "$T67" --apply --project-name "Kp" >/dev/null 2>&1
+  printf '\n# ours\n' >> "$T67/aiOS/tools/vault/tests/test_coverage_gap.py"
+  printf '\n# ours\n' >> "$T67/.claude/hooks/tests/test_inspector_scope.py"
+  out=$(inst --target "$T67" --apply 2>&1)
+  check "an edited test does not hold the conversion" \
+    "$(sect "$out" UNCONVERTED 'aios.config.json'; [ -e "$T67/aiOS/aios.config.toml" ] && echo converted)" \
+    "$(printf '0\nconverted')"
+  # A filesystem without hard links (exFAT): the conversion falls back to a checked rename.
+  T68=$(new_repo json-config-no-hardlinks)
+  python3 "$OLD/tools/chiron-install.py" --target "$T68" --apply --project-name "Ex" >/dev/null 2>&1
+  python3 - "$CHIRON/tools/chiron-install.py" "$T68" >/dev/null 2>&1 <<'NOLINK'
+import errno, importlib.util, os, sys
+def no_link(*_):
+    raise OSError(errno.ENOTSUP, "Operation not supported")
+os.link = no_link
+s = importlib.util.spec_from_file_location("ci", sys.argv[1])
+m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+sys.argv = ["chiron-install.py", "--target", sys.argv[2], "--apply"]
+m.main()
+NOLINK
+  [ -e "$T68/aiOS/aios.config.toml" ] && [ ! -e "$T68/aiOS/aios.config.json" ] \
+    && [ -z "$(ls "$T68/aiOS" | grep chiron-tmp)" ] \
+    && ok "without hard links the conversion renames into place" \
+    || bad "without hard links the conversion renames into place"
+  # The hold is judged where the repo sits, not by its parents: a repo under a directory
+  # called tests/ is not a test.
+  mkdir -p "$WORK/tests"
+  T70=$(new_repo tests/json-config-under-tests)
+  python3 "$OLD/tools/chiron-install.py" --target "$T70" --apply --project-name "Ut" >/dev/null 2>&1
+  printf '\n# ours\n' >> "$T70/.claude/hooks/researcher-scope.py"
+  out=$(inst --target "$T70" --apply 2>&1)
+  check "a repo under a tests/ directory still holds the conversion" \
+    "$(sect "$out" UNCONVERTED 'researcher-scope.py (CONFLICT)'; [ -e "$T70/aiOS/aios.config.json" ] && echo kept)" \
+    "$(printf '1\nkept')"
+  # A 2.x vault's tools move in the same run (ideaVerse → vault): the edited vault_lib is
+  # still at its old path when the plan is made, and must hold the conversion all the same.
+  if git -C "$CHIRON" rev-parse -q --verify "v2.0.0^{commit}" >/dev/null; then
+    OLD2="$WORK/chiron-v2"; mkdir -p "$OLD2" && git -C "$CHIRON" archive v2.0.0 | tar -x -C "$OLD2"
+    T69=$(new_repo json-config-moved-reader)
+    python3 "$OLD2/tools/chiron-install.py" --target "$T69" --apply --project-name "Mv" >/dev/null 2>&1
+    printf '\n# ours\n' >> "$T69/aiOS/tools/ideaVerse/vault_lib.py"
+    out=$(inst --target "$T69" --apply 2>&1)
+    check "an edited reader a MOVE carries holds the conversion" \
+      "$(sect "$out" UNCONVERTED 'aiOS/tools/vault/vault_lib.py (CONFLICT)'; [ -e "$T69/aiOS/aios.config.json" ] && [ ! -e "$T69/aiOS/aios.config.toml" ] && echo kept)" \
+      "$(printf '1\nkept')"
+  else
+    bad "v2.0.0 is not in this clone: fetch the tags, then re-run"
+  fi
+  # Nothing chiron ships may itself hold the conversion: once a consumer takes chiron's
+  # version of every file, it must run.
+  held=$(cd "$CHIRON" && git ls-files '*.py' | python3 -c '
+import importlib.util, sys
+from pathlib import Path
+s = importlib.util.spec_from_file_location("ci", "tools/chiron-install.py")
+m = importlib.util.module_from_spec(s); s.loader.exec_module(m)
+print(" ".join(p for p in sys.stdin.read().split() if m.reads_only_json_config(Path(p))))')
+  check "no shipped script opens only the JSON config" "$held" ""
+  # A reader whose update the filesystem refuses is still the old one: no conversion.
+  T65=$(new_repo json-config-reader-refused)
+  python3 "$OLD/tools/chiron-install.py" --target "$T65" --apply --project-name "Rf" >/dev/null 2>&1
+  chmod 444 "$T65/.claude/hooks/researcher-scope.py"
+  out=$(inst --target "$T65" --apply 2>&1)
+  chmod 644 "$T65/.claude/hooks/researcher-scope.py"
+  check "a refused write elsewhere in the run holds the conversion" \
+    "$(sect "$out" NOT 'not converted, aiOS/aios.config.json kept: other writes'; [ -e "$T65/aiOS/aios.config.json" ] && echo kept)" \
+    "$(printf '1\nkept')"
+  inst --target "$T65" --apply >/dev/null 2>&1
+  [ -e "$T65/aiOS/aios.config.toml" ] && [ ! -e "$T65/aiOS/aios.config.json" ] \
+    && ok "and the next run, with nothing refused, converts" \
+    || bad "and the next run, with nothing refused, converts"
+  # The manifest write failing after a conversion must not leave the TOML a REVIEW for good.
+  T63=$(new_repo json-config-no-manifest)
+  python3 "$OLD/tools/chiron-install.py" --target "$T63" --apply --project-name "Mf" >/dev/null 2>&1
+  chmod 444 "$T63/aiOS/.chiron-install.json"
+  inst --target "$T63" --apply >/dev/null 2>&1
+  chmod 644 "$T63/aiOS/.chiron-install.json"
+  inst --target "$T63" --apply >/dev/null 2>&1
+  out=$(inst --target "$T63" --plan 2>&1)
+  check "a conversion whose manifest write failed is still known for one" \
+    "$(sect "$out" REVIEW 'aios.config.toml'; grep -c 'aios.config.json' "$T63/aiOS/.chiron-install.json")" \
+    "$(printf '0\n0')"
+else
+  bad "v3.1.0 is not in this clone: fetch the tags, then re-run"
+fi
+# An older python3 is stopped before the import that needs 3.11, and told why.
+for py in /usr/bin/python3 python3.9 python3.10; do
+  command -v "$py" >/dev/null 2>&1 || continue
+  "$py" -c 'import sys; sys.exit(sys.version_info >= (3, 11))' || continue
+  out=$("$py" "$CHIRON/tools/chiron-install.py" --target "$T" --plan 2>&1); rc=$?
+  check "$py: an older Python is refused, exit 2" "$rc" "2"
+  grep -q "chiron needs Python 3.11 or newer" <<<"$out" && ! grep -q Traceback <<<"$out" \
+    && ok "$py: and told which version it needs" || bad "$py: and told which version it needs"
+  break
+done
 
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

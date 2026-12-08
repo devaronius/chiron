@@ -1,0 +1,66 @@
+# aiOS config. Yours once installed: an upgrade never rewrites it, and lists under
+# CONFIG any key chiron adds later. Every key is described in chiron's README.
+
+# The project brief, by note name, and notes kept at the vault root.
+briefingNote = "{{BRIEFING_NOTE}}"
+rootNotes = []
+wikiSkillName = "{{WIKI_SKILL}}"
+# The vault is the repo root itself, or sits in `vaultDir/`.
+vaultAtRepoRoot = {{VAULT_AT_REPO_ROOT}}
+vaultDir = "{{VAULT_DIR_NAME}}"
+# The branch work merges into; research and dispatch read origin/<it>.
+baseBranch = "{{BASE_BRANCH}}"
+codeVocabulary = []
+# Folders whose bare paths in an open item count as deliverables (e.g. "apps").
+pathRoots = []
+# Phrases marking an API field client-side only, for contradiction-check.
+clientOnlyMarkers = []
+
+[captureKeywords]
+
+[assignees]
+self = ""                # your handle
+
+[assignees.people]       # git email = handle: whose lane an open item is
+
+[calendar]
+# Days off, skipped by the cadence checks: { from = "…", to = "…", why = "…" }.
+absences = []
+# Notes expected every working day; [] makes day notes scratch.
+cadence = ["days", "briefings"]
+
+[efforts]
+# Workdays a shipped effort stays whole before vault-lint asks for a stub.
+stubAfterWorkdays = 14
+
+{{ADO_SECTION}}[agents.inspector]
+tracker = "{{INSPECTOR_TRACKER}}"    # github or ado; "" leaves PR reviews off
+scripts = {{INSPECTOR_SCRIPTS}}
+# The project's toolchain the inspector may run ("flutter", "npm", …).
+buildCommands = []
+# What `tree` counts as able to change a test result: a suffix, or a folder ending in /.
+testAffecting = []
+# PRs into or out of these branches are release integration, which `sync` refuses.
+releaseTargets = []
+releaseSources = []
+# GitHub only: the CI check that already fails a PR body missing a template heading.
+bodyCheck = ""
+# The headings a ticket's acceptance criteria sit under, at level 2 or 3, any case.
+# The list replaces this default: name every heading your tickets use.
+acHeadings = ["Acceptance", "Acceptance criteria"]
+
+[agents.researcher]
+scripts = []
+curlHosts = []
+protectedPaths = []
+
+[code]                   # coverage-gap's layout and verify-claims' testCommand
+
+[agentDocs]
+commandsRetired = false  # true once .claude/commands/ is retired in favour of skills
+
+[commits]
+# Commit types and a scope pattern ('\d+' for a ticket number); empty is
+# Conventional Commits, any scope.
+types = []
+scope = ""

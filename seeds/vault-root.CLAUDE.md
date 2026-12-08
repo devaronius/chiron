@@ -16,5 +16,5 @@ their owning notes. Framework files
 under `aiOS/` come from [chiron](https://github.com/devaronius/chiron). Editing one is fine
 and loses nothing — it is marked CONFLICT and never overwritten — you just stop receiving
 upstream updates to that file. Put project knowledge in the prose (runbooks, templates,
-maps); keep *behaviour* in `aiOS/aios.config.json` or `aiOS/tools/vault/local/` so scripts
+maps); keep *behaviour* in `aiOS/aios.config.toml` or `aiOS/tools/vault/local/` so scripts
 stay upgradeable.

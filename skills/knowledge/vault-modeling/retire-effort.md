@@ -6,7 +6,7 @@ When a `works/` note reaches `status: shipped`, its knowledge is in the wrong pl
 
 **Never delete the file; shrink it to a stub.** An effort note is cited as a wiki source, sometimes the only one, so deleting it orphans the compiled note and breaks every link. But the full journey is too expensive to keep reading — soon after shipping, most of it has drifted from the code or is more detail than anyone needs. The durable knowledge moves to atlas; the note becomes a stub that keeps its links resolving, and the full text stays one `git show` away.
 
-**When:** set `shipped: <date>` when `status:` becomes `shipped`. The note stays whole for the number of workdays in `efforts.stubAfterWorkdays` (`aios.config.json`, 14 by default) — long enough to cover the rest of its sprint and the next. After that `vault-lint` reports `[INFO] RETIRE` and the librarian lists it. **The stub is written in a session with a human present, never unattended.**
+**When:** set `shipped: <date>` when `status:` becomes `shipped`. The note stays whole for the number of workdays in `efforts.stubAfterWorkdays` (`aios.config.toml`, 14 by default) — long enough to cover the rest of its sprint and the next. After that `vault-lint` reports `[INFO] RETIRE` and the librarian lists it. **The stub is written in a session with a human present, never unattended.**
 
 Five steps, in order:
 

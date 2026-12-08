@@ -7,7 +7,7 @@ votes and none that moves a ticket**, because approving a PR and signing it off 
 human's to keep. `sync` is the only verb that writes, and it posts nothing the grader
 refuses.
 
-The tracker is `agents.inspector.tracker` in aios.config.json — `github` (through `gh`)
+The tracker is `agents.inspector.tracker` in aios.config.toml — `github` (through `gh`)
 or `ado` (Azure DevOps, configured under `ado`). Every adapter ships; the config picks
 one, so `agents.inspector.scripts` always names this file whatever the tracker.
 
@@ -28,50 +28,76 @@ import pathlib
 import subprocess
 import sys
 
-from aios.core.config import CONFIG_PATH
+from aios.core.config import Config
 from aios.inspector import grading
 from aios.inspector.client import core
 from aios.inspector.client.ado import Ado
 from aios.inspector.client.github import GitHub
 
-CONFIG = CONFIG_PATH
 ADAPTERS = {'github': GitHub, 'ado': Ado}
 
 
-def load_config(path: pathlib.Path = CONFIG) -> dict:
-    return json.loads(path.read_text(encoding='utf-8'))
+def load_config(path: pathlib.Path | None = None) -> dict:
+    """The config, strictly: a PR client with no readable config has no tracker."""
+    return dict(Config.load(path))
 
 
 def settings(config: dict) -> dict:
     return (config.get('agents') or {}).get('inspector') or {}
 
 
+def ac_headings(config: dict) -> tuple[str, ...]:
+    """The headings a ticket's criteria sit under: `agents.inspector.acHeadings`, or the
+    default when it is unset or `[]`.
+
+    The list replaces the default rather than adding to it, so a project that writes both
+    names both. A value that is not a list of heading texts is refused by name: read as
+    "no headings", it would report every ticket as having no criteria and look like the
+    tickets' fault.
+    """
+    names = settings(config).get('acHeadings')
+    if names is None or names == []:
+        return core.AC_HEADINGS
+    if not (isinstance(names, list)
+            and all(isinstance(n, str) and n.strip() for n in names)):
+        # repr, not json.dumps: TOML has dates, which JSON cannot print.
+        raise core.InspectorError(
+            f'agents.inspector.acHeadings in the aiOS config must be a list of heading '
+            f'texts, such as ["Done when"]; it is {names!r}')
+    return tuple(names)
+
+
 def adapter_from_config(config: dict):
     tracker = settings(config).get('tracker')
     if tracker not in ADAPTERS:
         raise core.InspectorError(
-            f'no adapter for {tracker!r} — set agents.inspector.tracker in aios.config.json '
+            f'no adapter for {tracker!r} — set agents.inspector.tracker in aios.config.toml '
             f'to one of {sorted(ADAPTERS)}')
     return ADAPTERS[tracker](config)
 
 
-def story(client, number: int) -> dict:
+def story(client, number: int, headings=core.AC_HEADINGS) -> dict:
     """A ticket's statement of intent, with its ACs numbered so a finding can cite one."""
     issue = client.ticket(number)
     # A tracker with a criteria field of its own hands them over; otherwise they are the
-    # Acceptance section of the ticket's body.
+    # section of the ticket's body under one of `headings`.
     criteria = (issue['criteria'] if 'criteria' in issue
-                else core.acceptance_criteria(issue['body']))
+                else core.acceptance_criteria(issue['body'], headings))
     out = {k: v for k, v in issue.items() if k != 'criteria'}
     out['acceptance_criteria'] = {f'#{number} AC{i}': text
                                   for i, text in enumerate(criteria or [], 1)}
     if criteria is None:
-        out['reason'] = 'no acceptance criteria — review against the title and body'
+        # Name what was looked for: a ticket whose criteria sit under another heading
+        # reads as one with none, and the fix is a config key, not the ticket.
+        looked = ('its criteria field' if 'criteria' in issue
+                  else 'a heading named ' + ' or '.join(f'"{h}"' for h in headings)
+                  + ' (agents.inspector.acHeadings)')
+        out['reason'] = f'no acceptance criteria under {looked} — review against the title and body'
     out['basis_fingerprint'] = core.fingerprint(json.dumps(out['acceptance_criteria']))
     return out
 
 
-def basis_warning(client, report: dict) -> str | None:
+def basis_warning(client, report: dict, headings=core.AC_HEADINGS) -> str | None:
     """Why the report's basis line may no longer quote its ticket, or None.
 
     The basis quotes the ticket's criteria, and `story` fingerprints them for the report
@@ -86,7 +112,7 @@ def basis_warning(client, report: dict) -> str | None:
         return ('warning: the report carries no `basis_fingerprint`, so a stale basis line '
                 'cannot be detected — record the one `story` returns')
     try:
-        now = story(client, int(ticket))['basis_fingerprint']
+        now = story(client, int(ticket), headings)['basis_fingerprint']
     except (core.InspectorError, ValueError, OSError, subprocess.CalledProcessError) as e:
         return f'warning: could not re-read #{ticket} to check the basis ({e})'
     if now != seen:
@@ -105,7 +131,7 @@ def cmd_show(client, config, args) -> dict:
         'description': pr['body'],
         'release_pr': core.release_gate(pr['base'], pr['head'], gate.get('releaseTargets') or (),
                                         gate.get('releaseSources') or ()),
-        'tickets': [story(client, n) for n in pr['tickets']],
+        'tickets': [story(client, n, ac_headings(config)) for n in pr['tickets']],
         'basis': (', '.join(f'#{n}' for n in pr['tickets']) if pr['tickets']
                   else 'no linked ticket — review against the PR description'),
         'existing': sorted(p.key for p in client.mine(args.pr)),
@@ -174,7 +200,7 @@ def cmd_sync(client, config, args) -> str:
             f'PR {args.pr} is release integration ({gate}). Its QA is the release '
             'pipeline, not a per-finding review. Pass --force only if you mean it.')
     report = grading.load_report(args.report, args.pr)
-    if warning := basis_warning(client, report):
+    if warning := basis_warning(client, report, ac_headings(config)):
         print(warning, file=sys.stderr)
     plan = core.plan_sync(report, args.pr, client.login(), client.mine(args.pr),
                           client.anchors(args.pr), grading.load_rules())
@@ -200,13 +226,13 @@ def main(argv: list[str] | None = None, client=None, config: dict | None = None)
         config = load_config() if config is None else config
         client = client or adapter_from_config(config)
         if args.cmd == 'story':
-            out = story(client, args.ticket)
+            out = story(client, args.ticket, ac_headings(config))
         elif args.cmd == 'diff':
             out = client.diff(args.pr, args.name_only)
         else:
             out = {'show': cmd_show, 'tree': cmd_tree, 'body': cmd_body,
                    'policy': cmd_policy, 'sync': cmd_sync}[args.cmd](client, config, args)
-    except (core.InspectorError, grading.InspectorError, OSError, json.JSONDecodeError,
+    except (core.InspectorError, grading.InspectorError, OSError, ValueError,
             subprocess.CalledProcessError) as e:
         print(f'✗ {e}', file=sys.stderr)
         return 1

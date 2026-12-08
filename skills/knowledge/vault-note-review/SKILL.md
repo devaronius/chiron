@@ -5,7 +5,7 @@ description: Review a single vault note for quality — frontmatter, link resolu
 
 # Note Review
 
-> **Paths.** `aiOS/` sits at the **repo root**, so a command below runs from there. The notes sit in the **vault** — that same root, or the directory named by `vaultDir` in `aiOS/aios.config.json` (`docs/` by default); a path like `vault/…` is relative to it. The scripts resolve their own locations, so any working directory works.
+> **Paths.** `aiOS/` sits at the **repo root**, so a command below runs from there. The notes sit in the **vault** — that same root, or the directory named by `vaultDir` in `aiOS/aios.config.toml` (`docs/` by default); a path like `vault/…` is relative to it. The scripts resolve their own locations, so any working directory works.
 
 Quality-check **one** note. (For the whole vault at once, use **`vault-health`**.)
 

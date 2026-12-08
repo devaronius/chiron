@@ -12,17 +12,17 @@ same reason — a map may legitimately describe a package that has not landed ye
 """
 from __future__ import annotations
 
-import json
 import pathlib
 import re
+import tomllib
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 
 def _vault_prefix() -> str:
-    """The vault directory as it appears in a path, from `aios.config.json`."""
+    """The vault directory as it appears in a path, from `aios.config.toml`."""
     try:
-        cfg = json.loads((REPO_ROOT / 'aiOS' / 'aios.config.json').read_text(encoding='utf-8'))
+        cfg = tomllib.loads((REPO_ROOT / 'aiOS' / 'aios.config.toml').read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return 'docs/'
     return '' if cfg.get('vaultAtRepoRoot') else f"{cfg.get('vaultDir', 'docs')}/"
@@ -57,6 +57,19 @@ ALLOWED = {
 GENERATED = {
     '{vault}open-items.local.md',
     '{vault}vault-report.md',
+}
+
+
+#: Paths chiron renamed, old → new. A seeded doc (the maps, the vault's CLAUDE.md) is the
+#: consumer's and an upgrade never rewrites it, so one written before the rename still
+#: names the old path; it resolves while the new one exists. The upgrade reports the seed
+#: as REVIEW, which is where the wording gets fixed — not by failing this suite.
+RENAMED = {
+    # 4.0.0: the config became TOML, and an upgrade converts it in place. Either name
+    # stands for the other: an old seeded map names the JSON after the conversion, and
+    # the new docs name the TOML while a conversion is still held (UNCONVERTED).
+    'aiOS/aios.config.json': 'aiOS/aios.config.toml',
+    'aiOS/aios.config.toml': 'aiOS/aios.config.json',
 }
 
 
@@ -97,7 +110,7 @@ def referenced_paths(text: str):
 
 
 #: chiron's own source tree, marked by its installer, which is never itself installed.
-#: The prose names installed paths — `.claude/agents/`, `aiOS/aios.config.json`,
+#: The prose names installed paths — `.claude/agents/`, `aiOS/aios.config.toml`,
 #: `aiOS/maps/` — that the source tree carries only as seeds, so the two checks that
 #: resolve them run in a vault, and in `tools/selftest.sh`'s installed one, instead.
 SOURCE_TREE = (REPO_ROOT / 'tools' / 'chiron-install.py').is_file()
@@ -111,7 +124,8 @@ class TestReferencedPathsExist(unittest.TestCase):
         missing = {}
         for doc in documents():
             for path in referenced_paths(doc.read_text(encoding='utf-8')):
-                if path in allowed() or path in generated() or (REPO_ROOT / path).exists():
+                if (path in allowed() or path in generated() or (REPO_ROOT / path).exists()
+                        or (REPO_ROOT / RENAMED.get(path, path)).exists()):
                     continue
                 missing.setdefault(path, []).append(
                     str(doc.relative_to(REPO_ROOT)))

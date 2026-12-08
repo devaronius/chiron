@@ -146,6 +146,50 @@ class GivenATicketBody(unittest.TestCase):
         self.assertIsNone(core.acceptance_criteria('## Context\n- prose'))
 
 
+class GivenConfiguredACHeadings(unittest.TestCase):
+    """`agents.inspector.acHeadings`: a project whose tickets say `## Done when`."""
+    DONE_WHEN = ('Intro\n\n## Done when\n\n- [ ] one\n- [x] two, wrapped\n  onto a line\n'
+                 '1. three\n\n## Notes\n- not an AC\n')
+
+    def test_WHEN_a_heading_is_configured_THEN_its_checklist_is_the_criteria(self):
+        self.assertEqual(core.acceptance_criteria(self.DONE_WHEN, ['Done when']),
+                         ['one', 'two, wrapped onto a line', 'three'])
+
+    def test_WHEN_it_is_written_in_another_case_or_spacing_at_level_3_THEN_it_counts(self):
+        self.assertEqual(core.acceptance_criteria('### done   WHEN\n- a\n## Next\n- b',
+                                                  ['Done when']), ['a'])
+
+    def test_WHEN_one_is_configured_THEN_it_replaces_the_default(self):
+        self.assertIsNone(core.acceptance_criteria('## Acceptance\n- a', ['Done when']))
+
+    def test_WHEN_a_heading_matches_neither_THEN_None(self):
+        body = '## Definition of done\n- a'
+        self.assertIsNone(core.acceptance_criteria(body, ['Done when']))
+        self.assertIsNone(core.acceptance_criteria(body))
+
+    def test_WHEN_a_heading_holds_regex_characters_THEN_they_are_literal(self):
+        self.assertEqual(core.acceptance_criteria('## AC (v2)\n- a', ['AC (v2)']), ['a'])
+        self.assertIsNone(core.acceptance_criteria('## AC v2\n- a', ['AC (v2)']))
+
+    def test_WHEN_it_is_level_1_or_4_THEN_it_does_not_count(self):
+        for hashes in ('#', '####'):
+            self.assertIsNone(core.acceptance_criteria(f'{hashes} Done when\n- a', ['Done when']))
+
+    def test_WHEN_no_key_is_set_or_it_is_empty_THEN_the_default_is_read(self):
+        for inspector in ({}, {'acHeadings': []}, {'acHeadings': None}):
+            self.assertEqual(cli.ac_headings({'agents': {'inspector': inspector}}),
+                             ('Acceptance', 'Acceptance criteria'))
+        self.assertEqual(cli.ac_headings({}), ('Acceptance', 'Acceptance criteria'))
+
+    def test_WHEN_the_key_is_not_a_list_of_texts_THEN_it_is_refused_by_name(self):
+        # A date is what TOML makes of a bare `2026-01-01`: the message must still print.
+        import datetime
+        for bad in ('Done when', '', False, ['Done when', ''], ['Done when', 3], {'a': 1},
+                    [datetime.date(2026, 1, 1)]):
+            with self.assertRaisesRegex(core.InspectorError, 'agents.inspector.acHeadings'):
+                cli.ac_headings({'agents': {'inspector': {'acHeadings': bad}}})
+
+
 TEMPLATE = '''<!-- intro -->
 ## Type
 <!-- check one -->
@@ -649,6 +693,38 @@ class GivenShowAndStory(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(out)['acceptance_criteria'], {})
         self.assertIn('no acceptance criteria', json.loads(out)['reason'])
+
+    def configured(self, body, argv, headings=('Done when',)):
+        fake = cli_gh()
+        fake.answers['issue view 5'] = json.dumps({**TICKET5, 'body': body})
+        config = {'agents': {'inspector': {**CONFIG['agents']['inspector'],
+                                           'acHeadings': list(headings)}}}
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(argv, GitHub(run=fake), config)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_WHEN_the_project_names_its_heading_THEN_story_and_show_read_it(self):
+        body = '## Done when\n- [ ] one\n- [ ] two'
+        code, out, err = self.configured(body, ['story', '--ticket', '5'])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)['acceptance_criteria'],
+                         {'#5 AC1': 'one', '#5 AC2': 'two'})
+        code, out, err = self.configured(body, ['show', '--pr', '7'])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)['tickets'][0]['acceptance_criteria'],
+                         {'#5 AC1': 'one', '#5 AC2': 'two'})
+
+    def test_WHEN_no_heading_matches_THEN_the_reason_names_what_was_looked_for(self):
+        code, out, err = self.configured('## Goal\n- x', ['story', '--ticket', '5'])
+        self.assertEqual(code, 0, err)
+        self.assertIn('"Done when" (agents.inspector.acHeadings)', json.loads(out)['reason'])
+
+    def test_WHEN_the_key_is_malformed_THEN_the_verb_fails_naming_it(self):
+        code, _, err = self.configured('## Done when\n- a', ['story', '--ticket', '5'],
+                                       headings=[''])
+        self.assertEqual(code, 1)
+        self.assertIn('agents.inspector.acHeadings', err)
 
 
 class GivenBody(unittest.TestCase):

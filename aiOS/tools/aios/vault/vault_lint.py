@@ -55,6 +55,7 @@ from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 
+from aios.core.config import config_path
 from aios.vault.vault_lib import (
     DEFAULT_CONFIG,
     MIN_BODY_CHARS,
@@ -331,7 +332,7 @@ def check_agent_lane(aios_dir: Path) -> list[str]:
     installed, a lane that cannot be read fails rather than passing silently.
     """
     tools = aios_dir / "tools" / "vault"
-    config = aios_dir / "aios.config.json"
+    config = config_path(aios_dir)
     if not (aios_dir / QUEUE_SELECT).is_file():
         return []
     try:

@@ -85,7 +85,7 @@ def _run(argv: list[str]) -> str:
 
 def runner_argv(vault: Vault | None = None) -> list[str]:
     """How this repo runs its tests, for the `tests` and `suites` measurements: the
-    `code.testCommand` key in aios.config.json, e.g. `"testCommand": "aiOS/tools/run-tests.sh"`.
+    `code.testCommand` key in aios.config.toml, e.g. `testCommand = "aiOS/tools/run-tests.sh"`.
 
     Unset makes the two measurements unavailable rather than wrong: a framework cannot
     guess a test runner, and a claim checked against the wrong command is worse than one
@@ -95,7 +95,7 @@ def runner_argv(vault: Vault | None = None) -> list[str]:
     vault = vault or Vault.default()
     command = (vault.config.get('code') or {}).get('testCommand', '')
     if not command:
-        raise ValueError('no `code.testCommand` in aios.config.json — '
+        raise ValueError('no `code.testCommand` in aios.config.toml — '
                          'the `tests` and `suites` measurements have no runner to call')
     return shlex.split(command)
 

@@ -696,6 +696,8 @@ class TestAMalformedConfigStillRefuses(unittest.TestCase):
                 (root / '.claude' / 'hooks').mkdir(parents=True)
                 (root / 'aiOS').mkdir()
                 shutil.copy(hook, root / '.claude' / 'hooks' / hook.name)
+                # As JSON, the format a not-yet-converted vault still reads: TOML has no
+                # top-level array, and these shapes are what is under test.
                 (root / 'aiOS' / 'aios.config.json').write_text(json.dumps(config))
                 done = subprocess.run([sys.executable, str(root / '.claude/hooks' / hook.name)],
                                       input=payload, capture_output=True, text=True)

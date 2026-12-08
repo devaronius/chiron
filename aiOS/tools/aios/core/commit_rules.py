@@ -17,8 +17,8 @@ import sys
 
 from aios.core.config import Config
 
-# The Conventional Commits types, and any scope: a repo narrows either in aios.config.json
-# under `commits` — `{"types": [...], "scope": "\\d+"}` makes the scope a ticket number.
+# The Conventional Commits types, and any scope: a repo narrows either in aios.config.toml
+# under `[commits]` — `types = [...]` and `scope = '\d+'` make the scope a ticket number.
 TYPES = ('build', 'chore', 'ci', 'docs', 'feat', 'fix', 'perf', 'refactor', 'revert',
          'style', 'test')
 SCOPE = r'[\w./-]+'
@@ -73,7 +73,7 @@ def main(argv: list[str]) -> int:
         try:
             found = subject_problems(subject, *rules(Config.load(defaults={})))
         except re.error as exc:
-            print(f'commit-msg: `commits.scope` in aios.config.json is not a valid pattern ({exc})')
+            print(f'commit-msg: `commits.scope` in aios.config.toml is not a valid pattern ({exc})')
             return 2
         if found:
             print(f'commit-msg: {subject!r}')

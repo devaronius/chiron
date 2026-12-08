@@ -2,7 +2,7 @@
 ado — the inspector client's Azure DevOps adapter. It fetches and it posts; `core` decides.
 
 Talks to the Azure DevOps REST API directly, with the board's identity from the `ado`
-section of `aios.config.json`: `org`, `project`, `repoName`, and optionally `repoId`,
+section of `aios.config.toml`: `org`, `project`, `repoName`, and optionally `repoId`,
 which the API then uses in place of the name.
 The token is read per invocation and never printed, from the first of:
 
@@ -185,7 +185,7 @@ class Ado:
         if missing:
             raise core.InspectorError(
                 'the ado tracker needs ' + ', '.join(f'`ado.{k}`' for k in missing) +
-                ' in aios.config.json')
+                ' in aios.config.toml')
         self.org, self.project = section['org'], section['project']
         self.repo_name = section['repoName']  # the web URL needs the name; the API takes either
         repo = urllib.parse.quote(section.get('repoId') or section['repoName'])

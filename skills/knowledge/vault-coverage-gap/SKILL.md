@@ -20,7 +20,7 @@ Exit `0` with no gaps, `1` with any.
 
 ### Class 1 — code-anchored (the vault drifting behind the repo)
 
-Every check here reads the `code` block of `aiOS/aios.config.json` and is **skipped when the key it needs is unset** — a vault over a repo the config does not describe reports nothing rather than nonsense.
+Every check here reads the `code` block of `aiOS/aios.config.toml` and is **skipped when the key it needs is unset** — a vault over a repo the config does not describe reports nothing rather than nonsense.
 
 | Gap | Meaning | Needs |
 |---|---|---|
@@ -40,7 +40,7 @@ The code is the final authority over the vault — so code with no note is the d
 | `briefing-missing` | a working day with no `calendar/briefings/<date>.md` | `briefings` is in `calendar.cadence` |
 | `sprint-note-missing` | day/briefing notes link a sprint note that doesn't exist — stub it at sprint start | always |
 
-`calendar.cadence` in `aios.config.json` names the notes the project means to keep for every working day; both by default. A project whose day notes are optional scratch, or which has retired the briefing, drops that kind from the list — a note nobody means to write is not a gap.
+`calendar.cadence` in `aios.config.toml` names the notes the project means to keep for every working day; both by default. A project whose day notes are optional scratch, or which has retired the briefing, drops that kind from the list — a note nobody means to write is not a gap.
 
 Each is **bounded by the earliest existing note of that kind**, so the script reports holes in the period actually being kept — it will never claim you're missing 2019.
 
@@ -54,7 +54,7 @@ Fix order is severity, then class:
 
 1. **`high`** — a module or app the vault doesn't describe at all. Write the entity note.
 2. **`note-stale-package`** — decide: was the package renamed (update the note) or removed (delete the note)? Leaving it makes the vault misleading.
-3. **Calendar holes** — a missing sprint note breaks the parent link from every day note and briefing in its range, so `vault-health` reports those as `[BROKEN]` too. Stubbing the sprint note fixes both reports. A day inside a declared absence (`calendar.absences` in `aios.config.json`) is not a working day and is never reported.
+3. **Calendar holes** — a missing sprint note breaks the parent link from every day note and briefing in its range, so `vault-health` reports those as `[BROKEN]` too. Stubbing the sprint note fixes both reports. A day inside a declared absence (`calendar.absences` in `aios.config.toml`) is not a working day and is never reported.
 4. **`api-undocumented`** — clip the spec into `atlas/apis/` (see [[api-note.runbook]]) or at minimum name the class in the owning concept note.
 5. **`feature-undocumented`** (low) — often fine for small features; write it up when the feature acquires real product logic.
 

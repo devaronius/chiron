@@ -10,10 +10,12 @@
 [PERSON-DATA] a person note contains a forbidden kind of personal data (birth date, address, health, contact)
 [MASTER]      a person note's rows sourced to a master list disagree with that list
 
-Master lists are optional, in aiOS/aios.config.json:
+Master lists are optional, in aiOS/aios.config.toml:
 
-    "archive": {"masterLists": [{"note": "atlas/concepts/kings.md", "link": "[[kings]]",
-                                 "rowLabels": ["King", "Emperor"]}]}
+    [[archive.masterLists]]
+    note = "atlas/concepts/kings.md"
+    link = "[[kings]]"
+    rowLabels = ["King", "Emperor"]
 
 A master list note holds table rows `| <year> | <name> (<variant>) | ...`; a person note's history
 rows `| <year> | <label> ... | <link> |` must give the same years for the names in its aliases.

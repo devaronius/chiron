@@ -17,7 +17,7 @@ Key facts this module encodes about the vault:
     A single REQUIRED_FIELDS set wrongly fails every clipping.
 
 Project-specific values are never hardcoded here — they come from
-`aiOS/aios.config.json`. An unconfigured vault runs on the defaults below.
+`aiOS/aios.config.toml`. An unconfigured vault runs on the defaults below.
 
 Where the vault is, and what its config says, is a `Vault`: built once by the entry
 script (`Vault.default()`) and passed to whatever needs it, so a test builds one over
@@ -470,7 +470,7 @@ class Vault:
 
     @classmethod
     def default(cls) -> Vault:
-        """This repo's vault, configured by aiOS/aios.config.json over DEFAULT_CONFIG."""
+        """This repo's vault, configured by aiOS/aios.config.toml over DEFAULT_CONFIG."""
         return cls(Config.load(defaults=DEFAULT_CONFIG))
 
     @property

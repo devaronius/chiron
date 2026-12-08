@@ -5,7 +5,7 @@ description: Validate and place a new note before it enters the vault — frontm
 
 # Research Capture
 
-> **Paths.** `aiOS/` sits at the **repo root**, so a command below runs from there. The notes sit in the **vault** — that same root, or the directory named by `vaultDir` in `aiOS/aios.config.json` (`docs/` by default); a path like `vault/…` is relative to it. The scripts resolve their own locations, so any working directory works.
+> **Paths.** `aiOS/` sits at the **repo root**, so a command below runs from there. The notes sit in the **vault** — that same root, or the directory named by `vaultDir` in `aiOS/aios.config.toml` (`docs/` by default); a path like `vault/…` is relative to it. The scripts resolve their own locations, so any working directory works.
 
 Get a new note into the vault correctly the first time: valid frontmatter, links that resolve, a unique basename, and the right folder.
 
@@ -33,7 +33,7 @@ Matches basename, first heading and `aliases:` across the vault. The vault's rul
 python3 aiOS/tools/vault/research-capture.py suggest "the order response gained a required deliveryWindow field"
 ```
 
-Scores the vault's taxonomy and prints the ranked folders. The vocabulary is the `TAXONOMY` table in `aios/vault/research_capture.py`, extended (never replaced) by the project's own terms in `captureKeywords` in `aios.config.json`; the human version is the [vault-map](../../../aiOS/maps/vault-map.md)'s *Which atlas folder does this go in?*
+Scores the vault's taxonomy and prints the ranked folders. The vocabulary is the `TAXONOMY` table in `aios/vault/research_capture.py`, extended (never replaced) by the project's own terms in `captureKeywords` in `aios.config.toml`; the human version is the [vault-map](../../../aiOS/maps/vault-map.md)'s *Which atlas folder does this go in?*
 
 Treat the score as a hint. If content spans two folders, that usually means it should be **two single-purpose notes** — `wiki-sync` mines by heading, so a mixed note compiles badly.
 

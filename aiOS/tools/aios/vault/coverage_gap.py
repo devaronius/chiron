@@ -5,7 +5,7 @@ Two independent gap classes, deliberately kept separate because they fail for
 different reasons and are fixed by different work:
 
   CODE-ANCHORED — the vault drifting behind the repo. Every check here is driven by
-  the `code` block in aios.config.json and is skipped when the key it needs is unset,
+  the `code` block in aios.config.toml and is skipped when the key it needs is unset,
   so a vault over a repo this does not describe reports nothing rather than nonsense.
     * every package in <packageDir>/ and app in <appDir>/ should have an entity note
     * an entity note matching `packagePattern` whose package is gone is a STALE note
@@ -20,7 +20,7 @@ different reasons and are fixed by different work:
       `calendar.cadence`. A project that keeps day notes as optional scratch, or has
       retired the briefing, drops that kind from the list: a missing note it never
       meant to write is not a gap.
-    A day inside a declared absence (`calendar.absences` in aios.config.json) is not
+    A day inside a declared absence (`calendar.absences` in aios.config.toml) is not
     a working day and is not reported — nobody was there to keep the record. The
     ranges and the day counts they removed are printed with the report, so the check
     can be seen to have been narrowed rather than quietly weakened.
@@ -51,7 +51,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from aios.vault.vault_lib import DEFAULT_CONFIG, Vault, today
@@ -60,7 +60,7 @@ from aios.vault.vault_lib import DEFAULT_CONFIG, Vault, today
 def code_layout(vault: Vault) -> dict:
     """The project-shaped values of `vault`'s `code` config.
 
-    Project-shaped values come from aios.config.json rather than being repeated here.
+    Project-shaped values come from aios.config.toml rather than being repeated here.
     They were declared there and duplicated as literals in this file, so the config was
     dead and the literals were the truth — a config that cannot change behaviour is worse
     than no config, because it reads as though it can.
@@ -282,14 +282,16 @@ def absences(vault: Vault) -> list[tuple[date, date, str]]:
     not take the whole coverage check offline, and a dropped range simply shows up
     as the gaps it would have hidden.
     """
+    def day(value) -> date:
+        # TOML writes a bare `2026-12-24` as a date; a quoted one, or JSON, as a string.
+        if isinstance(value, date) and not isinstance(value, datetime):
+            return value
+        return date.fromisoformat(value)
+
     out = []
     for e in calendar_config(vault).get("absences") or []:
         try:
-            out.append((
-                date.fromisoformat(e["from"]),
-                date.fromisoformat(e["to"]),
-                str(e.get("why", "")).strip(),
-            ))
+            out.append((day(e["from"]), day(e["to"]), str(e.get("why", "")).strip()))
         except (KeyError, TypeError, ValueError, AttributeError):
             continue
     return out
@@ -309,7 +311,7 @@ def working_days(start: date, end: date, away: list[tuple[date, date, str]]) -> 
     """Mon–Fri between the bounds, minus any day inside a declared absence.
 
     A day nobody worked is not a hole in the record. The absence has to be declared
-    in `aios.config.json` — the check is never silently narrowed, and `format_report`
+    in `aios.config.toml` — the check is never silently narrowed, and `format_report`
     says how many days each range removed.
     """
     return [d for d in working_days_raw(start, end)
@@ -400,7 +402,7 @@ def absence_lines(vault: Vault) -> list[str]:
     away = absences(vault)
     if not away:
         return []
-    out = ["Calendar absences honoured (declared in aios.config.json):"]
+    out = ["Calendar absences honoured (declared in aios.config.toml):"]
     for a, b, why in away:
         days = len(working_days_raw(a, b))
         out.append(f"  {a} → {b} — {days} working day(s) skipped"

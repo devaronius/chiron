@@ -33,7 +33,9 @@ POSTED = ('critical', 'high', 'medium', 'low')  # notes fold into the summary
 SECTIONS = (('failure', 'What happens'), ('evidence', 'Evidence'), ('why', 'Why'),
             ('impact', 'Impact'), ('fix', 'Fix'))
 
-AC_HEADING = re.compile(r'^(#{2,3})\s+Acceptance(?:\s+criteria)?\s*$', re.IGNORECASE)
+# The headings a ticket's criteria sit under. A project that writes them under another
+# (`## Done when`) names its own in `agents.inspector.acHeadings`.
+AC_HEADINGS = ('Acceptance', 'Acceptance criteria')
 HEADING = re.compile(r'^(#{1,6})\s+(.*?)\s*$')
 ITEM = re.compile(r'^\s*(?:[-*]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.+?)\s*$')
 COMMENT = re.compile(r'<!--.*?-->', re.DOTALL)
@@ -297,17 +299,24 @@ def release_gate(base: str, head: str, targets=(), sources=()) -> str | None:
     return None
 
 
-def acceptance_criteria(body: str) -> list[str] | None:
-    """The top-level items under a ticket's Acceptance heading, or None when it has none.
+def ac_heading(headings=AC_HEADINGS) -> re.Pattern:
+    """A level-2 or -3 heading whose text is one of `headings`, case and spacing aside."""
+    names = '|'.join(r'\s+'.join(map(re.escape, h.split())) for h in headings)
+    return re.compile(rf'^(#{{2,3}})\s+(?:{names})\s*$', re.IGNORECASE)
 
+
+def acceptance_criteria(body: str, headings=AC_HEADINGS) -> list[str] | None:
+    """The top-level items under a ticket's criteria heading, or None when it has none.
+
+    The heading is one of `headings` — by default `Acceptance` or `Acceptance criteria`.
     The section runs to the next heading of the same or a higher level. `-`, `*` and
     numbered (`1.`, `1)`) items all count, and a line wrapped onto the next one stays
     part of its item. A ticked box is returned like any other: it is the author's
     claim, not a verdict.
     """
-    lines = (body or '').splitlines()
+    pattern, lines = ac_heading(headings), (body or '').splitlines()
     for i, line in enumerate(lines):
-        found = AC_HEADING.match(line.strip())
+        found = pattern.match(line.strip())
         if not found:
             continue
         level, items, indent, open_item = len(found.group(1)), [], None, False

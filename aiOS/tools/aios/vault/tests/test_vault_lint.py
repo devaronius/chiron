@@ -123,9 +123,9 @@ class TestAgentLaneAgainstTheRealSelection(unittest.TestCase):
         for name in ('queue-select.py', 'deny-filter.py'):
             (local / name).write_text((self.LOCAL / name).read_text(encoding='utf-8'),
                                       encoding='utf-8')
-        (aios / 'aios.config.json').write_text(
-            '{"agentQueue": {"deny": [".claude/**"], "denyActions": ["fastlane"],'
-            ' "maxCodeItemsPerRun": 2}}', encoding='utf-8')
+        (aios / 'aios.config.toml').write_text(
+            '[agentQueue]\ndeny = [".claude/**"]\ndenyActions = ["fastlane"]\n'
+            'maxCodeItemsPerRun = 2\n', encoding='utf-8')
         lane = {'today': '2026-11-20', 'lane': 'agent', 'items': items}
         (aios / 'tools' / 'vault' / 'open-items.py').write_text(
             f'import json; print(json.dumps({lane!r}))', encoding='utf-8')

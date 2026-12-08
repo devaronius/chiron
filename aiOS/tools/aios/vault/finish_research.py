@@ -12,7 +12,7 @@ the branch in its own worktree, and CI stays strict:
   publish BRANCH DIR        refuse unless vault-lint and wiki-sync pass at DIR, then
                             commit the vault and push it to the branch as a fast-forward
 
-The base branch is `origin/<baseBranch>` (aios.config.json). Between `prepare` and
+The base branch is `origin/<baseBranch>` (aios.config.toml). Between `prepare` and
 `publish` the librarian compiles the wiki entry by hand, per the wiki skill
 (`wikiSkillName`). In that worktree every drift comes from the branch or from a base
 already baselined, so its all-or-nothing `--update` cannot hide anything else.
