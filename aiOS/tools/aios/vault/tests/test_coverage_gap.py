@@ -3,7 +3,7 @@
 The first two exist because of the same failure. `kanban-sync.py` reconciled a board
 this repo never had, from three call sites, for months — nothing flagged it, because a
 check that finds no input reports success. The audit that followed found the same shape
-in this script: aios.config.json declared `apiClassMarker`, `sourceExt` and friends
+in this script: aios.config.toml declared `apiClassMarker`, `sourceExt` and friends
 while the script carried its own hardcoded copies, so the config was dead and could not
 have changed anything.
 
@@ -22,13 +22,13 @@ from datetime import date
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
 
-from aios.core.config import CONFIG_PATH, REPO_ROOT  # noqa: E402
+from aios.core.config import CONFIG_PATH, REPO_ROOT, Config  # noqa: E402
 from aios.vault import coverage_gap as cg  # noqa: E402
 from aios.vault.vault_lib import DEFAULT_CONFIG, Vault  # noqa: E402
 
 #: chiron's own source tree, which carries the config only as a seed. Marked by the
 #: installer, which is never itself installed — a vault running on defaults, with no
-#: aios.config.json, is still a vault and still runs these checks.
+#: aios.config.toml, is still a vault and still runs these checks.
 SOURCE_TREE = (REPO_ROOT / 'tools' / 'chiron-install.py').is_file()
 
 #: Each `code` key and how to read its value off the code layout. A key a config carries
@@ -97,9 +97,9 @@ class TestThisVaultsConfigIsLive(unittest.TestCase):
 
     def setUp(self):
         if SOURCE_TREE:
-            self.skipTest("chiron's source tree carries aios.config.json only as a seed; "
+            self.skipTest("chiron's source tree carries aios.config.toml only as a seed; "
                           'tools/selftest.sh runs this inside an installed vault')
-        self.code = (json.loads(CONFIG_PATH.read_text(encoding='utf-8')).get('code') or {}
+        self.code = (Config.load(CONFIG_PATH).get('code') or {}
                      if CONFIG_PATH.is_file() else {})
         self.layout = cg.code_layout(Vault.default())
 

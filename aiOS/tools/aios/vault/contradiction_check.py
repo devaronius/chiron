@@ -37,7 +37,7 @@ Usage:
 
 The last form is for a PR gate: the stale detector over only the vault and compiled wiki
 notes the PR changes, so it starts green over the backlog the nightly sweep owes. REF
-defaults to the configured base (`origin/<baseBranch>` from aios.config.json). The
+defaults to the configured base (`origin/<baseBranch>` from aios.config.toml). The
 nightly run reads the vault only: the wiki's backlog would open it red.
 
 Exit codes:
@@ -82,7 +82,7 @@ PLACEHOLDER_ITEM_RE = re.compile(r"^<.*>$|^\s*$")
 
 # Backticked tokens that are language/framework vocabulary, never wire fields. The
 # framework set covers what any JSON-over-HTTP project sees; add language-specific
-# vocabulary via `codeVocabulary` in aios.config.json rather than editing this file;
+# vocabulary via `codeVocabulary` in aios.config.toml rather than editing this file;
 # `find_contract_conflicts` adds the vault's to this set.
 NON_FIELD_TOKENS = {
     "json", "int", "string", "bool", "double", "float", "null", "true", "false",
@@ -101,7 +101,7 @@ NEGATION_WINDOW = 200
 # A note may call a member the client's own name for something, not the wire's — in a
 # different paragraph from the one listing it, so the window above misses it. The marker
 # must share a clause with the member, so one mention clears only the member it names.
-# A project adds its client language's phrase (`clientOnlyMarkers` in aios.config.json).
+# A project adds its client language's phrase (`clientOnlyMarkers` in aios.config.toml).
 CLIENT_ONLY_MARKERS = ("client-only", "client only", "client-side", "client name")
 
 # A word in more than this share of notes (and in more than GENERIC_MIN_NOTES notes, so a

@@ -5,7 +5,7 @@ description: Lint the vault for structural health — broken links, orphans, emp
 
 # Vault Health Check & Lint
 
-> **Paths.** `aiOS/` sits at the **repo root**, so a command below runs from there. The notes sit in the **vault** — that same root, or the directory named by `vaultDir` in `aiOS/aios.config.json` (`docs/` by default); a path like `vault/…` is relative to it. The scripts resolve their own locations, so any working directory works.
+> **Paths.** `aiOS/` sits at the **repo root**, so a command below runs from there. The notes sit in the **vault** — that same root, or the directory named by `vaultDir` in `aiOS/aios.config.toml` (`docs/` by default); a path like `vault/…` is relative to it. The scripts resolve their own locations, so any working directory works.
 
 Structural lint over `vault/`, then an analytical pass over the results. The script finds *structure* problems; the grilling layer judges whether the vault is actually useful.
 

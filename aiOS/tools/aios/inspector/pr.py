@@ -7,7 +7,7 @@ votes and none that moves a ticket**, because approving a PR and signing it off 
 human's to keep. `sync` is the only verb that writes, and it posts nothing the grader
 refuses.
 
-The tracker is `agents.inspector.tracker` in aios.config.json — `github` (through `gh`)
+The tracker is `agents.inspector.tracker` in aios.config.toml — `github` (through `gh`)
 or `ado` (Azure DevOps, configured under `ado`). Every adapter ships; the config picks
 one, so `agents.inspector.scripts` always names this file whatever the tracker.
 
@@ -28,18 +28,18 @@ import pathlib
 import subprocess
 import sys
 
-from aios.core.config import CONFIG_PATH
+from aios.core.config import Config
 from aios.inspector import grading
 from aios.inspector.client import core
 from aios.inspector.client.ado import Ado
 from aios.inspector.client.github import GitHub
 
-CONFIG = CONFIG_PATH
 ADAPTERS = {'github': GitHub, 'ado': Ado}
 
 
-def load_config(path: pathlib.Path = CONFIG) -> dict:
-    return json.loads(path.read_text(encoding='utf-8'))
+def load_config(path: pathlib.Path | None = None) -> dict:
+    """The config, strictly: a PR client with no readable config has no tracker."""
+    return dict(Config.load(path))
 
 
 def settings(config: dict) -> dict:
@@ -61,7 +61,7 @@ def ac_headings(config: dict) -> tuple[str, ...]:
     if not (isinstance(names, list)
             and all(isinstance(n, str) and n.strip() for n in names)):
         raise core.InspectorError(
-            f'agents.inspector.acHeadings in aios.config.json must be a list of heading '
+            f'agents.inspector.acHeadings in aios.config.toml must be a list of heading '
             f'texts, such as ["Done when"]; it is {json.dumps(names)}')
     return tuple(names)
 
@@ -70,7 +70,7 @@ def adapter_from_config(config: dict):
     tracker = settings(config).get('tracker')
     if tracker not in ADAPTERS:
         raise core.InspectorError(
-            f'no adapter for {tracker!r} — set agents.inspector.tracker in aios.config.json '
+            f'no adapter for {tracker!r} — set agents.inspector.tracker in aios.config.toml '
             f'to one of {sorted(ADAPTERS)}')
     return ADAPTERS[tracker](config)
 
@@ -231,7 +231,7 @@ def main(argv: list[str] | None = None, client=None, config: dict | None = None)
         else:
             out = {'show': cmd_show, 'tree': cmd_tree, 'body': cmd_body,
                    'policy': cmd_policy, 'sync': cmd_sync}[args.cmd](client, config, args)
-    except (core.InspectorError, grading.InspectorError, OSError, json.JSONDecodeError,
+    except (core.InspectorError, grading.InspectorError, OSError, ValueError,
             subprocess.CalledProcessError) as e:
         print(f'✗ {e}', file=sys.stderr)
         return 1

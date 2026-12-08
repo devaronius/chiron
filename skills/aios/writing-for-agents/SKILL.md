@@ -34,7 +34,7 @@ One row per thing you might be holding. The vault-map's *Which atlas folder* is 
 Two edges this table settles:
 
 - **A skill says what to do; a note says why things are so.** A skill that explains is a note in the wrong container; a note that instructs is a skill in the wrong one. A skill points at its design record in one line and stops.
-- **Prefer a user-only skill to a command.** A human-triggered recipe is a user-only skill. A project that has retired `.claude/commands/` says so with `agentDocs.commandsRetired` in `aiOS/aios.config.json`, and `vault-report` then flags any file left there.
+- **Prefer a user-only skill to a command.** A human-triggered recipe is a user-only skill. A project that has retired `.claude/commands/` says so with `agentDocs.commandsRetired` in `aiOS/aios.config.toml`, and `vault-report` then flags any file left there.
 
 ## Context pointers
 
@@ -107,7 +107,7 @@ The words this skill defines are this repo's from here on, in prompts, maps and 
 ## Pruning
 
 - Keep each meaning in a **single source of truth**: one authoritative place, so changing the behaviour is a one-place edit. **Duplication** (the same meaning in more than one place) costs maintenance and tokens, and inflates a meaning's prominence on the ladder past its real rank. (The accidental inverse of a leading word, which repeats a token on purpose, never the meaning.)
-- The **environment** is a source of truth too (the build tool's scripts, `aios.config.json`, the directory layout, `--help` output), and a document that restates it is a **cache**: a copy of a lookup, earning its load only when the lookup is expensive. Cache what the agent cannot find by looking: the unwritten convention, the reason behind a choice, the gotcha no config confesses. Leave the one-file, one-command lookups to the environment, where they cannot go stale.
+- The **environment** is a source of truth too (the build tool's scripts, `aios.config.toml`, the directory layout, `--help` output), and a document that restates it is a **cache**: a copy of a lookup, earning its load only when the lookup is expensive. Cache what the agent cannot find by looking: the unwritten convention, the reason behind a choice, the gotcha no config confesses. Leave the one-file, one-command lookups to the environment, where they cannot go stale.
 - Check every line for **relevance**: does it still bear on what the document does? A line loses relevance by never bearing on the task (mere exposition, or a branch that should be disclosed) or by going stale as the behaviour or world it describes changes. Shorter documents are easier to keep relevant. Without a pruning discipline the default fate is **sediment**: stale layers that settle because adding feels safe and removing feels risky, until you must core down through them to find what is still live.
 - Hunt **no-ops** sentence by sentence: an instruction the model already obeys by default pays load to say nothing. The test (does it change behaviour versus the default?) is model-relative, not reader-relative: two people disagreeing about a no-op disagree about the default, and settle it by running the document, not by debate. When a sentence fails, delete the whole sentence rather than trim words from it. The test also grades leading words: a word too weak to beat the default (_be thorough_ when the agent is already thorough-ish) is a no-op, and the fix is a stronger word (_relentless_), not a different technique.
 

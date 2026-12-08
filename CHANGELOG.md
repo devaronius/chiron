@@ -79,6 +79,24 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Changed
 
+- **The config is TOML: `aiOS/aios.config.toml`** (#46). It was `aios.config.json`, which
+  cannot carry a comment, so what each key meant lived only in the README. The seed now
+  says, beside each key, what it does. The standard library reads TOML (`tomllib`), so
+  chiron still needs no package, and the inspector's severity rules were TOML already.
+  **An upgrade converts the JSON config in place** (new plan section **CONVERT**): every
+  value carried over, read back and compared, and only then the JSON deleted. It is never
+  seeded afresh beside the JSON, which the tools would have read in its place, putting
+  every value back to the default. A value TOML cannot hold, a `null`, stops the
+  conversion and names the key (**UNCONVERTED**); nothing is written and every reader,
+  the scope hooks included, falls back to the JSON until the key is fixed. A converted
+  config is recorded in the manifest and is not REVIEW until it is edited. The CONFIG
+  listing and the tracker hint now give TOML (`key = value` under its `[table]`).
+- **chiron needs Python 3.11 or newer**, and says so. The installer checks before the
+  import that needs it and exits 2 naming the interpreter it was given, rather than
+  stopping on `ModuleNotFoundError: No module named 'tomllib'`, which is what macOS's
+  `/usr/bin/python3` (3.9) met. 3.11 was already needed in practice (the installer and the
+  inspector's grader import `tomllib`); it is now said in the README and the skill. 3.10
+  and older are end-of-life.
 - **The open-items ledger is `open-items.local.md`, gitignored**, without the Dataview
   block; the hand-written `open-items.md` holds the live view (seeded with #27). A new seed
   adds `open-items.local.md` to the vault's `.gitignore` — merged by line into one that
@@ -264,6 +282,18 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Upgrading to 4.0.0 — known, not addressed
 
+- **A script of your own that reads `aios.config.json` stops finding it** once the upgrade
+  converts the config: a `local/` script, a project `queue-select.py` (which `vault-lint`
+  hands the config's path, now the TOML one), CI, or `jq` in a hook. Read the TOML with
+  `tomllib`, or use `vault_lib.CONFIG`, which reads whichever file the vault has.
+  `vault_lib.CONFIG_PATH` now names the TOML file.
+- **Your seeded docs still say `aios.config.json`.** The maps and the vault's `CLAUDE.md`
+  are yours, so the upgrade does not rewrite them; they come up as REVIEW with the rest of
+  this release's seed changes. The shipped doc-path test accepts the old name meanwhile.
+- **Every vault tool now needs Python 3.11**, not only the installer and the inspector:
+  they share the config loader. Under an older `python3`, the SessionStart lane hook says
+  nothing (it never blocks a session), and the scope hooks read the config as empty, which
+  narrows the agents to their fixed allowances rather than widening them.
 - **Seeds are never overwritten, and most of #27 is in seeds.** These arrive as REVIEW and
   need a hand merge: `.claude/agents/{inspector,librarian,researcher}.md`,
   `aiOS/maps/{skill,vault}-map.md`, the vault's `CLAUDE.md`, `open_item.md` and the wiki's

@@ -40,7 +40,7 @@ It is also the only skill here published as a plugin; see
 the installer's three-way diff upgrades them in place for as long as nobody edits them. Edit
 one in a consumer repo and it becomes a permanent CONFLICT: the installer will report it on
 every run and never overwrite it. Project-specific behaviour belongs in
-`aiOS/aios.config.json`, and project-specific scripts in `aiOS/tools/vault/local/`, which
+`aiOS/aios.config.toml`, and project-specific scripts in `aiOS/tools/vault/local/`, which
 the installer never manages.
 
 That is also why these eight are deliberately *not* in the plugin marketplace. A global plugin

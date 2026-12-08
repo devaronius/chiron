@@ -55,7 +55,7 @@ The vault follows the **ACE** framework — Atlas = the mind's landscape, Calend
 	- `personas/` — user **personas**.
 <!-- module:archive -->
 	- `collections/` — **archive collections** (archive module): one note per collection, named `collectie_<name>` or `collection_<name>`, from the [collection template](/aiOS/templates/collection.template.md), with `kind: objects | photos | documents`. It holds what the items are, where the originals are kept, where the files live (a directory at the repo root, **never in the vault**), file naming, digitisation status, where items are used, and a **full transcription** of every item. The transcription is the **master**: a register delivered by someone else (a spreadsheet) is an *input*, compared with `python3 aiOS/tools/vault/register-import.py diff <xlsx> <note>` and merged row by row with `apply --rows`, never overwritten wholesale. A long document gets its own transcription note in a subfolder named after the collection.
-	- `people/` — **person notes** (archive module): one per person named in any source, basename `lastname_firstname` (name particles at the end), every spelling seen in `aliases:`, from the [person template](/aiOS/templates/person.template.md). **Organisation facts only**, each with a source; **never** birth dates, addresses, health or contact details. When it is unsure whether two names are one person, keep two notes and put the doubt in each note's open-questions callout. Facts copied from a master list (kings, board) must agree with it. **Enforced** by `python3 aiOS/tools/vault/archive-lint.py` (master lists configured under `archive.masterLists` in `aiOS/aios.config.json`).
+	- `people/` — **person notes** (archive module): one per person named in any source, basename `lastname_firstname` (name particles at the end), every spelling seen in `aliases:`, from the [person template](/aiOS/templates/person.template.md). **Organisation facts only**, each with a source; **never** birth dates, addresses, health or contact details. When it is unsure whether two names are one person, keep two notes and put the doubt in each note's open-questions callout. Facts copied from a master list (kings, board) must agree with it. **Enforced** by `python3 aiOS/tools/vault/archive-lint.py` (master lists configured under `archive.masterLists` in `aiOS/aios.config.toml`).
 
 > **Archive rule: the vault is the source of truth.** For archive material, files and registers are evidence and deliveries, and publications follow the vault. When sources disagree, the **object beats the register, and the register beats the publication**; the vault records the resolved reading and keeps open differences in the note's open-questions callout. A dated processing note in `calendar/research/` stays as the record of a delivery; its durable facts move into the collection notes.
 <!-- /module:archive -->
@@ -83,7 +83,7 @@ The vault follows the **ACE** framework — Atlas = the mind's landscape, Calend
 <!-- /module:archive -->
 | Our own build work, with its journey and reversals | `efforts/works/` |
 
-> **Optional: code-anchored folders.** A vault sitting beside code can add folders whose shape is dictated by the repo rather than chosen — one note per package, per app, or per feature directory, with the note's basename matching the directory's. That 1:1 is what lets `coverage-gap.py` check coverage mechanically. Add them here when you introduce them, and record the directories under `code` in `aiOS/aios.config.json`.
+> **Optional: code-anchored folders.** A vault sitting beside code can add folders whose shape is dictated by the repo rather than chosen — one note per package, per app, or per feature directory, with the note's basename matching the directory's. That 1:1 is what lets `coverage-gap.py` check coverage mechanically. Add them here when you introduce them, and record the directories under `code` in `aiOS/aios.config.toml`.
 
 The overlap to watch is **two folders describing the same subject through different lenses**. Each must stay in its lane; a note that starts restating another lens belongs in that other note instead. The failure mode is not duplication but divergence — the copy drifts, the vault ends up asserting two different things about one subject, and the copy is usually the one that is wrong.
 
@@ -93,7 +93,7 @@ When a `works/` note reaches `status: shipped`, its knowledge is in the wrong pl
 
 **Never delete the file; shrink it to a stub.** An effort note is cited as a wiki source, sometimes the only one, so deleting it orphans the compiled note and breaks every link. But the full journey is too expensive to keep reading — soon after shipping, most of it has drifted from the code or is more detail than anyone needs. The durable knowledge moves to atlas; the note becomes a stub that keeps its links resolving, and the full text stays one `git show` away.
 
-**When:** set `shipped: <date>` as `status:` becomes `shipped`. The note stays whole for the number of workdays in `efforts.stubAfterWorkdays` (`aios.config.json`, 14 by default) — long enough to cover the rest of its sprint and the next. After that `vault-lint` reports `[INFO] RETIRE` and the librarian lists it. **The stub is written in a session with a human present, never unattended.**
+**When:** set `shipped: <date>` as `status:` becomes `shipped`. The note stays whole for the number of workdays in `efforts.stubAfterWorkdays` (`aios.config.toml`, 14 by default) — long enough to cover the rest of its sprint and the next. After that `vault-lint` reports `[INFO] RETIRE` and the librarian lists it. **The stub is written in a session with a human present, never unattended.**
 
 Five steps, in order:
 
@@ -163,12 +163,13 @@ Run `python3 aiOS/tools/vault/vault-lint.py` after adding notes — it reports b
 
 `coverage-gap.py` wants a note of each kind listed in `calendar.cadence` (`days`, `briefings`) for every Mon–Fri since the first one exists; a kind left out of the list is scratch and never reported. Across a holiday that is dozens of gaps for days nobody worked, and both instinctive answers are wrong: writing empty notes to satisfy a checker, or learning to scroll past the section — which is how a real gap gets missed.
 
-Declare the absence instead, in `aios.config.json` → `calendar.absences`:
+Declare the absence instead, in `aios.config.toml` → `calendar.absences`:
 
-```json
-"calendar": { "absences": [
-  { "from": "2026-08-22", "to": "2026-09-14", "why": "on leave — see the handover note" }
-] }
+```toml
+[calendar]
+absences = [
+  { from = "2026-08-22", to = "2026-09-14", why = "on leave — see the handover note" },
+]
 ```
 
 Both ends inclusive; `why` is required by convention, not by the parser. Every run prints each range and the days it removed — a checker that silently reports less is worse than one that reports too much. A malformed entry is dropped, so a typo surfaces as the gaps it failed to hide.

@@ -2,7 +2,7 @@
 
 Skills for working in a repo that runs the aiOS: planning an effort through its open items,
 writing the documents an agent reads, and drawing architecture into a vault note. Each one
-assumes the installed layout — `aiOS/tools/`, the vault, `aios.config.json` — so none of
+assumes the installed layout — `aiOS/tools/`, the vault, `aios.config.toml` — so none of
 them is published as a plugin.
 
 Like every category, this folder is chiron's filing only: a skill here installs flat, as

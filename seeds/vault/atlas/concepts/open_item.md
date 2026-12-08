@@ -7,7 +7,7 @@ created: {{date}}
 updated: {{date}}
 sources:
   - aiOS/tools/aios/vault/open_items/ — items, claims, flow, dispatch, ledger
-  - aiOS/aios.config.json — assignees.self, assignees.people, baseBranch
+  - aiOS/aios.config.toml — assignees.self, assignees.people, baseBranch
   - .claude/hooks/open-items-lane.py
 aliases: ["Open Item", "open items", "open-item", "action item", "carried backlog", "standing backlog", "lane", "assignee", "claim", "frontier"]
 ---
@@ -90,7 +90,7 @@ An unattributed closure is indistinguishable from an inferred one: the next read
 
   **Values.** `agent` is a reserved literal. **Any other name is a real person** — free text, so a wait on a named colleague stops living in prose. Absent means **unrouted**, its own lane: absence is *never* read as `agent`, because an agent must never infer it may start work nobody delegated.
 
-  **Whose lane is *yours* follows the person at the keyboard.** `open-items.py --lane` takes their git email and looks it up in `assignees.people` in `aios.config.json` (`{"<email>": "<handle>"}`); a person who is not mapped sees only the unrouted items. A vault that maps nobody is one person's, and *yours* is the owner's — `assignees.self`. The ledger table is always computed as the owner, so it reads the same whoever regenerates it.
+  **Whose lane is *yours* follows the person at the keyboard.** `open-items.py --lane` takes their git email and looks it up in `assignees.people` in `aios.config.toml` (`"<email>" = "<handle>"` under `[assignees.people]`); a person who is not mapped sees only the unrouted items. A vault that maps nobody is one person's, and *yours* is the owner's — `assignees.self`. The ledger table is always computed as the owner, so it reads the same whoever regenerates it.
 
   | condition | lane | behaviour |
   |---|---|---|
@@ -126,4 +126,4 @@ An unattributed closure is indistinguishable from an inferred one: the next read
 - **Alternatives:** a committed table with the volatile columns stripped (rejected — rows are due-sorted, so two PRs raising items near the same date still collide); a merge driver (rejected — not every host runs one); stdout only (rejected — loses the clickable owner column); no table (rejected — Dataview does not deduplicate a mirrored item and has no age or assignee column).
 - **Consequences:** an item's change is read in its owning note's diff, never in a ledger diff. A runbook or check that greps or commits the table reads `open-items.local.md` after a fresh run instead.
 
-**Sources:** `aiOS/tools/aios/vault/open_items/`, `aiOS/aios.config.json`, `.claude/hooks/open-items-lane.py`, `aiOS/templates/day-note.template.md`.
+**Sources:** `aiOS/tools/aios/vault/open_items/`, `aiOS/aios.config.toml`, `.claude/hooks/open-items-lane.py`, `aiOS/templates/day-note.template.md`.

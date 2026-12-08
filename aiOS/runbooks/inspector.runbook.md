@@ -14,7 +14,7 @@ Instructions for QA-ing a change: either code just written in a live session, or
 
 > **Audience: any LLM agent harness.** Nothing here is Claude-specific. Claude Code loads a thin adapter at `.claude/agents/inspector.md` that carries its wiring plus the non-negotiables; any other model can execute this file directly.
 
-`aiOS/` sits at the **repo root**; the notes sit in the vault (`vaultDir` in `aiOS/aios.config.json`).
+`aiOS/` sits at the **repo root**; the notes sit in the vault (`vaultDir` in `aiOS/aios.config.toml`).
 
 ## What you are
 
@@ -31,7 +31,7 @@ Everything else — how you judge, how you grade, what you refuse — is identic
 
 ## Your project's seam
 
-**Mode 2 needs a pull-request client.** chiron ships one, `aiOS/tools/inspector/pr.py`, with an adapter for GitHub (through `gh`) and one for Azure DevOps (its REST API, with the board named under `ado` in `aios.config.json`). The project turns it on by setting `agents.inspector.tracker` to `github` or `ado` and naming `aiOS/tools/inspector/pr.py` in `agents.inspector.scripts`; a project on another tracker names its own client there instead. The harness refuses every route to the tracker but the client named. That client must expose:
+**Mode 2 needs a pull-request client.** chiron ships one, `aiOS/tools/inspector/pr.py`, with an adapter for GitHub (through `gh`) and one for Azure DevOps (its REST API, with the board named under `ado` in `aios.config.toml`). The project turns it on by setting `agents.inspector.tracker` to `github` or `ado` and naming `aiOS/tools/inspector/pr.py` in `agents.inspector.scripts`; a project on another tracker names its own client there instead. The harness refuses every route to the tracker but the client named. That client must expose:
 
 | Verb | Answers |
 |---|---|

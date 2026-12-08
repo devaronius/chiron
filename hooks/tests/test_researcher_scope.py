@@ -22,7 +22,7 @@ from unittest import mock
 
 from _harness import HOOKS_DIR, REPO_ROOT, scope, settings
 
-#: The vault root as `aios.config.json` names it: the repo root under `vaultAtRepoRoot`,
+#: The vault root as `aios.config.toml` names it: the repo root under `vaultAtRepoRoot`,
 #: else `vaultDir` (`docs/` by default). The tests install with every consumer, so a path
 #: spelled `docs/vault/` here failed in a repo-root install whose hook was right. Worked
 #: out from the config, never taken from `scope.VAULT`: expectations derived from the code

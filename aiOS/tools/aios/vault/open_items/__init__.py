@@ -8,7 +8,7 @@ line carrying Dataview inline fields, e.g.:
 
 `assignee::` is *who must act next*, and the only thing that routes an item to a lane
 (see the concept note): `agent`, a person's handle, or absent. The `mine` lane is the
-person at the keyboard's: their git email, looked up in aios.config.json
+person at the keyboard's: their git email, looked up in aios.config.toml
 `assignees.people` — or, in a vault that maps nobody there, the owner's
 (`assignees.self`). A blocked item goes to its assignee, or to the owner when no person
 holds it, because unblocking is a human act.

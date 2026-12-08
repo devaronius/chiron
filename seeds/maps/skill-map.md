@@ -81,7 +81,7 @@ behaviour lives in a vendor-neutral runbook under `/aiOS/runbooks/`; the file in
 | QA a change — session code against the ask, or a pull request against its acceptance criteria | **inspector** | [inspector](/aiOS/runbooks/inspector.runbook.md) |
 
 **The researcher and the inspector need a project seam before they are fully useful.** Both
-reach a tracker only through a client named in `aiOS/aios.config.json` → `agents.*.scripts`,
+reach a tracker only through a client named in `aiOS/aios.config.toml` → `agents.*.scripts`,
 and the harness refuses every other route. With none configured, the researcher still
 researches and writes its note (you supply the publish command), and the inspector still
 reviews session code — it is only *pull-request* mode that is unavailable, and it says so
@@ -123,10 +123,10 @@ It renders markdown → HTML → headless Chrome, so Obsidian is never involved,
 
 | Script | Owner skill | Notes |
 |---|---|---|
-| `vault_lib.py` | *(shared library)* | Not a CLI. Common frontmatter parsing, wikilink resolution across the whole vault, open-item parsing, git helpers, spec extraction, and the `aios.config.json` loader. Import it rather than re-implementing. |
+| `vault_lib.py` | *(shared library)* | Not a CLI. Common frontmatter parsing, wikilink resolution across the whole vault, open-item parsing, git helpers, spec extraction, and the `aios.config.toml` loader. Import it rather than re-implementing. |
 | `vault-lint.py` | vault-health | |
 | `contradiction-check.py` | vault-contradiction-check | |
-| `coverage-gap.py` | vault-coverage-gap | Code-anchored checks need the `code` block in `aios.config.json`; each is skipped when its key is unset. |
+| `coverage-gap.py` | vault-coverage-gap | Code-anchored checks need the `code` block in `aios.config.toml`; each is skipped when its key is unset. |
 | `note-review.py` | vault-note-review | Takes a single path. |
 | `research-capture.py` | vault-research-capture | **Subcommands**, not flags: `check <path>` / `suggest "<text>"` / `exists "<term>"`. |
 | `wiki-sync.py` | vault-wiki-sync | Lives in the `tools/wiki/` group. Sole writer of `wiki/`. `--update` is all-or-nothing; see the skill. |
@@ -134,7 +134,7 @@ It renders markdown → HTML → headless Chrome, so Obsidian is never involved,
 | `verify-claims.py` | *(any note with measured claims)* | Re-measures what a note claims (`<!--verify: …-->` markers) and fails when a number has moved. |
 | `vault-report.py` | *(librarian agent)* | **Aggregator, not another check.** Rolls the tools above into `vault-report.md` and adds the aiOS invariants (skill-map completeness + its Invoke column, dead absolute paths in `aiOS/`). Section 6 is left for the agent's judgment; every run rewrites the file. Optional tools that aren't installed cost their section, not the report. |
 
-Scripts live in `/aiOS/tools/<group>/` — `vault/` for the vault tools, `wiki/` for the compiler — and `tools/vault/local/` is yours, unmanaged. Project-specific *behaviour* comes from `aiOS/aios.config.json`, never from editing a script, because an edited script forks permanently from upstream bug fixes. Framework **prose** (runbooks, templates, these maps) is a different case: edit it freely. It becomes CONFLICT and is never overwritten; the only cost is upstream updates to that file.
+Scripts live in `/aiOS/tools/<group>/` — `vault/` for the vault tools, `wiki/` for the compiler — and `tools/vault/local/` is yours, unmanaged. Project-specific *behaviour* comes from `aiOS/aios.config.toml`, never from editing a script, because an edited script forks permanently from upstream bug fixes. Framework **prose** (runbooks, templates, these maps) is a different case: edit it freely. It becomes CONFLICT and is never overwritten; the only cost is upstream updates to that file.
 
 Two facts about wikilink resolution that repeatedly cause wrong conclusions:
 

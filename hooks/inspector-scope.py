@@ -92,11 +92,18 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
 def _config() -> dict:
-    """`aios.config.json`, or an empty config if the aiOS is not installed here."""
+    """`aios.config.toml` (or a not-yet-converted `aios.config.json`), or an empty config
+    if the aiOS is not installed here or it cannot be read — which narrows this agent to
+    its fixed allowances, never widens it. The TOML parser is Python 3.11's; on an older
+    interpreter the config reads as empty rather than crashing the hook open."""
+    aios = REPO_ROOT / 'aiOS'
+    toml, legacy = aios / 'aios.config.toml', aios / 'aios.config.json'
     try:
-        return json.loads(
-            (REPO_ROOT / 'aiOS' / 'aios.config.json').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        if not toml.exists() and legacy.exists():
+            return json.loads(legacy.read_text(encoding='utf-8'))
+        import tomllib
+        return tomllib.loads(toml.read_text(encoding='utf-8'))
+    except (OSError, ValueError, RecursionError, ImportError):
         return {}
 
 
@@ -141,7 +148,7 @@ HEAD_REFUSED_OPTIONS = {
 SED_PRINT = re.compile(r'^(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?p$')
 
 #: The toolchain the Inspector runs to turn opinions into facts — `agents.inspector.
-#: buildCommands` in aios.config.json, e.g. ["flutter", "dart", "go", "npm"]. Empty by
+#: buildCommands` in aios.config.toml, e.g. ["flutter", "dart", "go", "npm"]. Empty by
 #: default: a framework cannot know a project's build tool, and guessing one grants a
 #: shell head nobody asked for. With none configured the Inspector can still read the
 #: diff and run the aiOS suites; it reports that it could not run the project's own.
