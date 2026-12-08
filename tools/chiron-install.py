@@ -970,7 +970,8 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
     # every file under it, so the old path is found by walking back through both.
     moves = plan_moves(target, vault_prefix, plan_renames(vault_prefix, migrations))
     incoming_of = origin_resolver(plan_renames(vault_prefix, migrations),
-                                  [(m["old"], m["new"]) for m in moves if not m["blocked"]])
+                                  [(m["old"], m["new"]) for m in moves if not m["blocked"]],
+                                  found=lambda rel: (target / rel).is_file())
     # The manifest is keyed by destination, so a record written under an old path is
     # found the same way — unconditionally, since a file a consumer renamed with --map is
     # not at the old path and its move never runs.
@@ -1221,10 +1222,12 @@ def plan_retires(target: Path, vault_prefix: str, migrations: list[dict],
     return out
 
 
-def migration_moves(vault_prefix: str) -> list[tuple[str, str]]:
-    """Every directory move chiron has ever shipped, as (old, new) target paths."""
+def migration_moves(vault_prefix: str, after: str = "0") -> list[tuple[str, str]]:
+    """Every directory move chiron has shipped since `after`, as (old, new) target paths."""
     return [(old.replace("{vault}/", vault_prefix), new.replace("{vault}/", vault_prefix))
-            for m in read_json(MIGRATIONS_PATH, []) for old, new in m.get("moves", [])]
+            for m in read_json(MIGRATIONS_PATH, [])
+            if semver(m.get("version", "0")) > semver(after)
+            for old, new in m.get("moves", [])]
 
 
 def plan_moves(target: Path, vault_prefix: str,
@@ -1253,13 +1256,22 @@ def plan_moves(target: Path, vault_prefix: str,
     return out
 
 
-def origin_resolver(renames: list[tuple[str, str]], moves: list[tuple[str, str]]):
-    """Map a current path back to where it lived before the given renames and moves."""
+def origin_resolver(renames: list[tuple[str, str]], moves: list[tuple[str, str]],
+                    found=None):
+    """Map a current path back to where it lived before the given renames and moves.
+
+    With `found`, the walk stops at the first earlier path `found` accepts: a file is
+    wherever it stands now, not necessarily where it started. A run that renamed
+    skills/note-review/ into ideaverse-note-review/ and was then refused the move on to
+    vault-note-review/ leaves it in between, and walked to its 1.x origin it would be read
+    as missing — an ADD that overwrites it once the next run's move carries it over."""
     back = {new: old for old, new in renames}
 
     def origin(rel: str) -> str:
         seen = set()
         while rel not in seen:
+            if seen and found and found(rel):
+                return rel
             seen.add(rel)
             if rel in back:
                 rel = back[rel]
@@ -1281,17 +1293,19 @@ def plan_renames(vault_prefix: str, migrations: list[dict]) -> list[tuple[str, s
     moves that directory back to vault-health/: the file ends where it started. Run, the
     rename empties vault-health/ for the move to refill — so a vault-health/ holding
     anything else of the consumer's BLOCKed every 1.x upgrade, and one moved back by hand
-    had its edited SKILL.md looked for at the wrong end of the chain and overwritten.
-    Dropped, the file is never touched; directory moves are not filtered by version, so
-    the move that would undo the rename still runs wherever its old directory exists."""
-    moves = migration_moves(vault_prefix)
+    had its edited SKILL.md overwritten. Dropped, the file is never touched; directory
+    moves are not filtered by version, so the move that would undo the rename still runs
+    wherever its old directory exists. Only a move from a later release undoes a rename:
+    one that came before it is history the rename itself reverses."""
+    def undone(old: str, new: str, after: str) -> bool:
+        return any(new.startswith(m_old + "/") and m_new + new[len(m_old):] == old
+                   for m_old, m_new in migration_moves(vault_prefix, after))
     out = []
     for m in migrations:
         for old, new in m.get("renames", []):
             old, new = (old.replace("{vault}/", vault_prefix),
                         new.replace("{vault}/", vault_prefix))
-            if not any(new.startswith(m_old + "/") and m_new + new[len(m_old):] == old
-                       for m_old, m_new in moves):
+            if not undone(old, new, m.get("version", "0")):
                 out.append((old, new))
     return out
 

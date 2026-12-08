@@ -444,6 +444,8 @@ A **move** renames a whole directory that may hold the consumer's own files — 
 folder, a `local/` escape hatch. It is judged by the disk rather than the version: it runs
 whenever the old directory exists and the new one holds no file. When both hold files it
 is reported BLOCKED and `--apply` refuses to write anything at all until they are merged.
+A rename that a later release's move carries straight back to its old path (2.0.0's
+`vault-health` → `ideaverse-vault-health`, undone by 3.0.0) is dropped, not run twice.
 
 ## License
 

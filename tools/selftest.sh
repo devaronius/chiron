@@ -1748,6 +1748,24 @@ if git -C "$CHIRON" rev-parse -q --verify "v1.0.0^{commit}" >/dev/null; then
       "$(sect "$out" MOVE ''; sect "$out" ADD ''; sect "$out" CONFLICT 'vault-health/SKILL.md')" \
       "$(printf '0\n0\n1')"
   done
+  # A rename that is not undone, then a move: a run refused the move leaves the skill in
+  # between, at ideaverse-note-review/. The next run must read it there — walked back to
+  # its 1.x path it is "missing", an ADD that overwrites it once the move carries it over.
+  T72=$(new_repo v1-refused-move)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T72" --apply --project-name "V1" >/dev/null 2>&1
+  printf '\n# MY 1.x EDIT\n' >> "$T72/.claude/skills/note-review/SKILL.md"
+  mine=$(shasum < "$T72/.claude/skills/note-review/SKILL.md")
+  echo stray > "$T72/.claude/skills/vault-note-review"        # a file where the move goes
+  inst --target "$T72" --apply >/dev/null 2>&1
+  rm "$T72/.claude/skills/vault-note-review"
+  out=$(inst --target "$T72" --plan 2>&1)
+  check "after a refused move, the half-moved edited skill is a CONFLICT, not an ADD" \
+    "$([ -f "$T72/.claude/skills/ideaverse-note-review/SKILL.md" ] && echo between
+       sect "$out" CONFLICT 'vault-note-review/SKILL.md'; sect "$out" ADD 'vault-note-review/SKILL.md')" \
+    "$(printf 'between\n1\n0')"
+  inst --target "$T72" --apply >/dev/null 2>&1
+  check "and the re-run keeps the edit" \
+    "$(shasum < "$T72/.claude/skills/vault-note-review/SKILL.md")" "$mine"
 else
   bad "v1.0.0 is not in this clone: fetch the tags, then re-run"
 fi
