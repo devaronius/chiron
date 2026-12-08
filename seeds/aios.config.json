@@ -26,7 +26,8 @@
       "testAffecting": [],
       "releaseTargets": [],
       "releaseSources": [],
-      "bodyCheck": ""
+      "bodyCheck": "",
+      "acHeadings": ["Acceptance", "Acceptance criteria"]
     },
     "researcher": {
       "scripts": [],

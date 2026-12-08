@@ -275,6 +275,7 @@ Every setting lives in `aiOS/aios.config.json`:
 | `agents.inspector.testAffecting` | what `tree` counts as able to change a test result: an entry ending in `/` matches a directory, any other a path suffix (`.dart`, `pubspec.yaml`, `goldens/`) | `[]` (every dirty path counts) |
 | `agents.inspector.releaseTargets` | PRs into these branches are release integration, which `sync` refuses without `--force` | `[]` (nothing gated) |
 | `agents.inspector.releaseSources` | PRs out of these branches are release integration too | `[]` |
+| `agents.inspector.acHeadings` | the headings a ticket's acceptance criteria sit under, matched at level 2 or 3 in any case; the list replaces the default, so name every one your tickets use (`["Done when"]`) | `["Acceptance", "Acceptance criteria"]` |
 | `agents.inspector.bodyCheck` | GitHub only: the CI check that already fails a body missing a template heading, so `body` leaves that to it | `""` |
 | `ado.org`, `ado.project`, `ado.repoName` | the Azure DevOps board (`--ado-org`, `--ado-project`, `--ado-repo`) | none; required for `ado` |
 | `ado.repoId` | optional; the API uses it in place of the name | none |

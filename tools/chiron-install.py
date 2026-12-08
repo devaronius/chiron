@@ -332,6 +332,9 @@ CONFIG_KEY_HELP = {
                          "contradiction check",
     "agentDocs": "agent-doc checks; `commandsRetired: true` if .claude/commands/ is retired "
                  "in favour of skills",
+    "agents.inspector.acHeadings": "the headings a ticket's acceptance criteria sit under, "
+                                   "matched at level 2 or 3 in any case (e.g. `Done when`); "
+                                   "the list replaces the default",
     "commits": "commit convention for commit_rules: `types` and a `scope` pattern "
                "(`\\d+` for a ticket number); empty means Conventional Commits, any scope",
 }

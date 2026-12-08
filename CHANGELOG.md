@@ -67,6 +67,15 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `.chiron-seed-rules.json` (filled in from the tags for 3.0.0–3.1.0) for vaults upgraded
   from before the record. On adopt, with neither, a released rule the list lacks is named
   once as a REVIEW and never added.
+- **A project names the heading its acceptance criteria sit under** (#46). The inspector's
+  PR client found a ticket's criteria only under `## Acceptance` or `## Acceptance
+  criteria`, so a project whose tickets say `## Done when` got "no acceptance criteria" on
+  every ticket, and the inspector fell back to reading the checklist by judgement. New key
+  `agents.inspector.acHeadings`: a list of heading texts, matched at level 2 or 3 in any
+  case and spacing. It replaces the default rather than adding to it; unset or empty, the
+  default applies and nothing changes. A value that is not a list of texts is refused by
+  name. When `story` finds no criteria, its `reason` now names the headings it looked for.
+  An upgrade lists the key under CONFIG.
 
 ### Changed
 
