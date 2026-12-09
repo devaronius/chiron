@@ -113,10 +113,11 @@ def manifest_kind(target: Path, folder: str) -> tuple[str, Path | None, str]:
     - "other": a chiron install of its own — from 2.0.0 on, or a 1.x one at a package's
       root (vaultRoot `.`), as a monorepo package has. Neither a vault to upgrade here nor
       a config to hold.
-    - "moved": a 1.x manifest naming a folder that is gone — the vault was moved after
-      1.x installed it. `why` says so.
-    - "copy": a 1.x manifest naming another folder that is still there — a backup of the
-      vault, or an archive of one, whatever that folder has become since. `why` says so.
+    - "moved": a 1.x manifest naming a folder that holds no vault now — gone, or reused
+      for something else: the vault was moved after 1.x installed it. `why` says so.
+    - "copy": a 1.x manifest naming another folder that still holds a vault, of whatever
+      version it has been upgraded to since — this folder is a backup of it. `why` says
+      so.
     - "unreadable": not a manifest this chiron can read."""
     path = target / folder / MANIFEST_REL
     try:
@@ -141,16 +142,19 @@ def manifest_kind(target: Path, folder: str) -> tuple[str, Path | None, str]:
     except OSError:
         same = os.path.normpath(folder) == named
     try:
-        named_exists = (target / named).exists()
+        named_is_vault = has_notes_folder(target / named)
     except OSError:
-        named_exists = True
-    if not same and named_exists:
+        named_is_vault = True
+    if not same and named_is_vault:
         return "copy", path, (f"⚠ {folder}/ looks like a copy of the 1.x vault in {named}/ "
                               f"(its manifest names {named}/), so it is left as it is.")
     if not same:
         return "moved", path, (f"{folder}/{MANIFEST_REL} says its vault is {named}/, not "
-                               f"{folder}/ — the vault was moved after it was installed. "
-                               f"Move it back to {named}/ and run again")
+                               f"{folder}/, and {named}/ holds no vault — it was moved "
+                               f"after it was installed. Move it back to {named}/ (moving "
+                               f"aside whatever is there now) and run again; or, if "
+                               f"{folder}/ is an old copy kept for reference, delete its "
+                               f"{MANIFEST_REL}")
     return "vault", target / named / MANIFEST_REL, ""
 
 
@@ -238,7 +242,7 @@ def legacy_manifest(target: Path, vault_root: str | None) -> Path | None:
         return path
     found, refused = scan()
     if refused:
-        raise ValueError(refused[0])
+        raise ValueError("\n  ".join(refused))
     if len(found) > 1:
         raise ValueError(f"more than one 1.x vault in this repo ({names(found)}); pass "
                          f"--vault-root to say which one to upgrade")
@@ -249,13 +253,15 @@ def is_vault_config(target: Path, path: Path) -> bool:
     """Whether `path` (`<dir>/aiOS/aios.config.json`) is a 1.x vault's config: a file
     beside a chiron notes folder, not some other tool's file that shares the name, nor
     a package's own chiron install: one with a manifest of its own (manifest_kind
-    "other"), or with a `.claude/` of its own, which 1.x only ever put at the repo
-    root. Nor a copy of a vault (manifest_kind "copy"): its config is a backup's, and
+    "other"), or with chiron's skills in a `.claude/skills/` of its own, which 1.x
+    only ever put at the repo root (a `.claude/` with only Claude Code's local settings
+    in it is just where someone ran Claude Code). Nor a copy of a vault (manifest_kind "copy"): its config is a backup's, and
     converting it would bring back whatever it held then. A path that cannot be read
     is not one."""
     vault = path.parent.parent
     try:
-        return (path.is_file() and has_notes_folder(vault) and not (vault / ".claude").is_dir()
+        return (path.is_file() and has_notes_folder(vault)
+                and not (vault / ".claude" / "skills").is_dir()
                 and manifest_kind(target, vault.relative_to(target).as_posix())[0]
                 not in ("other", "copy"))
     except OSError:

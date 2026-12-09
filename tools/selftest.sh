@@ -1926,6 +1926,16 @@ PY
       "$rc $(grep -c 'says its vault is notes/' <<<"$out")" "2 1"
   done
 
+  # Moved out of docs/, with docs/ then reused for something else: still the vault moved,
+  # not a copy of a docs/ vault — a copy would leave its config to be shadowed.
+  T86=$(new_repo v1-docs-moved-reused)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T86" --apply --project-name V1 >/dev/null 2>&1
+  mv "$T86/docs" "$T86/notes"; mkdir "$T86/docs"; echo '# api' > "$T86/docs/api.md"
+  out=$(inst --target "$T86" --plan 2>&1); rc=$?
+  check "a vault moved out of docs/, docs/ reused: refused as moved, the way out named" \
+    "$rc $(grep -c 'docs/ holds no vault' <<<"$out") $(grep -c 'old copy kept for reference' <<<"$out")" \
+    "2 1 1"
+
   # Some other tool's aiOS/aios.config.json — no chiron notes beside it — is not a vault's.
   T79=$(new_repo other-aios-config); mkdir -p "$T79/pkg/aiOS" "$T79/locked"
   echo '{}' > "$T79/pkg/aiOS/aios.config.json"; chmod 000 "$T79/locked"
@@ -1938,6 +1948,8 @@ PY
   # shadowed by a fresh one — UNCONVERTED, naming it, and no TOML written.
   T75=$(v1_notes v1-notes-lost-manifest)
   rm "$T75/notes/aiOS/.chiron-install.json"
+  # Claude Code run from inside the vault leaves a .claude/ there; that is no package.
+  mkdir -p "$T75/notes/.claude"; echo '{}' > "$T75/notes/.claude/settings.local.json"
   out=$(inst --target "$T75" --plan 2>&1)
   check "a lost manifest: the 1.x config is UNCONVERTED, and no TOML is seeded beside it" \
     "$(sect "$out" UNCONVERTED 'notes/aiOS/aios.config.json'; sect "$out" ADD 'aiOS/aios.config.toml')" \
