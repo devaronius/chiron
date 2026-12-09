@@ -1829,7 +1829,7 @@ PY
   T77=$(v1_notes v1-flag-names-other)
   out=$(inst --target "$T77" --plan --vault-root kb 2>&1); rc=$?
   check "--vault-root kb with the 1.x vault in notes/: refused, naming notes/" \
-    "$rc $(grep -c 'names no 1.x vault, but notes/ holds one' <<<"$out")" "2 1"
+    "$rc $(grep -c 'names no 1.x vault, but one is in notes/' <<<"$out")" "2 1"
 
   # The flag picks one of two; the other keeps its manifest, so it can still be upgraded.
   inst --target "$T76" --apply --vault-root notes >/dev/null 2>&1
@@ -1858,11 +1858,27 @@ PY
   out=$(inst --target "$T81" --plan 2>&1); rc=$?
   check "a 1.x notes/ vault beside a package's own chiron install: upgrades" \
     "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*')" "mode: upgrade"
-  T82=$(new_repo package-only); mkdir -p "$T82/pkg"
-  inst --target "$T82/pkg" --apply --project-name Pkg >/dev/null 2>&1
-  out=$(inst --target "$T82" --plan 2>&1); rc=$?
-  check "and a fresh install beside the package alone is not refused" \
-    "$rc $(head -1 <<<"$out" | grep -o 'mode: [a-z]*')" "0 mode: install"
+  # A package whose own install puts its vault at its root has vault/ and
+  # aiOS/aios.config.json side by side — a 1.x vault's layout. Neither that (today's
+  # install) nor a 1.x one at the package's root is a vault, or a config, of the repo's:
+  # the root install seeds its own config, says nothing, and exits 0.
+  for how in today v1; do
+    T82=$(new_repo "package-at-root-$how"); mkdir -p "$T82/pkg"
+    if [ "$how" = today ]; then inst --target "$T82/pkg" --apply --project-name Pkg --at-repo-root
+    else python3 "$OLD1/tools/chiron-install.py" --target "$T82/pkg" --apply --project-name Pkg \
+           --at-repo-root; fi >/dev/null 2>&1
+    out=$(inst --target "$T82" --plan 2>&1); rc=$?
+    check "a fresh install beside a package installed at its own root ($how): seeded as usual" \
+      "$rc $(grep -o 'mode: [a-z]*' <<<"$out") $(sect "$out" ADD 'aiOS/aios.config.toml') $(sect "$out" UNCONVERTED '') $(grep -c '^⚠' <<<"$out")" \
+      "0 mode: install 1 0 0"
+  done
+
+  # An alias of the vault is the same vault, not a second one.
+  T83=$(new_repo v1-docs-alias)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T83" --apply --project-name V1 >/dev/null 2>&1
+  ln -s docs "$T83/documentation"
+  check "a docs/ vault with a documentation -> docs alias: upgrades" \
+    "$(inst --target "$T83" --plan 2>&1 | grep -o 'mode: [a-z]*')" "mode: upgrade"
 
   # Moved after 1.x installed it: its manifest still names notes/. Upgrading it would
   # recreate notes/ beside it, so the run says what happened instead.

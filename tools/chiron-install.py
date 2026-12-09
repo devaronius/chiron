@@ -104,71 +104,101 @@ LEGACY_MANIFEST_DIRS = ("docs/",)               # where <2.0.0 kept it, under th
 LEGACY_SOURCE_DIRS = ("ideaVerse",)             # the notes folder's name before 3.0.0
 
 
+def manifest_kind(target: Path, folder: str) -> tuple[str, Path | None, str]:
+    """What `<folder>/aiOS/.chiron-install.json` is, as (kind, path, why):
+
+    - "none": there is no such file, or it cannot be reached.
+    - "vault": a 1.x manifest of this folder's vault. The path is given under the folder
+      its vaultRoot names, so a symlinked alias of the vault resolves to the vault.
+    - "other": a chiron install of its own — from 2.0.0 on, or a 1.x one at a package's
+      root (vaultRoot `.`), as a monorepo package has. Neither a vault to upgrade here nor
+      a config to hold.
+    - "moved": a 1.x manifest naming another folder — the vault was moved after 1.x
+      installed it. `why` says so.
+    - "unreadable": not a manifest this chiron can read."""
+    path = target / folder / MANIFEST_REL
+    try:
+        if not path.is_file():
+            return "none", None, ""
+    except OSError:
+        return "none", None, ""
+    m = read_json(path, None)
+    if not isinstance(m, dict):
+        return "unreadable", path, ""
+    if isinstance(m.get("chironVersion"), str) and semver(m["chironVersion"]) >= (2, 0, 0):
+        return "other", path, ""
+    named = m.get("vaultRoot")
+    if m.get("vaultAtRepoRoot") is True or (isinstance(named, str) and named.strip()
+                                             and os.path.normpath(named) == "."):
+        return "other", path, ""
+    if not _inside(named):
+        return "unreadable", path, ""
+    named = os.path.normpath(named)
+    try:
+        same = os.path.samefile(target / folder, target / named)
+    except OSError:
+        same = os.path.normpath(folder) == named
+    if not same:
+        return "moved", path, (f"{folder}/{MANIFEST_REL} says its vault is {named}/, not "
+                               f"{folder}/ — the vault was moved after it was installed. "
+                               f"Move it back to {named}/ and run again")
+    return "vault", target / named / MANIFEST_REL, ""
+
+
 def legacy_manifest(target: Path, vault_root: str | None) -> Path | None:
     """The 1.x manifest to upgrade from, or None. 1.x kept it under the vault, at
     `<vault>/aiOS/.chiron-install.json`, wherever --vault-root put the vault.
 
     Without --vault-root, every top-level folder is looked in, symlinked ones too (1.x
     followed a symlinked vault), so a vault installed as `--vault-root notes` upgrades
-    without the consumer remembering the flag. A manifest there counts when it is from
-    before 2.0.0 and its own vaultRoot names that folder. One from 2.0.0 on is a chiron
-    install of its own — a package in a monorepo — and is none of this run's business.
-    One that cannot be read counts only in `docs/`, where it always has (the run then
-    warns that it adopts); anywhere else it is passed over with a warning.
+    without the consumer remembering the flag. What counts is manifest_kind's "vault";
+    an alias of one vault is the same vault. One that cannot be read counts only in
+    `docs/`, where it always has (the run then warns that it adopts); anywhere else it
+    is passed over with a warning.
 
-    Given --vault-root, that folder's manifest is the one. When it has none, any 1.x vault
+    Given --vault-root, that folder's manifest is the one. When it has none, a 1.x vault
     elsewhere is not quietly passed over: the run would install a second vault beside it.
 
     Refused (ValueError) rather than guessed: two 1.x vaults and no flag; a flag naming a
-    folder with no 1.x vault while another holds one; and a manifest whose vaultRoot names
-    another folder — the vault was moved after 1.x installed it, and upgrading it would
-    recreate the old folder. A folder that cannot be read is passed over, not a crash."""
-    def look(folder: str, explicit: bool):
-        """(path, None) for a 1.x manifest of `folder`'s, (None, why) for a refusal, or
-        (None, None) for none."""
-        path = target / folder / MANIFEST_REL
-        try:
-            if not path.is_file():
-                return None, None
-        except OSError:
-            return None, None
-        m = read_json(path, None)
-        if isinstance(m, dict) and isinstance(m.get("chironVersion"), str) \
-                and semver(m["chironVersion"]) >= (2, 0, 0):
-            return None, None
-        named = m.get("vaultRoot") if isinstance(m, dict) else None
-        if not _inside(named) or os.path.normpath(named) == ".":
-            if not explicit:
+    folder with no 1.x vault while another holds one; and a "moved" manifest, since
+    upgrading it would recreate the old folder. A folder that cannot be read is passed
+    over, not a crash."""
+    def look(folder: str, explicit: bool, quiet: bool = False):
+        """(path, None) for a 1.x manifest to upgrade from, (None, why) for a refusal,
+        or (None, None) for none."""
+        kind, path, why = manifest_kind(target, folder)
+        if kind == "vault":
+            return path, None
+        if kind == "moved":
+            return None, why
+        if kind == "unreadable":
+            if explicit:
+                return path, None
+            if not quiet:
                 print(f"⚠ {folder}/{MANIFEST_REL} is not a manifest this chiron can read, so "
                       f"{folder}/ is not taken for a 1.x vault; pass --vault-root {folder} "
                       f"if it is one.", file=sys.stderr)
-                return None, None
-            return path, None
+        return None, None
+
+    def real(path: Path):
         try:
-            same = os.path.samefile(target / folder, target / named)
+            return path.resolve()
         except OSError:
-            same = os.path.normpath(folder) == os.path.normpath(named)
-        if not same:
-            return None, (f"{folder}/{MANIFEST_REL} says its vault is "
-                          f"{os.path.normpath(named)}/, not {folder}/ — the vault was moved "
-                          f"after it was installed. Move it back to "
-                          f"{os.path.normpath(named)}/ and run again")
-        return path, None
+            return path
 
     def scan(skip: str | None = None):
-        found, refused = [], []
+        found, refused, seen = [], [], set()
+        if skip:
+            seen.add(real(target / skip / MANIFEST_REL))
         try:
             children = sorted(c.name for c in target.iterdir())
         except OSError:
             children = []
         for name in children:
-            try:
-                if name == skip or (skip and os.path.samefile(target / name, target / skip)):
-                    continue
-            except OSError:
-                pass
-            path, why = look(name, explicit=f"{name}/" in LEGACY_MANIFEST_DIRS and not skip)
-            if path:
+            path, why = look(name, explicit=not skip and f"{name}/" in LEGACY_MANIFEST_DIRS,
+                             quiet=bool(skip))
+            if path and real(path) not in seen:
+                seen.add(real(path))
                 found.append(path)
             elif why:
                 refused.append(why)
@@ -184,8 +214,9 @@ def legacy_manifest(target: Path, vault_root: str | None) -> Path | None:
             raise ValueError(why)
         others, _ = scan(skip=folder)
         if not path and others:
-            raise ValueError(f"--vault-root {folder} names no 1.x vault, but {names(others)} "
-                             f"holds one; pass --vault-root naming it to upgrade it")
+            raise ValueError(f"--vault-root {folder} names no 1.x vault, but "
+                             f"{'one is in' if len(others) == 1 else 'there are some in'} "
+                             f"{names(others)}; pass --vault-root naming it to upgrade it")
         if path and others:
             print(f"⚠ only {folder}/ is upgraded: the 1.x vault in {names(others)} is left "
                   f"as it is, and once this run writes {MANIFEST_REL}, no later run looks "
@@ -200,12 +231,15 @@ def legacy_manifest(target: Path, vault_root: str | None) -> Path | None:
     return found[0] if found else None
 
 
-def is_vault_config(path: Path) -> bool:
+def is_vault_config(target: Path, path: Path) -> bool:
     """Whether `path` (`<dir>/aiOS/aios.config.json`) is a 1.x vault's config: a file
-    beside a chiron notes folder, not some other tool's file that shares the name. A path
-    that cannot be read is not one."""
+    beside a chiron notes folder, not some other tool's file that shares the name, nor
+    a package's own chiron install (manifest_kind "other"). A path that cannot be read
+    is not one."""
+    vault = path.parent.parent
     try:
-        return path.is_file() and has_notes_folder(path.parent.parent)
+        return (path.is_file() and has_notes_folder(vault)
+                and manifest_kind(target, vault.relative_to(target).as_posix())[0] != "other")
     except OSError:
         return False
 
@@ -1140,7 +1174,7 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             # in it went back to the default. Neither, until a person says which vault.
             stray = sorted(p.relative_to(target).as_posix()
                            for p in target.glob(f"*/{LEGACY_CONFIG_REL}")
-                           if is_vault_config(p))
+                           if is_vault_config(target, p))
             if stray:
                 actions.append(dict(
                     action="unconverted", dest=stray[0], src=item.src, cls=item.cls, sha="",
