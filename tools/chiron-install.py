@@ -104,34 +104,65 @@ LEGACY_MANIFEST_DIRS = ("docs/",)               # where <2.0.0 kept it, under th
 LEGACY_SOURCE_DIRS = ("ideaVerse",)             # the notes folder's name before 3.0.0
 
 
-def legacy_manifest_paths(target: Path, vault_root: str | None) -> list[Path]:
-    """Where a 1.x manifest may be, in the order they are tried: under the vault, which
-    1.x put wherever --vault-root said. `docs/` (the default), then the --vault-root given
-    to this run, then any `<dir>/aiOS/.chiron-install.json` one level down whose own
-    vaultRoot names `<dir>` — so a vault installed as `--vault-root notes` upgrades without
-    the consumer having to remember the flag. Found nowhere, the run adopts: every value in
-    the 1.x config falls back to its default, and the whole aiOS is added a second time.
+def legacy_manifest(target: Path, vault_root: str | None) -> Path | None:
+    """The 1.x manifest to upgrade from, or None. 1.x kept it under the vault, at
+    `<vault>/aiOS/.chiron-install.json`, wherever --vault-root put the vault.
 
-    Two such vaults and no flag to choose between them is refused (ValueError), not
-    guessed: the one not picked would be left as it is, and a later run might pick it."""
-    paths = [target / d / MANIFEST_REL for d in LEGACY_MANIFEST_DIRS]
+    Given --vault-root, only that folder is looked in: a flag naming one vault is never
+    quietly traded for another. Without it, every top-level folder is looked in, and a
+    manifest counts only where its own vaultRoot names that folder — so a vault installed
+    as `--vault-root notes` upgrades without the consumer remembering the flag. `docs/`
+    (the default) and the flag's folder are also taken when the manifest there cannot be
+    read, so the run warns that it adopts, as it always has.
+
+    Refused (ValueError) rather than guessed: two 1.x vaults and no flag (the one not
+    picked is left as it is, and a later run might pick it), and a manifest naming a
+    folder other than its own — the vault was moved after 1.x installed it, and upgrading
+    it would recreate the vault at the old name. Found nowhere, the run adopts: every
+    value in the 1.x config goes back to its default and the aiOS is added a second time.
+    A folder that cannot be read is passed over, not a crash."""
     if vault_root:
-        paths.append(target / vault_root.strip("/") / MANIFEST_REL)
-    if any(p.is_file() for p in paths):
-        return paths
+        explicit = {vault_root.strip("/")}
+        folders = list(explicit)
+    else:
+        explicit = {d.strip("/") for d in LEGACY_MANIFEST_DIRS}
+        try:
+            folders = sorted(c.name for c in target.iterdir() if not c.is_symlink())
+        except OSError:
+            folders = []
     found = []
-    for child in sorted(target.iterdir()) if target.is_dir() else []:
-        path = child / MANIFEST_REL
-        if child.is_symlink() or not path.is_file():
+    for folder in folders:
+        path = target / folder / MANIFEST_REL
+        try:
+            if not path.is_file():
+                continue
+        except OSError:
             continue
         m = read_json(path, None)
-        if isinstance(m, dict) and m.get("vaultRoot") == child.name:
+        named = m.get("vaultRoot") if isinstance(m, dict) else None
+        named = named.strip("/") if isinstance(named, str) else None
+        if named and named != folder:
+            raise ValueError(f"{folder}/{MANIFEST_REL} says its vault is {named}/, not "
+                             f"{folder}/ — the vault was moved after it was installed. Move "
+                             f"it back to {named}/ and run again")
+        if named == folder or folder in explicit:
             found.append(path)
     if len(found) > 1:
         names = ", ".join(p.relative_to(target).as_posix() for p in found)
         raise ValueError(f"more than one 1.x vault in this repo ({names}); pass --vault-root "
                          f"to say which one to upgrade")
-    return paths + found
+    return found[0] if found else None
+
+
+def is_vault_config(path: Path) -> bool:
+    """Whether `path` (`<dir>/aiOS/aios.config.json`) is a 1.x vault's config: a real file,
+    not through a symlinked folder, beside a chiron notes folder — not some other tool's
+    file that shares the name. A path that cannot be read is not one."""
+    vault = path.parent.parent
+    try:
+        return path.is_file() and not vault.is_symlink() and has_notes_folder(vault)
+    except OSError:
+        return False
 
 
 def has_notes_folder(parent: Path) -> bool:
@@ -1064,11 +1095,11 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             # in it went back to the default. Neither, until a person says which vault.
             stray = sorted(p.relative_to(target).as_posix()
                            for p in target.glob(f"*/{LEGACY_CONFIG_REL}")
-                           if p.is_file() and not p.parent.parent.is_symlink())
+                           if is_vault_config(p))
             if stray:
                 actions.append(dict(
                     action="unconverted", dest=stray[0], src=item.src, cls=item.cls, sha="",
-                    note=f"a 1.x config with no manifest this run read, so {CONFIG_REL} is "
+                    note=f"a 1.x vault's config with no manifest this run read, so {CONFIG_REL} is "
                          f"not seeded over it — move it to {LEGACY_CONFIG_REL} and re-run to "
                          f"convert it, or delete it to take a fresh config"
                          + (f" (also: {', '.join(stray[1:])})" if stray[1:] else "")))
@@ -1958,14 +1989,12 @@ def main() -> int:
     manifest, manifest_path = _manifest(target / MANIFEST_REL), target / MANIFEST_REL
     if not manifest:
         try:
-            legacy = legacy_manifest_paths(target, args.vault_root)
+            legacy = None if args.at_repo_root else legacy_manifest(target, args.vault_root)
         except ValueError as e:
             print(f"✗ {e}", file=sys.stderr)
             return 2
-        for path in legacy:
-            manifest, manifest_path = _manifest(path), path
-            if manifest:
-                break
+        if legacy:
+            manifest, manifest_path = _manifest(legacy), legacy
 
     # With no manifest, an explicit flag wins; only without one is the layout guessed.
     vault_prefix = None

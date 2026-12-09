@@ -1815,6 +1815,39 @@ PY
   check "with --vault-root kb, that one upgrades" \
     "$(inst --target "$T74" --plan --vault-root kb 2>&1 | head -1 | grep -o 'mode: [a-z]*')" \
     "mode: upgrade"
+  # docs/ is one of the two as much as any other folder. (1.x itself would upgrade docs/
+  # rather than install a second vault, so notes/ is brought in from another repo.)
+  T76=$(new_repo v1-docs-and-notes)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T76" --apply --project-name V1 >/dev/null 2>&1
+  cp -R "$(v1_notes v1-notes-donor)/notes" "$T76/"
+  inst --target "$T76" --plan >/dev/null 2>&1
+  check "a 1.x vault in docs/ and another in notes/, no flag: refused" "$?" "2"
+
+  # A flag naming one folder is never traded for a vault in another: kb/ has no manifest,
+  # so this is an adopt into kb/, and notes/' config is held, not upgraded nor shadowed.
+  T77=$(v1_notes v1-flag-names-other)
+  out=$(inst --target "$T77" --plan --vault-root kb 2>&1)
+  check "--vault-root kb with the 1.x vault in notes/: not that vault's upgrade" \
+    "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*'; sect "$out" UNCONVERTED 'notes/aiOS/aios.config.json')" \
+    "$(printf 'mode: install\n1')"
+
+  # Moved after 1.x installed it: its manifest still names notes/. Upgrading it would
+  # recreate notes/ beside it, so the run says what happened instead.
+  T78=$(v1_notes v1-moved); mv "$T78/notes" "$T78/kb"
+  for flag in without with; do
+    args=(--target "$T78"); [ "$flag" = with ] && args+=(--vault-root kb)
+    out=$(inst "${args[@]}" --plan 2>&1); rc=$?
+    check "a vault moved from notes/ to kb/, $flag --vault-root: refused, naming notes/" \
+      "$rc $(grep -c 'says its vault is notes/' <<<"$out")" "2 1"
+  done
+
+  # Some other tool's aiOS/aios.config.json — no chiron notes beside it — is not a vault's.
+  T79=$(new_repo other-aios-config); mkdir -p "$T79/pkg/aiOS" "$T79/locked"
+  echo '{}' > "$T79/pkg/aiOS/aios.config.json"; chmod 000 "$T79/locked"
+  out=$(inst --target "$T79" --plan 2>&1); rc=$?
+  chmod 755 "$T79/locked"
+  check "a fresh install beside an unreadable folder and another tool's aios.config.json: seeded as usual" \
+    "$rc $(sect "$out" ADD 'aiOS/aios.config.toml') $(sect "$out" UNCONVERTED '')" "0 1 0"
 
   # The manifest lost: nothing says this is a vault to upgrade, but its config must not be
   # shadowed by a fresh one — UNCONVERTED, naming it, and no TOML written.
