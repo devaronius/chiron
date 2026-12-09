@@ -142,7 +142,12 @@ def manifest_kind(target: Path, folder: str) -> tuple[str, Path | None, str]:
     except OSError:
         same = os.path.normpath(folder) == named
     try:
-        named_is_vault = holds_vault(target / named)
+        # Or its own manifest says it is one: atlas/'s only file is a seed the consumer
+        # may have deleted, and a clone keeps no empty folder.
+        theirs = read_json(target / named / MANIFEST_REL, None)
+        named_is_vault = holds_vault(target / named) or (
+            isinstance(theirs, dict) and isinstance(theirs.get("vaultRoot"), str)
+            and os.path.normpath(theirs["vaultRoot"]) == named)
     except OSError:
         named_is_vault = True
     if not same and named_is_vault:
@@ -1212,9 +1217,10 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                 actions.append(dict(
                     action="unconverted", dest=stray[0], src=item.src, cls=item.cls, sha="",
                     note=f"a 1.x vault's config with no manifest this run read, so {CONFIG_REL} is "
-                         f"not seeded over it — move it to {LEGACY_CONFIG_REL} and re-run "
-                         f"with --vault-root {Path(stray[0]).parts[0]} to convert it, or "
-                         f"delete it to take a fresh config"
+                         f"not seeded over it — before any --apply, move it to "
+                         f"{LEGACY_CONFIG_REL} and re-run with --vault-root "
+                         f"{Path(stray[0]).parts[0]} to convert it, or delete it to take a "
+                         f"fresh config"
                          + (f" (also: {', '.join(stray[1:])})" if stray[1:] else "")))
                 continue
 

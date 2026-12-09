@@ -1887,6 +1887,9 @@ PY
   # As a clone has it: git keeps no empty folder, and a new vault's efforts/ is empty.
   rm -rf "$T84/docs/ideaVerse/efforts"
   cp -R "$T84/docs" "$T84/docs-backup"
+  # And atlas/'s only file is a seed the consumer may delete: the live vault is still
+  # told by its own manifest.
+  rm -rf "$T84/docs/ideaVerse/atlas"
   out=$(inst --target "$T84" --plan 2>&1)
   check "a docs/ vault with a docs-backup/ copy beside it: upgrades docs/, saying the copy is left" \
     "$(grep -o 'mode: [a-z]*' <<<"$out"; grep -c 'docs-backup/ looks like a copy' <<<"$out")" \
