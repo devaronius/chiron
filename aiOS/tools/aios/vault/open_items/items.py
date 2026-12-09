@@ -89,8 +89,9 @@ def assignee_for(email: str, people: dict[str, str]) -> str:
 # The vault's owner (`self_handle`, from `assignees.self`): holds blocked items no person
 # is assigned to, and is whose lane the ledger table is computed as, so it reads the same
 # whoever regenerates it.
-# Whose `mine` lane this run computes (`me`). None means the owner's; `--lane` sets it to
-# the person at the keyboard (see assignee_for), so a colleague's digest is their own —
+# Whose `mine` lane this run computes (`me`). None means the owner's; `--lane`, `--claim`,
+# `--dispatch` and the ledger run's claim sweep set it to the person at the keyboard (see
+# assignee_for), so a colleague's digest, claims and dispatch are their own —
 # unless `assignees.people` maps nobody, when the vault is one person's (cli `_me`).
 def lane_of(it: Item, *, self_handle: str, me: str | None = None) -> str:
     """Which lane an item routes to: mine · agent · other · unrouted (· done).

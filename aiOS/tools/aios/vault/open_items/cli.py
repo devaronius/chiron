@@ -161,7 +161,8 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
 
     if args.dispatch:
         code, text = render_dispatch(items, args.dispatch, today, args.json,
-                                     self_handle=self_handle, source_rel=vault.rel("vault"))
+                                     self_handle=self_handle, me=_me(vault),
+                                     source_rel=vault.rel("vault"))
         print(text)
         return code
 
@@ -188,7 +189,7 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
 
     ledger = ledger_path(vault)
     ledger.write_text(text, encoding="utf-8")
-    release_claims(items, today, self_handle=self_handle)
+    release_claims(items, today, self_handle=self_handle, me=_me(vault))
     n_open = sum(1 for i in items if i.status in ("open", "blocked"))
     print(f"✓ {ledger.relative_to(vault.root)} — {n_open} open/blocked item(s) from {len(items)} tracked.")
     # Every holder, not only the digest's lanes: a reworded blocker strands a colleague's
