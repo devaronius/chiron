@@ -192,6 +192,16 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Fixed
 
+- **The inspector grader approves a full read that records its coverage** (#35).
+  `grading.py` treated any `coverage` as a capped review, so a report carrying
+  `"coverage": "all 12 files"` — the runbook's own example — was refused `Approve`. A
+  findings file now says `"capped": true` or `false` whenever it carries `coverage`, and
+  only `capped` takes `Approve` away. A report with `coverage` and no `capped` is refused,
+  so a left-out flag cannot read as a full read; `capped` must be a boolean; `capped: true`
+  needs `coverage` and the in-part recommendation (unless a medium-or-worse finding sends
+  it back), and the in-part recommendation needs `capped: true`. The runbook's Steps 3
+  and 7 and its JSON example say so. A findings file written to the old shape with `coverage` set is
+  now refused until it states `capped`.
 - **Both scope hooks read `~` where the shell does** (#40). `inspector-scope.py` and
   `researcher-scope.py` expanded `~` in every path word, but the shell expands it only at
   the start of an unquoted word, so `echo x > '~/scratchpad/x'` and `curl -o'~/x'` were
@@ -303,6 +313,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Upgrading to 4.0.0 — known, not addressed
 
+- **An edited `inspector.runbook.md` keeps the old findings-file example** (#35). The
+  runbook comes up as CONFLICT while the new `grading.py` installs, so an inspector working
+  from your copy writes `coverage` without `capped`, and the grader refuses that report
+  until it states `capped`. Merge Step 3 and the JSON example's `"capped": false`.
 - **A script of your own that reads `aios.config.json` stops finding it** once the upgrade
   converts the config: a `local/` script, a project `queue-select.py` (which `vault-lint`
   hands the config's path, now the TOML one), CI, or `jq` in a hook. Read the TOML with

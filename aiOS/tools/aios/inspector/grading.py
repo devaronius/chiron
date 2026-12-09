@@ -156,15 +156,31 @@ def check_verdict(report: dict) -> None:
             f'unknown recommendation {recommended!r}; one of {RECOMMENDATIONS}. '
             '`Reject` is never the inspector\'s to make.')
     sends_back = any(rank(f['severity']) <= rank('medium') for f in report['findings'])
-    capped = RECOMMENDATIONS[2]
-    if recommended == capped and not report.get('coverage'):
+    in_part = RECOMMENDATIONS[2]
+    # `coverage` says what was read, full or not; `capped` says a cap applied, so a full
+    # read can record its coverage ("all 12 files", the runbook's own example) and still
+    # be approved. A report with `coverage` states `capped` either way: left out, a cap
+    # would read as a full read, the one way the inspector can mislead.
+    if report.get('coverage') and 'capped' not in report:
         raise InspectorError(
-            f'recommendation is {capped!r}, but the report carries no `coverage`. Name '
-            'what was not read, or recommend on the full review.')
-    if report.get('coverage') and not sends_back and recommended != capped:
+            'the report carries `coverage` but no `capped`. Set `capped` to true when '
+            'a cap applied, false on a full read.')
+    capped = report.get('capped', False)
+    if not isinstance(capped, bool):
+        raise InspectorError(f'`capped` is {capped!r}; it is true or false.')
+    if capped and not report.get('coverage'):
         raise InspectorError(
-            f'recommendation is {recommended!r} on a capped review (`coverage` is set). '
-            f'You cannot approve what you did not read: recommend {capped!r}.')
+            'the review is `capped`, but the report carries no `coverage`. Name what '
+            'was not read.')
+    if recommended == in_part and not capped:
+        raise InspectorError(
+            f'recommendation is {in_part!r}, but the review is not `capped`. Set '
+            '`capped` and name what was not read in `coverage`, or recommend on the '
+            'full review.')
+    if capped and not sends_back and recommended != in_part:
+        raise InspectorError(
+            f'recommendation is {recommended!r} on a capped review (`capped` is set). '
+            f'You cannot approve what you did not read: recommend {in_part!r}.')
     if sends_back and recommended != 'Waiting for author':
         raise InspectorError(
             f'recommendation is {recommended!r}, but a finding is graded medium or above, '

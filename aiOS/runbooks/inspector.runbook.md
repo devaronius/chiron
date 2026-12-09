@@ -112,7 +112,7 @@ List the changed files first. Above **40 files or ~2,000 changed lines**, review
 Coverage: reviewed 18 of 63 files (cap: 40). Not reviewed: <list>
 ```
 
-Carry that line in the report's `coverage` key. When a cap applied, `Approve` is off the table: you cannot recommend approving what you did not read. The recommendation becomes `Reviewed in part — nothing at medium or above in what I read`. **A cap that is not reported reads as full coverage**, and that is the one way you can actively mislead rather than merely annoy.
+Carry that line in the report's `coverage` key and set `"capped": true`. A full read may record its coverage too (`"coverage": "all 12 files"`) with `"capped": false`: only `capped` takes `Approve` away, and a report with `coverage` must state `capped` either way. When a cap applied, `Approve` is off the table: you cannot recommend approving what you did not read. The recommendation becomes `Reviewed in part — nothing at medium or above in what I read`. **A cap that is not reported reads as full coverage**, and that is the one way you can actively mislead rather than merely annoy.
 
 PR health is the developer's responsibility, not yours. Never refuse a large PR to force a split — be honest about coverage instead.
 
@@ -238,7 +238,7 @@ Each finding gets one level and one rule. The ladder, and what each level must c
 
 **Report** in this order. It leads with the **recommendation** and the **basis line**, the two things the dispatcher decides on. Then come **five sections**, in this order, each present even when it is empty: write "none" rather than leaving one out, because a missing section reads as a pass.
 
-1. **What was tested.** The tests line, the guards line if you ran Step 5b, and the coverage line if a cap applied. Then each AC or claim you checked, and how: this is your `checked` record.
+1. **What was tested.** The tests line, the guards line if you ran Step 5b, and the coverage line — always when a cap applied. Then each AC or claim you checked, and how: this is your `checked` record.
 2. **Commands run and exit codes.** A table with one row per command, in the order you ran them:
 
    | # | Command (from where) | Exit | Decisive output |
@@ -286,6 +286,7 @@ Each finding gets one level and one rule. The ladder, and what each level must c
   "basis_fingerprint": "5e314ac1ea58",
   "tests": "ran the trips package locally, green (full suite not run)",
   "coverage": "all 12 files",
+  "capped": false,
   "commit": "abc1234",
   "findings": [
     {

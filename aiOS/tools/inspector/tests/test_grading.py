@@ -182,19 +182,44 @@ class TestTheVerdict(GradingCase):
                       self.refused(report(findings=[], recommendation='Reject')))
 
     def test_a_capped_review_may_recommend_in_part(self):
-        self.passes(report(findings=[PUNCTUATION], recommendation=CAPPED, coverage=COVERAGE))
+        self.passes(report(findings=[PUNCTUATION], recommendation=CAPPED, capped=True,
+                           coverage=COVERAGE))
 
     def test_a_capped_review_cannot_recommend_approval(self):
         self.assertIn('a capped review',
                       self.refused(report(findings=[PUNCTUATION], recommendation='Approve',
-                                          coverage=COVERAGE)))
+                                          capped=True, coverage=COVERAGE)))
 
     def test_a_full_review_cannot_claim_to_be_in_part(self):
-        self.assertIn('no `coverage`',
+        self.assertIn('not `capped`',
                       self.refused(report(findings=[PUNCTUATION], recommendation=CAPPED)))
 
+    def test_a_full_review_that_records_its_coverage_cannot_claim_to_be_in_part(self):
+        self.assertIn('not `capped`',
+                      self.refused(report(findings=[PUNCTUATION], recommendation=CAPPED,
+                                          capped=False, coverage='all 12 files')))
+
+    def test_a_full_review_that_records_its_coverage_may_recommend_approval(self):
+        self.passes(report(findings=[PUNCTUATION], recommendation='Approve',
+                           capped=False, coverage='all 12 files'))
+
+    def test_coverage_without_capped_is_refused(self):
+        self.assertIn('no `capped`',
+                      self.refused(report(findings=[], recommendation='Approve',
+                                          coverage=COVERAGE)))
+
+    def test_a_capped_review_names_what_it_did_not_read(self):
+        self.assertIn('no `coverage`',
+                      self.refused(report(findings=[PUNCTUATION], recommendation=CAPPED,
+                                          capped=True)))
+
+    def test_capped_is_true_or_false(self):
+        self.assertIn('true or false',
+                      self.refused(report(findings=[PUNCTUATION], recommendation=CAPPED,
+                                          capped='yes', coverage=COVERAGE)))
+
     def test_a_capped_review_with_a_medium_finding_still_sends_it_back(self):
-        self.passes(report(findings=[NAMING], coverage=COVERAGE))
+        self.passes(report(findings=[NAMING], capped=True, coverage=COVERAGE))
 
 
 class TestThePullRequestItNames(GradingCase):
