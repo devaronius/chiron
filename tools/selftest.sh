@@ -1884,6 +1884,8 @@ PY
   # does not override the layout a 1.x install already has, as it never did.
   T84=$(new_repo v1-docs-backup)
   python3 "$OLD1/tools/chiron-install.py" --target "$T84" --apply --project-name V1 >/dev/null 2>&1
+  # As a clone has it: git keeps no empty folder, and a new vault's efforts/ is empty.
+  rm -rf "$T84/docs/ideaVerse/efforts"
   cp -R "$T84/docs" "$T84/docs-backup"
   out=$(inst --target "$T84" --plan 2>&1)
   check "a docs/ vault with a docs-backup/ copy beside it: upgrades docs/, saying the copy is left" \
@@ -1949,11 +1951,15 @@ PY
   T75=$(v1_notes v1-notes-lost-manifest)
   rm "$T75/notes/aiOS/.chiron-install.json"
   # Claude Code run from inside the vault leaves a .claude/ there; that is no package.
+  # And as cloned, with no empty efforts/.
+  rm -rf "$T75/notes/ideaVerse/efforts"
   mkdir -p "$T75/notes/.claude"; echo '{}' > "$T75/notes/.claude/settings.local.json"
   out=$(inst --target "$T75" --plan 2>&1)
   check "a lost manifest: the 1.x config is UNCONVERTED, and no TOML is seeded beside it" \
     "$(sect "$out" UNCONVERTED 'notes/aiOS/aios.config.json'; sect "$out" ADD 'aiOS/aios.config.toml')" \
     "$(printf '1\n0')"
+  check "and its advice names the flag that keeps the vault in notes/" \
+    "$(grep -c 're-run with --vault-root notes' <<<"$out")" "1"
   inst --target "$T75" --apply >/dev/null 2>&1
   [ ! -e "$T75/aiOS/aios.config.toml" ] && [ -f "$T75/notes/aiOS/aios.config.json" ] \
     && ok "and the apply leaves the JSON where it is, with no TOML to shadow it" \

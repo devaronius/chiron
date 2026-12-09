@@ -142,7 +142,7 @@ def manifest_kind(target: Path, folder: str) -> tuple[str, Path | None, str]:
     except OSError:
         same = os.path.normpath(folder) == named
     try:
-        named_is_vault = has_notes_folder(target / named)
+        named_is_vault = holds_vault(target / named)
     except OSError:
         named_is_vault = True
     if not same and named_is_vault:
@@ -251,21 +251,30 @@ def legacy_manifest(target: Path, vault_root: str | None) -> Path | None:
 
 def is_vault_config(target: Path, path: Path) -> bool:
     """Whether `path` (`<dir>/aiOS/aios.config.json`) is a 1.x vault's config: a file
-    beside a chiron notes folder, not some other tool's file that shares the name, nor
+    in a folder that holds_vault, not some other tool's file that shares the name, nor
     a package's own chiron install: one with a manifest of its own (manifest_kind
-    "other"), or with chiron's skills in a `.claude/skills/` of its own, which 1.x
-    only ever put at the repo root (a `.claude/` with only Claude Code's local settings
+    "other"), or with a `.claude/skills/` of its own — where chiron puts its skills,
+    and 1.x only ever at the repo root (a `.claude/` with only Claude Code's local settings
     in it is just where someone ran Claude Code). Nor a copy of a vault (manifest_kind "copy"): its config is a backup's, and
     converting it would bring back whatever it held then. A path that cannot be read
     is not one."""
     vault = path.parent.parent
     try:
-        return (path.is_file() and has_notes_folder(vault)
+        return (path.is_file() and holds_vault(vault)
                 and not (vault / ".claude" / "skills").is_dir()
                 and manifest_kind(target, vault.relative_to(target).as_posix())[0]
                 not in ("other", "copy"))
     except OSError:
         return False
+
+
+def holds_vault(folder: Path) -> bool:
+    """Whether `folder` holds a chiron vault of any version: a notes folder's `atlas/`,
+    which every version ships a file in. Not has_notes_folder: that also wants
+    `efforts/`, which a new vault leaves empty — and git does not keep an empty folder,
+    so every clone of one lacks it. Not `aiOS/` either: another tool's
+    `aiOS/aios.config.json` has one too."""
+    return any((folder / d / "atlas").is_dir() for d in ("vault", *LEGACY_SOURCE_DIRS))
 
 
 def has_notes_folder(parent: Path) -> bool:
@@ -1203,8 +1212,9 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
                 actions.append(dict(
                     action="unconverted", dest=stray[0], src=item.src, cls=item.cls, sha="",
                     note=f"a 1.x vault's config with no manifest this run read, so {CONFIG_REL} is "
-                         f"not seeded over it — move it to {LEGACY_CONFIG_REL} and re-run to "
-                         f"convert it, or delete it to take a fresh config"
+                         f"not seeded over it — move it to {LEGACY_CONFIG_REL} and re-run "
+                         f"with --vault-root {Path(stray[0]).parts[0]} to convert it, or "
+                         f"delete it to take a fresh config"
                          + (f" (also: {', '.join(stray[1:])})" if stray[1:] else "")))
                 continue
 
