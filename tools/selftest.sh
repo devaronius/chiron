@@ -1770,5 +1770,67 @@ else
   bad "v1.0.0 is not in this clone: fetch the tags, then re-run"
 fi
 
+# ── 26. a 1.x vault outside docs/ ─────────────────
+head1 "26. 1.x — a vault installed with --vault-root notes upgrades, not adopts"
+# 1.x kept its manifest under the vault, and only docs/ was looked in: a vault anywhere
+# else adopted, a fresh TOML config was seeded beside the JSON one (every value back to
+# its default) and the whole aiOS added a second time. Every 1.x test above used docs/.
+if git -C "$CHIRON" rev-parse -q --verify "v1.0.0^{commit}" >/dev/null; then
+  OLD1="$WORK/chiron-v1"
+  [ -d "$OLD1" ] || { mkdir -p "$OLD1" && git -C "$CHIRON" archive v1.0.0 | tar -x -C "$OLD1"; }
+  v1_notes () {   # a v1.0.0 install under notes/ whose config holds a value of the team's own
+    local t; t=$(new_repo "$1")
+    python3 "$OLD1/tools/chiron-install.py" --target "$t" --apply --project-name V1 \
+      --vault-root "${2:-notes}" >/dev/null 2>&1
+    python3 - "$t/${2:-notes}/aiOS/aios.config.json" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1])); c["codeVocabulary"] = ["widget"]
+open(sys.argv[1], "w").write(json.dumps(c, indent=2) + "\n")
+PY
+    echo "$t"
+  }
+  for flag in without with; do
+    T73=$(v1_notes "v1-notes-$flag")
+    args=(--target "$T73"); [ "$flag" = with ] && args+=(--vault-root notes)
+    out=$(inst "${args[@]}" --plan 2>&1)
+    check "$flag --vault-root: the plan is an upgrade that converts the config, not seeds it" \
+      "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*'; sect "$out" CONVERT 'aiOS/aios.config.toml'
+         sect "$out" ADD 'aiOS/aios.config.toml')" "$(printf 'mode: upgrade\n1\n0')"
+    inst "${args[@]}" --apply >/dev/null 2>&1
+    check "$flag --vault-root: the team's value is in the converted TOML" \
+      "$(tget "$T73/aiOS/aios.config.toml" 'c.get("codeVocabulary")')" "['widget']"
+    check "$flag --vault-root: nothing left in notes/aiOS — no JSON, no manifest, no second aiOS" \
+      "$(find "$T73/notes/aiOS" -type f | wc -l | tr -d ' ')" "0"
+    out=$(inst --target "$T73" --plan 2>&1)
+    check "$flag --vault-root: the next run verifies, adding nothing" \
+      "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*'; sect "$out" ADD '')" "$(printf 'mode: verify\n0')"
+  done
+
+  # Two 1.x vaults: which one is upgraded is the consumer's call, not the installer's.
+  T74=$(v1_notes v1-two-vaults)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T74" --apply --project-name V1 \
+    --vault-root kb >/dev/null 2>&1
+  inst --target "$T74" --plan >/dev/null 2>&1
+  check "two 1.x vaults and no --vault-root: refused" "$?" "2"
+  check "with --vault-root kb, that one upgrades" \
+    "$(inst --target "$T74" --plan --vault-root kb 2>&1 | head -1 | grep -o 'mode: [a-z]*')" \
+    "mode: upgrade"
+
+  # The manifest lost: nothing says this is a vault to upgrade, but its config must not be
+  # shadowed by a fresh one — UNCONVERTED, naming it, and no TOML written.
+  T75=$(v1_notes v1-notes-lost-manifest)
+  rm "$T75/notes/aiOS/.chiron-install.json"
+  out=$(inst --target "$T75" --plan 2>&1)
+  check "a lost manifest: the 1.x config is UNCONVERTED, and no TOML is seeded beside it" \
+    "$(sect "$out" UNCONVERTED 'notes/aiOS/aios.config.json'; sect "$out" ADD 'aiOS/aios.config.toml')" \
+    "$(printf '1\n0')"
+  inst --target "$T75" --apply >/dev/null 2>&1
+  [ ! -e "$T75/aiOS/aios.config.toml" ] && [ -f "$T75/notes/aiOS/aios.config.json" ] \
+    && ok "and the apply leaves the JSON where it is, with no TOML to shadow it" \
+    || bad "and the apply leaves the JSON where it is, with no TOML to shadow it"
+else
+  bad "v1.0.0 is not in this clone: fetch the tags, then re-run"
+fi
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1

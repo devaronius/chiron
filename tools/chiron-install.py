@@ -104,6 +104,36 @@ LEGACY_MANIFEST_DIRS = ("docs/",)               # where <2.0.0 kept it, under th
 LEGACY_SOURCE_DIRS = ("ideaVerse",)             # the notes folder's name before 3.0.0
 
 
+def legacy_manifest_paths(target: Path, vault_root: str | None) -> list[Path]:
+    """Where a 1.x manifest may be, in the order they are tried: under the vault, which
+    1.x put wherever --vault-root said. `docs/` (the default), then the --vault-root given
+    to this run, then any `<dir>/aiOS/.chiron-install.json` one level down whose own
+    vaultRoot names `<dir>` — so a vault installed as `--vault-root notes` upgrades without
+    the consumer having to remember the flag. Found nowhere, the run adopts: every value in
+    the 1.x config falls back to its default, and the whole aiOS is added a second time.
+
+    Two such vaults and no flag to choose between them is refused (ValueError), not
+    guessed: the one not picked would be left as it is, and a later run might pick it."""
+    paths = [target / d / MANIFEST_REL for d in LEGACY_MANIFEST_DIRS]
+    if vault_root:
+        paths.append(target / vault_root.strip("/") / MANIFEST_REL)
+    if any(p.is_file() for p in paths):
+        return paths
+    found = []
+    for child in sorted(target.iterdir()) if target.is_dir() else []:
+        path = child / MANIFEST_REL
+        if child.is_symlink() or not path.is_file():
+            continue
+        m = read_json(path, None)
+        if isinstance(m, dict) and m.get("vaultRoot") == child.name:
+            found.append(path)
+    if len(found) > 1:
+        names = ", ".join(p.relative_to(target).as_posix() for p in found)
+        raise ValueError(f"more than one 1.x vault in this repo ({names}); pass --vault-root "
+                         f"to say which one to upgrade")
+    return paths + found
+
+
 def has_notes_folder(parent: Path) -> bool:
     """Whether `parent` holds a chiron notes folder, under its current or a former name.
 
@@ -1028,6 +1058,21 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             if legacy.is_file():
                 actions.append(plan_convert(legacy, dest_rel, item))
                 continue
+            # A 1.x config under a vault this run found no manifest for (lost, unreadable,
+            # or two vaults and the other one chosen): converting it would be a guess, and
+            # seeding beside it would shadow it — the run would look done while every value
+            # in it went back to the default. Neither, until a person says which vault.
+            stray = sorted(p.relative_to(target).as_posix()
+                           for p in target.glob(f"*/{LEGACY_CONFIG_REL}")
+                           if p.is_file() and not p.parent.parent.is_symlink())
+            if stray:
+                actions.append(dict(
+                    action="unconverted", dest=stray[0], src=item.src, cls=item.cls, sha="",
+                    note=f"a 1.x config with no manifest this run read, so {CONFIG_REL} is "
+                         f"not seeded over it — move it to {LEGACY_CONFIG_REL} and re-run to "
+                         f"convert it, or delete it to take a fresh config"
+                         + (f" (also: {', '.join(stray[1:])})" if stray[1:] else "")))
+                continue
 
         if not dest.exists():
             actions.append(dict(action="add", dest=dest_rel, src=item.src, cls=item.cls,
@@ -1910,11 +1955,17 @@ def main() -> int:
                   f"--apply writes a new manifest.", file=sys.stderr)
         return found or {}
 
-    manifest = _manifest(target / MANIFEST_REL)
-    for cand in LEGACY_MANIFEST_DIRS:
-        if manifest:
-            break
-        manifest = _manifest(target / cand / MANIFEST_REL)
+    manifest, manifest_path = _manifest(target / MANIFEST_REL), target / MANIFEST_REL
+    if not manifest:
+        try:
+            legacy = legacy_manifest_paths(target, args.vault_root)
+        except ValueError as e:
+            print(f"✗ {e}", file=sys.stderr)
+            return 2
+        for path in legacy:
+            manifest, manifest_path = _manifest(path), path
+            if manifest:
+                break
 
     # With no manifest, an explicit flag wins; only without one is the layout guessed.
     vault_prefix = None
@@ -2129,8 +2180,9 @@ def main() -> int:
             print(f"✗ manifest not written: {MANIFEST_REL} — {e.strerror or e}. The files "
                   "above were; the next run reads them against the old manifest.")
             return 1
-        for cand in LEGACY_MANIFEST_DIRS:                   # one manifest, or the next run
-            legacy = target / cand / MANIFEST_REL           # reads a stale layout as current
+        # One manifest, or the next run reads a stale layout as current: the 1.x one this
+        # run read, wherever its vault was, and any left in docs/.
+        for legacy in {manifest_path, *(target / c / MANIFEST_REL for c in LEGACY_MANIFEST_DIRS)}:
             if legacy != mpath:
                 legacy.unlink(missing_ok=True)
         rc = report(mode, actions, shown, applied=True, new_keys=new_keys,
