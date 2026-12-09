@@ -104,6 +104,184 @@ LEGACY_MANIFEST_DIRS = ("docs/",)               # where <2.0.0 kept it, under th
 LEGACY_SOURCE_DIRS = ("ideaVerse",)             # the notes folder's name before 3.0.0
 
 
+def manifest_kind(target: Path, folder: str) -> tuple[str, Path | None, str]:
+    """What `<folder>/aiOS/.chiron-install.json` is, as (kind, path, why):
+
+    - "none": there is no such file, or it cannot be reached.
+    - "vault": a 1.x manifest of this folder's vault. The path is given under the folder
+      its vaultRoot names, so a symlinked alias of the vault resolves to the vault.
+    - "other": a chiron install of its own — from 2.0.0 on, or a 1.x one at a package's
+      root (vaultRoot `.`), as a monorepo package has. Neither a vault to upgrade here nor
+      a config to hold.
+    - "moved": a 1.x manifest naming a folder that holds no vault now — gone, or reused
+      for something else: the vault was moved after 1.x installed it. `why` says so.
+    - "copy": a 1.x manifest naming another folder that still holds a vault, of whatever
+      version it has been upgraded to since — this folder is a backup of it. `why` says
+      so.
+    - "unreadable": not a manifest this chiron can read."""
+    path = target / folder / MANIFEST_REL
+    try:
+        if not path.is_file():
+            return "none", None, ""
+    except OSError:
+        return "none", None, ""
+    m = read_json(path, None)
+    if not isinstance(m, dict):
+        return "unreadable", path, ""
+    if isinstance(m.get("chironVersion"), str) and semver(m["chironVersion"]) >= (2, 0, 0):
+        return "other", path, ""
+    named = m.get("vaultRoot")
+    if m.get("vaultAtRepoRoot") is True or (isinstance(named, str) and named.strip()
+                                             and os.path.normpath(named) == "."):
+        return "other", path, ""
+    if not _inside(named):
+        return "unreadable", path, ""
+    named = os.path.normpath(named)
+    try:
+        same = os.path.samefile(target / folder, target / named)
+    except OSError:
+        same = os.path.normpath(folder) == named
+    try:
+        # Or its own manifest says it is one: atlas/'s only file is a seed the consumer
+        # may have deleted, and a clone keeps no empty folder.
+        theirs = read_json(target / named / MANIFEST_REL, None)
+        named_is_vault = holds_vault(target / named) or (
+            isinstance(theirs, dict) and isinstance(theirs.get("vaultRoot"), str)
+            and os.path.normpath(theirs["vaultRoot"]) == named)
+    except OSError:
+        named_is_vault = True
+    if not same and named_is_vault:
+        return "copy", path, (f"⚠ {folder}/ looks like a copy of the 1.x vault in {named}/ "
+                              f"(its manifest names {named}/), so it is left as it is.")
+    if not same:
+        return "moved", path, (f"{folder}/{MANIFEST_REL} says its vault is {named}/, not "
+                               f"{folder}/, and {named}/ holds no vault — it was moved "
+                               f"after it was installed. Move it back to {named}/ (moving "
+                               f"aside whatever is there now) and run again; or, if "
+                               f"{folder}/ is an old copy kept for reference, delete its "
+                               f"{MANIFEST_REL}")
+    return "vault", target / named / MANIFEST_REL, ""
+
+
+def legacy_manifest(target: Path, vault_root: str | None) -> Path | None:
+    """The 1.x manifest to upgrade from, or None. 1.x kept it under the vault, at
+    `<vault>/aiOS/.chiron-install.json`, wherever --vault-root put the vault.
+
+    Without --vault-root, every top-level folder is looked in, symlinked ones too (1.x
+    followed a symlinked vault), so a vault installed as `--vault-root notes` upgrades
+    without the consumer remembering the flag. What counts is manifest_kind's "vault";
+    an alias of one vault is the same vault. One that cannot be read counts only in
+    `docs/`, where it always has (the run then warns that it adopts); anywhere else it
+    is passed over with a warning.
+
+    Given --vault-root, that folder's manifest is the one. When it has none, a 1.x vault
+    elsewhere is not quietly passed over: the run would install a second vault beside it.
+
+    Refused (ValueError) rather than guessed: two 1.x vaults and no flag; a flag naming a
+    folder with no 1.x vault while another holds one; and a "moved" manifest, since
+    upgrading it would recreate the old folder. A folder that cannot be read is passed
+    over, not a crash."""
+    def look(folder: str, explicit: bool, quiet: bool = False):
+        """(path, None) for a 1.x manifest to upgrade from, (None, why) for a refusal,
+        or (None, None) for none."""
+        kind, path, why = manifest_kind(target, folder)
+        if kind == "vault":
+            return path, None
+        if kind == "moved":
+            return None, why
+        if kind == "copy" and not quiet:
+            print(why, file=sys.stderr)
+        if kind == "unreadable":
+            if explicit:
+                return path, None
+            if not quiet:
+                print(f"⚠ {folder}/{MANIFEST_REL} is not a manifest this chiron can read, so "
+                      f"{folder}/ is not taken for a 1.x vault; pass --vault-root {folder} "
+                      f"if it is one.", file=sys.stderr)
+        return None, None
+
+    def real(path: Path):
+        """The file itself — an alias, or another spelling on a case-insensitive disk,
+        is the same file."""
+        try:
+            st = os.stat(path)
+            return st.st_dev, st.st_ino
+        except OSError:
+            return str(path)
+
+    def scan(skip: str | None = None):
+        found, refused, seen = [], [], set()
+        if skip:
+            seen.add(real(target / skip / MANIFEST_REL))
+        try:
+            children = sorted(c.name for c in target.iterdir())
+        except OSError:
+            children = []
+        for name in children:
+            path, why = look(name, explicit=not skip and f"{name}/" in LEGACY_MANIFEST_DIRS,
+                             quiet=bool(skip))
+            if path and real(path) not in seen:
+                seen.add(real(path))
+                found.append(path)
+            elif why:
+                refused.append(why)
+        return found, refused
+
+    def names(paths):
+        return ", ".join(p.parent.parent.relative_to(target).as_posix() + "/" for p in paths)
+
+    if vault_root:
+        folder = os.path.normpath(vault_root.strip("/"))
+        path, why = look(folder, explicit=True)
+        if why:
+            raise ValueError(why)
+        others, _ = scan(skip=folder)
+        if not path and others:
+            raise ValueError(f"--vault-root {folder} names no 1.x vault, but "
+                             f"{'one is in' if len(others) == 1 else 'there are some in'} "
+                             f"{names(others)}; pass --vault-root naming it to upgrade it")
+        if path and others:
+            print(f"⚠ only {folder}/ is upgraded: the 1.x vault in {names(others)} is left "
+                  f"as it is, and once this run writes {MANIFEST_REL}, no later run looks "
+                  f"for it.", file=sys.stderr)
+        return path
+    found, refused = scan()
+    if refused:
+        raise ValueError("\n  ".join(refused))
+    if len(found) > 1:
+        raise ValueError(f"more than one 1.x vault in this repo ({names(found)}); pass "
+                         f"--vault-root to say which one to upgrade")
+    return found[0] if found else None
+
+
+def is_vault_config(target: Path, path: Path) -> bool:
+    """Whether `path` (`<dir>/aiOS/aios.config.json`) is a 1.x vault's config: a file
+    in a folder that holds_vault, not some other tool's file that shares the name, nor
+    a package's own chiron install: one with a manifest of its own (manifest_kind
+    "other"), or with a `.claude/skills/` of its own — where chiron puts its skills,
+    and 1.x only ever at the repo root (a `.claude/` with only Claude Code's local settings
+    in it is just where someone ran Claude Code). Nor a copy of a vault (manifest_kind "copy"): its config is a backup's, and
+    converting it would bring back whatever it held then. A path that cannot be read
+    is not one."""
+    vault = path.parent.parent
+    try:
+        return (path.is_file() and holds_vault(vault)
+                and not (vault / ".claude" / "skills").is_dir()
+                and manifest_kind(target, vault.relative_to(target).as_posix())[0]
+                not in ("other", "copy"))
+    except OSError:
+        return False
+
+
+def holds_vault(folder: Path) -> bool:
+    """Whether `folder` holds a chiron vault of any version: a notes folder's `atlas/`,
+    which every version ships a file in. Not has_notes_folder: that also wants
+    `efforts/`, which a new vault leaves empty — and git does not keep an empty folder,
+    so every clone of one lacks it. Not `aiOS/` either: another tool's
+    `aiOS/aios.config.json` has one too."""
+    return any((folder / d / "atlas").is_dir() for d in ("vault", *LEGACY_SOURCE_DIRS))
+
+
 def has_notes_folder(parent: Path) -> bool:
     """Whether `parent` holds a chiron notes folder, under its current or a former name.
 
@@ -1028,6 +1206,23 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             if legacy.is_file():
                 actions.append(plan_convert(legacy, dest_rel, item))
                 continue
+            # A 1.x config under a vault this run found no manifest for (lost, unreadable,
+            # or two vaults and the other one chosen): converting it would be a guess, and
+            # seeding beside it would shadow it — the run would look done while every value
+            # in it went back to the default. Neither, until a person says which vault.
+            stray = sorted(p.relative_to(target).as_posix()
+                           for p in target.glob(f"*/{LEGACY_CONFIG_REL}")
+                           if is_vault_config(target, p))
+            if stray:
+                actions.append(dict(
+                    action="unconverted", dest=stray[0], src=item.src, cls=item.cls, sha="",
+                    note=f"a 1.x vault's config with no manifest this run read, so {CONFIG_REL} is "
+                         f"not seeded over it — before any --apply, move it to "
+                         f"{LEGACY_CONFIG_REL} and re-run with --vault-root "
+                         f"{Path(stray[0]).parts[0]} to convert it, or delete it to take a "
+                         f"fresh config"
+                         + (f" (also: {', '.join(stray[1:])})" if stray[1:] else "")))
+                continue
 
         if not dest.exists():
             actions.append(dict(action="add", dest=dest_rel, src=item.src, cls=item.cls,
@@ -1910,11 +2105,16 @@ def main() -> int:
                   f"--apply writes a new manifest.", file=sys.stderr)
         return found or {}
 
-    manifest = _manifest(target / MANIFEST_REL)
-    for cand in LEGACY_MANIFEST_DIRS:
-        if manifest:
-            break
-        manifest = _manifest(target / cand / MANIFEST_REL)
+    manifest, manifest_path = _manifest(target / MANIFEST_REL), target / MANIFEST_REL
+    if not manifest:
+        try:
+            # --at-repo-root too: an existing install decides its own layout.
+            legacy = legacy_manifest(target, args.vault_root)
+        except ValueError as e:
+            print(f"✗ {e}", file=sys.stderr)
+            return 2
+        if legacy:
+            manifest, manifest_path = _manifest(legacy), legacy
 
     # With no manifest, an explicit flag wins; only without one is the layout guessed.
     vault_prefix = None
@@ -2129,10 +2329,11 @@ def main() -> int:
             print(f"✗ manifest not written: {MANIFEST_REL} — {e.strerror or e}. The files "
                   "above were; the next run reads them against the old manifest.")
             return 1
-        for cand in LEGACY_MANIFEST_DIRS:                   # one manifest, or the next run
-            legacy = target / cand / MANIFEST_REL           # reads a stale layout as current
-            if legacy != mpath:
-                legacy.unlink(missing_ok=True)
+        # One manifest, or the next run reads a stale layout as current: the 1.x one this
+        # run read, wherever its vault was. Only that one — another 1.x vault's manifest
+        # is how that vault is ever upgraded.
+        if manifest_path != mpath:
+            manifest_path.unlink(missing_ok=True)
         rc = report(mode, actions, shown, applied=True, new_keys=new_keys,
                     base=(base, base_from), config_readable=config_readable,
                     config_rel=config_in_use(target, vault_prefix))

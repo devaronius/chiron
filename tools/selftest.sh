@@ -1770,5 +1770,206 @@ else
   bad "v1.0.0 is not in this clone: fetch the tags, then re-run"
 fi
 
+# ── 26. a 1.x vault outside docs/ ─────────────────
+head1 "26. 1.x — a vault installed with --vault-root notes upgrades, not adopts"
+# 1.x kept its manifest under the vault, and only docs/ was looked in: a vault anywhere
+# else adopted, a fresh TOML config was seeded beside the JSON one (every value back to
+# its default) and the whole aiOS added a second time. Every 1.x test above used docs/.
+if git -C "$CHIRON" rev-parse -q --verify "v1.0.0^{commit}" >/dev/null; then
+  OLD1="$WORK/chiron-v1"
+  [ -d "$OLD1" ] || { mkdir -p "$OLD1" && git -C "$CHIRON" archive v1.0.0 | tar -x -C "$OLD1"; }
+  v1_notes () {   # a v1.0.0 install under notes/ whose config holds a value of the team's own
+    local t; t=$(new_repo "$1")
+    python3 "$OLD1/tools/chiron-install.py" --target "$t" --apply --project-name V1 \
+      --vault-root "${2:-notes}" >/dev/null 2>&1
+    python3 - "$t/${2:-notes}/aiOS/aios.config.json" <<'PY'
+import json, sys
+c = json.load(open(sys.argv[1])); c["codeVocabulary"] = ["widget"]
+open(sys.argv[1], "w").write(json.dumps(c, indent=2) + "\n")
+PY
+    echo "$t"
+  }
+  for flag in without with; do
+    T73=$(v1_notes "v1-notes-$flag")
+    args=(--target "$T73"); [ "$flag" = with ] && args+=(--vault-root notes)
+    out=$(inst "${args[@]}" --plan 2>&1)
+    check "$flag --vault-root: the plan is an upgrade that converts the config, not seeds it" \
+      "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*'; sect "$out" CONVERT 'aiOS/aios.config.toml'
+         sect "$out" ADD 'aiOS/aios.config.toml')" "$(printf 'mode: upgrade\n1\n0')"
+    inst "${args[@]}" --apply >/dev/null 2>&1
+    check "$flag --vault-root: the team's value is in the converted TOML" \
+      "$(tget "$T73/aiOS/aios.config.toml" 'c.get("codeVocabulary")')" "['widget']"
+    check "$flag --vault-root: nothing left in notes/aiOS — no JSON, no manifest, no second aiOS" \
+      "$(find "$T73/notes/aiOS" -type f | wc -l | tr -d ' ')" "0"
+    out=$(inst --target "$T73" --plan 2>&1)
+    check "$flag --vault-root: the next run verifies, adding nothing" \
+      "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*'; sect "$out" ADD '')" "$(printf 'mode: verify\n0')"
+  done
+
+  # Two 1.x vaults: which one is upgraded is the consumer's call, not the installer's.
+  T74=$(v1_notes v1-two-vaults)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T74" --apply --project-name V1 \
+    --vault-root kb >/dev/null 2>&1
+  inst --target "$T74" --plan >/dev/null 2>&1
+  check "two 1.x vaults and no --vault-root: refused" "$?" "2"
+  out=$(inst --target "$T74" --plan --vault-root kb 2>&1)
+  check "with --vault-root kb, that one upgrades, warning that notes/ is left as it is" \
+    "$(grep -o 'mode: [a-z]*' <<<"$out"; grep -c 'the 1.x vault in notes/ is left' <<<"$out")" \
+    "$(printf 'mode: upgrade\n1')"
+  # docs/ is one of the two as much as any other folder. (1.x itself would upgrade docs/
+  # rather than install a second vault, so notes/ is brought in from another repo.)
+  T76=$(new_repo v1-docs-and-notes)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T76" --apply --project-name V1 >/dev/null 2>&1
+  cp -R "$(v1_notes v1-notes-donor)/notes" "$T76/"
+  inst --target "$T76" --plan >/dev/null 2>&1
+  check "a 1.x vault in docs/ and another in notes/, no flag: refused" "$?" "2"
+
+  # A flag naming one folder is never traded for a vault in another, nor does it install
+  # a second vault beside one: kb/ holds none, notes/ does, so the run is refused.
+  T77=$(v1_notes v1-flag-names-other)
+  out=$(inst --target "$T77" --plan --vault-root kb 2>&1); rc=$?
+  check "--vault-root kb with the 1.x vault in notes/: refused, naming notes/" \
+    "$rc $(grep -c 'names no 1.x vault, but one is in notes/' <<<"$out")" "2 1"
+
+  # The flag picks one of two; the other keeps its manifest, so it can still be upgraded.
+  inst --target "$T76" --apply --vault-root notes >/dev/null 2>&1
+  [ -f "$T76/docs/aiOS/.chiron-install.json" ] && [ ! -e "$T76/notes/aiOS/.chiron-install.json" ] \
+    && ok "--vault-root notes upgrades notes/ and leaves docs/' 1.x manifest alone" \
+    || bad "--vault-root notes upgrades notes/ and leaves docs/' 1.x manifest alone"
+
+  # The flag spelled another way still names the folder; a symlinked vault is followed,
+  # as 1.x followed it. Both upgraded on main, and must still.
+  T80=$(new_repo v1-docs-spelled)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T80" --apply --project-name V1 >/dev/null 2>&1
+  check "a docs/ vault with --vault-root ./docs: upgrades" \
+    "$(inst --target "$T80" --plan --vault-root ./docs 2>&1 | head -1 | grep -o 'mode: [a-z]*')" \
+    "mode: upgrade"
+  mkdir -p "$WORK/v1-docs-store"; mv "$T80/docs" "$WORK/v1-docs-store/docs"
+  ln -s "$WORK/v1-docs-store/docs" "$T80/docs"
+  out=$(inst --target "$T80" --plan 2>&1)
+  check "a symlinked docs/ vault, no flag: upgrades, converting its config" \
+    "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*'; sect "$out" CONVERT 'aiOS/aios.config.toml')" \
+    "$(printf 'mode: upgrade\n1')"
+
+  # A package with a chiron install of its own (2.0.0 on) is not a 1.x vault: it neither
+  # blocks an install at the root nor the upgrade of a 1.x vault beside it.
+  T81=$(v1_notes v1-beside-package); mkdir -p "$T81/pkg"
+  inst --target "$T81/pkg" --apply --project-name Pkg >/dev/null 2>&1
+  out=$(inst --target "$T81" --plan 2>&1); rc=$?
+  check "a 1.x notes/ vault beside a package's own chiron install: upgrades" \
+    "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*')" "mode: upgrade"
+  # A package whose own install puts its vault at its root has vault/ and
+  # aiOS/aios.config.json side by side — a 1.x vault's layout. Neither that (today's
+  # install) nor a 1.x one at the package's root is a vault, or a config, of the repo's:
+  # the root install seeds its own config, says nothing, and exits 0.
+  for how in today v1; do
+    T82=$(new_repo "package-at-root-$how"); mkdir -p "$T82/pkg"
+    if [ "$how" = today ]; then inst --target "$T82/pkg" --apply --project-name Pkg --at-repo-root
+    else python3 "$OLD1/tools/chiron-install.py" --target "$T82/pkg" --apply --project-name Pkg \
+           --at-repo-root; fi >/dev/null 2>&1
+    out=$(inst --target "$T82" --plan 2>&1); rc=$?
+    check "a fresh install beside a package installed at its own root ($how): seeded as usual" \
+      "$rc $(grep -o 'mode: [a-z]*' <<<"$out") $(sect "$out" ADD 'aiOS/aios.config.toml') $(sect "$out" UNCONVERTED '') $(grep -c '^⚠' <<<"$out")" \
+      "0 mode: install 1 0 0"
+  done
+
+  # Its manifest gone (manifests are committed, but), a package is still not a lost 1.x
+  # vault: it has a .claude/ of its own, which 1.x only ever put at the repo root.
+  rm "$T82/pkg/aiOS/.chiron-install.json"
+  out=$(inst --target "$T82" --plan 2>&1); rc=$?
+  check "and with the package's own manifest gone: still seeded as usual" \
+    "$rc $(sect "$out" ADD 'aiOS/aios.config.toml') $(sect "$out" UNCONVERTED '')" "0 1 0"
+
+  # A backup of the vault beside it is a copy, not the vault moved; and --at-repo-root
+  # does not override the layout a 1.x install already has, as it never did.
+  T84=$(new_repo v1-docs-backup)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T84" --apply --project-name V1 >/dev/null 2>&1
+  # As a clone has it: git keeps no empty folder, and a new vault's efforts/ is empty.
+  rm -rf "$T84/docs/ideaVerse/efforts"
+  cp -R "$T84/docs" "$T84/docs-backup"
+  # And atlas/'s only file is a seed the consumer may delete: the live vault is still
+  # told by its own manifest.
+  rm -rf "$T84/docs/ideaVerse/atlas"
+  out=$(inst --target "$T84" --plan 2>&1)
+  check "a docs/ vault with a docs-backup/ copy beside it: upgrades docs/, saying the copy is left" \
+    "$(grep -o 'mode: [a-z]*' <<<"$out"; grep -c 'docs-backup/ looks like a copy' <<<"$out")" \
+    "$(printf 'mode: upgrade\n1')"
+  # Once docs/ is upgraded it has no 1.x manifest to recognise it by. Its manifest at the
+  # root lost too, the backup is still a copy — not the vault moved — and its config is
+  # not offered in place of the team's.
+  T85=$(new_repo v1-docs-backup-upgraded); cp -R "$T84/." "$T85/"
+  inst --target "$T85" --apply >/dev/null 2>&1
+  rm "$T85/aiOS/.chiron-install.json" "$T85/aiOS/aios.config.toml"
+  out=$(inst --target "$T85" --plan 2>&1); rc=$?
+  check "upgraded beside its backup, root manifest and config lost: an adopt, not a refusal" \
+    "$rc $(grep -o 'mode: [a-z]*' <<<"$out") $(sect "$out" UNCONVERTED 'docs-backup')" "1 mode: adopt 0"
+  rm -rf "$T84/docs-backup"
+  out=$(inst --target "$T84" --plan --at-repo-root 2>&1)
+  check "a docs/ vault with --at-repo-root: still that vault's upgrade" \
+    "$(grep -o 'mode: [a-z]*' <<<"$out"; sect "$out" CONVERT 'aiOS/aios.config.toml')" \
+    "$(printf 'mode: upgrade\n1')"
+  if [ -d "$T84/DOCS" ]; then      # a case-insensitive disk: DOCS is docs, not a second vault
+    out=$(inst --target "$T84" --plan --vault-root DOCS 2>&1)
+    check "--vault-root DOCS on a case-insensitive disk: upgrades, warning of nothing" \
+      "$(grep -o 'mode: [a-z]*' <<<"$out"; grep -c '^⚠' <<<"$out")" "$(printf 'mode: upgrade\n0')"
+  fi
+
+  # An alias of the vault is the same vault, not a second one.
+  T83=$(new_repo v1-docs-alias)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T83" --apply --project-name V1 >/dev/null 2>&1
+  ln -s docs "$T83/documentation"
+  check "a docs/ vault with a documentation -> docs alias: upgrades" \
+    "$(inst --target "$T83" --plan 2>&1 | grep -o 'mode: [a-z]*')" "mode: upgrade"
+
+  # Moved after 1.x installed it: its manifest still names notes/. Upgrading it would
+  # recreate notes/ beside it, so the run says what happened instead.
+  T78=$(v1_notes v1-moved); mv "$T78/notes" "$T78/kb"
+  for flag in without with; do
+    args=(--target "$T78"); [ "$flag" = with ] && args+=(--vault-root kb)
+    out=$(inst "${args[@]}" --plan 2>&1); rc=$?
+    check "a vault moved from notes/ to kb/, $flag --vault-root: refused, naming notes/" \
+      "$rc $(grep -c 'says its vault is notes/' <<<"$out")" "2 1"
+  done
+
+  # Moved out of docs/, with docs/ then reused for something else: still the vault moved,
+  # not a copy of a docs/ vault — a copy would leave its config to be shadowed.
+  T86=$(new_repo v1-docs-moved-reused)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T86" --apply --project-name V1 >/dev/null 2>&1
+  mv "$T86/docs" "$T86/notes"; mkdir "$T86/docs"; echo '# api' > "$T86/docs/api.md"
+  out=$(inst --target "$T86" --plan 2>&1); rc=$?
+  check "a vault moved out of docs/, docs/ reused: refused as moved, the way out named" \
+    "$rc $(grep -c 'docs/ holds no vault' <<<"$out") $(grep -c 'old copy kept for reference' <<<"$out")" \
+    "2 1 1"
+
+  # Some other tool's aiOS/aios.config.json — no chiron notes beside it — is not a vault's.
+  T79=$(new_repo other-aios-config); mkdir -p "$T79/pkg/aiOS" "$T79/locked"
+  echo '{}' > "$T79/pkg/aiOS/aios.config.json"; chmod 000 "$T79/locked"
+  out=$(inst --target "$T79" --plan 2>&1); rc=$?
+  chmod 755 "$T79/locked"
+  check "a fresh install beside an unreadable folder and another tool's aios.config.json: seeded as usual" \
+    "$rc $(sect "$out" ADD 'aiOS/aios.config.toml') $(sect "$out" UNCONVERTED '')" "0 1 0"
+
+  # The manifest lost: nothing says this is a vault to upgrade, but its config must not be
+  # shadowed by a fresh one — UNCONVERTED, naming it, and no TOML written.
+  T75=$(v1_notes v1-notes-lost-manifest)
+  rm "$T75/notes/aiOS/.chiron-install.json"
+  # Claude Code run from inside the vault leaves a .claude/ there; that is no package.
+  # And as cloned, with no empty efforts/.
+  rm -rf "$T75/notes/ideaVerse/efforts"
+  mkdir -p "$T75/notes/.claude"; echo '{}' > "$T75/notes/.claude/settings.local.json"
+  out=$(inst --target "$T75" --plan 2>&1)
+  check "a lost manifest: the 1.x config is UNCONVERTED, and no TOML is seeded beside it" \
+    "$(sect "$out" UNCONVERTED 'notes/aiOS/aios.config.json'; sect "$out" ADD 'aiOS/aios.config.toml')" \
+    "$(printf '1\n0')"
+  check "and its advice names the flag that keeps the vault in notes/" \
+    "$(grep -c 're-run with --vault-root notes' <<<"$out")" "1"
+  inst --target "$T75" --apply >/dev/null 2>&1
+  [ ! -e "$T75/aiOS/aios.config.toml" ] && [ -f "$T75/notes/aiOS/aios.config.json" ] \
+    && ok "and the apply leaves the JSON where it is, with no TOML to shadow it" \
+    || bad "and the apply leaves the JSON where it is, with no TOML to shadow it"
+else
+  bad "v1.0.0 is not in this clone: fetch the tags, then re-run"
+fi
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
