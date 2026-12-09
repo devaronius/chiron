@@ -104,7 +104,7 @@ LEGACY_MANIFEST_DIRS = ("docs/",)               # where <2.0.0 kept it, under th
 LEGACY_SOURCE_DIRS = ("ideaVerse",)             # the notes folder's name before 3.0.0
 
 
-def manifest_kind(target: Path, folder: str, _depth: int = 0) -> tuple[str, Path | None, str]:
+def manifest_kind(target: Path, folder: str) -> tuple[str, Path | None, str]:
     """What `<folder>/aiOS/.chiron-install.json` is, as (kind, path, why):
 
     - "none": there is no such file, or it cannot be reached.
@@ -113,10 +113,10 @@ def manifest_kind(target: Path, folder: str, _depth: int = 0) -> tuple[str, Path
     - "other": a chiron install of its own — from 2.0.0 on, or a 1.x one at a package's
       root (vaultRoot `.`), as a monorepo package has. Neither a vault to upgrade here nor
       a config to hold.
-    - "moved": a 1.x manifest naming another folder — the vault was moved after 1.x
-      installed it. `why` says so.
-    - "copy": a 1.x manifest naming another folder that still holds that vault — a
-      backup of it, say. `why` says so.
+    - "moved": a 1.x manifest naming a folder that is gone — the vault was moved after
+      1.x installed it. `why` says so.
+    - "copy": a 1.x manifest naming another folder that is still there — a backup of the
+      vault, or an archive of one, whatever that folder has become since. `why` says so.
     - "unreadable": not a manifest this chiron can read."""
     path = target / folder / MANIFEST_REL
     try:
@@ -140,7 +140,11 @@ def manifest_kind(target: Path, folder: str, _depth: int = 0) -> tuple[str, Path
         same = os.path.samefile(target / folder, target / named)
     except OSError:
         same = os.path.normpath(folder) == named
-    if not same and _depth == 0 and manifest_kind(target, named, 1)[0] == "vault":
+    try:
+        named_exists = (target / named).exists()
+    except OSError:
+        named_exists = True
+    if not same and named_exists:
         return "copy", path, (f"⚠ {folder}/ looks like a copy of the 1.x vault in {named}/ "
                               f"(its manifest names {named}/), so it is left as it is.")
     if not same:
@@ -246,11 +250,14 @@ def is_vault_config(target: Path, path: Path) -> bool:
     beside a chiron notes folder, not some other tool's file that shares the name, nor
     a package's own chiron install: one with a manifest of its own (manifest_kind
     "other"), or with a `.claude/` of its own, which 1.x only ever put at the repo
-    root. A path that cannot be read is not one."""
+    root. Nor a copy of a vault (manifest_kind "copy"): its config is a backup's, and
+    converting it would bring back whatever it held then. A path that cannot be read
+    is not one."""
     vault = path.parent.parent
     try:
         return (path.is_file() and has_notes_folder(vault) and not (vault / ".claude").is_dir()
-                and manifest_kind(target, vault.relative_to(target).as_posix())[0] != "other")
+                and manifest_kind(target, vault.relative_to(target).as_posix())[0]
+                not in ("other", "copy"))
     except OSError:
         return False
 

@@ -1889,6 +1889,15 @@ PY
   check "a docs/ vault with a docs-backup/ copy beside it: upgrades docs/, saying the copy is left" \
     "$(grep -o 'mode: [a-z]*' <<<"$out"; grep -c 'docs-backup/ looks like a copy' <<<"$out")" \
     "$(printf 'mode: upgrade\n1')"
+  # Once docs/ is upgraded it has no 1.x manifest to recognise it by. Its manifest at the
+  # root lost too, the backup is still a copy — not the vault moved — and its config is
+  # not offered in place of the team's.
+  T85=$(new_repo v1-docs-backup-upgraded); cp -R "$T84/." "$T85/"
+  inst --target "$T85" --apply >/dev/null 2>&1
+  rm "$T85/aiOS/.chiron-install.json" "$T85/aiOS/aios.config.toml"
+  out=$(inst --target "$T85" --plan 2>&1); rc=$?
+  check "upgraded beside its backup, root manifest and config lost: an adopt, not a refusal" \
+    "$rc $(grep -o 'mode: [a-z]*' <<<"$out") $(sect "$out" UNCONVERTED 'docs-backup')" "1 mode: adopt 0"
   rm -rf "$T84/docs-backup"
   out=$(inst --target "$T84" --plan --at-repo-root 2>&1)
   check "a docs/ vault with --at-repo-root: still that vault's upgrade" \
