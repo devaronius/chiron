@@ -46,8 +46,8 @@ class ScopeCase(unittest.TestCase):
 #: What `researcher-scope.py` copies from `inspector-scope.py`, between its `shared with
 #: inspector-scope.py` markers.
 SHARED = ('HEAD_REFUSED_OPTIONS', 'SED_PRINT', 'ENV_ASSIGN', 'ALLOWED_OPERATORS', 'OPERATORS',
-          'EXPANSION_CHARS', '_Reject', '_lex', '_harmless_redirect', '_file_redirect',
-          'commands_joins_and_writes', '_resolve', '_land', '_abbreviates', 'FIND_VALUES',
+          'EXPANSION_CHARS', 'ASSIGNMENT_NAME', '_Reject', '_lex', '_expand_tilde',
+          '_harmless_redirect', '_file_redirect', 'commands_joins_and_writes', '_resolve', '_land', '_abbreviates', 'FIND_VALUES',
           'FIND_TESTS', 'SORT_SHORT', 'SORT_LONG', 'UNIQ_VALUES', 'UNIQ_SHORT', 'UNIQ_LONG',
           'GREP_SHORT', 'GREP_VALUES', 'GREP_LONG', 'RG_SHORT', 'RG_VALUES', 'RG_LONG',
           'OPTION_LISTS', '_unlisted_option', '_unlisted_find_predicate', 'refuse_head')
@@ -220,6 +220,50 @@ class TestRedirects(ScopeCase):
     def test_a_redirect_is_judged_where_cd_left_the_command(self):
         with tempfile.TemporaryDirectory() as directory:
             self.assertRefused(f'cd {directory} && echo x > {VAULT}x.md')
+
+
+class TestTildeIsExpandedWhereTheShellExpandsIt(ScopeCase):
+    """chiron#40, as `test_inspector_scope` pins it: `~` is the shell's only at the start
+    of an unquoted word. `echo x > '~/x'` and `curl -o'~/x'` write `./~/x`, and were
+    judged as `$HOME/x`. Each case runs with home and the working directory swapped
+    between a scratchpad and a folder outside, so a `~` read wrongly flips the verdict."""
+
+    LITERAL = ("'~/{}'", '\\~/{}', 'a~/{}')
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = pathlib.Path(tmp.name).resolve()
+        if 'scratchpad' in base.parts:
+            self.skipTest(f'the temp dir {base} is itself under a scratchpad')
+        self.pad, self.outside = base / 'scratchpad', base / 'outside'
+        for where in (self.pad, self.outside):
+            for folder in ('own', '~/own', 'a~/own'):
+                (where / folder).mkdir(parents=True)
+        patch = mock.patch.object(scope, 'CURL_HOSTS', ('https://dev.example.test/',))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def both_ways(self, command, spelled_literally):
+        verdicts = []
+        for home, cwd in ((self.pad, self.outside), (self.outside, self.pad)):
+            with mock.patch.dict(scope.os.environ, {'HOME': str(home)}):
+                verdicts.append(scope.refuse_bash(command, cwd) is None)
+        self.assertEqual(verdicts, [not spelled_literally, spelled_literally], command)
+
+    def test_a_redirect_a_cd_and_curl_dash_o(self):
+        shapes = ('echo x > {}', 'cd {} && echo x > y.txt',
+                  'curl -sS https://dev.example.test/ -o {}')
+        for shape in shapes:
+            target = 'own' if shape.startswith('cd') else 'x.txt'
+            with self.subTest(shape=shape):
+                self.both_ways(shape.format(f'~/{target}'), spelled_literally=False)
+            for spelling in self.LITERAL:
+                with self.subTest(shape=shape, spelling=spelling):
+                    self.both_ways(shape.format(spelling.format(target)),
+                                   spelled_literally=True)
+        # An option's value glued on is never at a word's start: `-o~/x` is `./~/x`.
+        self.both_ways('curl -sS https://dev.example.test/ -o~/x.txt', spelled_literally=True)
 
 
 class TestBashAllowlist(ScopeCase):

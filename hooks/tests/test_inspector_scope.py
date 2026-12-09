@@ -837,6 +837,139 @@ class TestWritesLandWhereSymlinksLead(TempTree):
             self.assertRefused(f'git worktree add --detach {target} origin/x')
 
 
+class TestTildeIsExpandedWhereTheShellExpandsIt(TempTree):
+    """chiron#40: the shell expands `~` only at the start of an unquoted word, and the
+    hook expanded every path word. `echo x > '~/x'` was judged as `$HOME/x` while the
+    shell wrote `./~/x` — a boundary judging a path other than the one written.
+
+    Each case is run twice, with home and the working directory swapped between the
+    scratchpad and `outside/`, so a `~` read the wrong way lands on the other verdict."""
+
+    LITERAL = ("'~/{}'", '\\~/{}', 'a~/{}')
+
+    def at(self, home, cwd, command):
+        """Refused (a reason) or not (None), with HOME and the working directory set."""
+        with mock.patch.dict(scope.os.environ, {'HOME': str(home)}):
+            return scope.refuse_bash(command, cwd)
+
+    def both_ways(self, command, spelled_literally):
+        """[command] is judged at home when the `~` is the shell's, else in the cwd."""
+        home_in_pad = self.at(self.pad, self.outside, command)
+        cwd_in_pad = self.at(self.outside, self.pad, command)
+        if spelled_literally:
+            self.assertIsNotNone(home_in_pad, f'judged at home: {command}')
+            self.assertIsNone(cwd_in_pad, f'judged at home: {command}')
+        else:
+            self.assertIsNone(home_in_pad, f'not judged at home: {command}')
+            self.assertIsNotNone(cwd_in_pad, f'not judged at home: {command}')
+
+    def test_a_redirect(self):
+        self.both_ways('echo x > ~/x.txt', spelled_literally=False)
+        for spelling in self.LITERAL:
+            with self.subTest(spelling=spelling):
+                self.both_ways(f'echo x > {spelling.format("x.txt")}', spelled_literally=True)
+
+    def test_a_cd(self):
+        for where in (self.pad, self.outside):
+            for folder in ('own', '~/own', 'a~/own'):
+                (where / folder).mkdir(parents=True, exist_ok=True)
+        self.both_ways('cd ~/own && echo x > y.txt', spelled_literally=False)
+        for spelling in self.LITERAL:
+            with self.subTest(spelling=spelling):
+                self.both_ways(f'cd {spelling.format("own")} && echo x > y.txt',
+                               spelled_literally=True)
+
+    def test_git_dash_c(self):
+        # git runs only in a registered repository; register the one each reading means.
+        with registered(self.pad / 'repo', *(self.pad / s.format('repo').strip("'\\")
+                                             for s in self.LITERAL)):
+            self.both_ways('git -C ~/repo status', spelled_literally=False)
+            for spelling in self.LITERAL:
+                with self.subTest(spelling=spelling):
+                    self.both_ways(f'git -C {spelling.format("repo")} status',
+                                   spelled_literally=True)
+
+    def test_a_tilde_the_hook_cannot_resolve_is_refused(self):
+        # Where bash and zsh disagree, or name a folder the hook cannot know (QA of #40):
+        # `''~/x` and `~'me'/x` are literal to bash and expanded by zsh; `~name` is a user
+        # in bash and also any variable in zsh (`~HOME`); `~+`, `~-`, `~N` the directory
+        # stack; `a=~/x` is expanded by bash only; zsh's `=git` is git's own path.
+        for command in ("echo x > ''~/x", 'echo x > ""~/x', "echo x > ~'root'/x",
+                        'echo x > ~\\/x', 'echo x > ~""/x', "ls ~''",
+                        'echo x > ~HOME/x', 'ls ~root', 'echo x > ~+/x', 'cd ~- && ls',
+                        'ls ~1/x', 'ls a=~/x', 'ls PATH=a:~/bin', 'echo x > =git',
+                        'ls =python3',
+                        # QA round 2: a quote after the name, `+=`, an escape after `=`,
+                        # and `=` behind empty quotes still reach the same expansions.
+                        'echo x > a="x":~/x', "echo x > a='':~/x", 'echo x > a+=~/x',
+                        'echo x > a=\\b:~/x', "echo x > ''=git", 'echo x > ""=git',
+                        "ls 2>''=ls",
+                        # QA round 3: bash in a UTF-8 locale takes some non-ASCII bytes for
+                        # a name's letters, and expands these as assignments.
+                        'echo x > ê=~/x', 'echo x > ê+=~/x', 'echo x > aª=~/x'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+        # A `~` inside a word, a quoted one, and one after a non-assignment `=` or `:`
+        # are only text in both shells.
+        for command in ('git diff HEAD~1', 'git log main..HEAD~2', "grep 'a=~' f",
+                        'git log --grep=~', 'git show HEAD:~notes.md', 'ls PATH:~/bin',
+                        "ls '~root'", 'ls =', 'git log --format=%h~%s', "ls 'a'=~/x",
+                        'ls a\\=~/x', 'git log --grep==x'):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    @unittest.skipUnless(shutil.which('bash') and shutil.which('zsh'), 'needs bash and zsh')
+    def test_every_word_the_hook_takes_is_the_word_both_shells_give(self):
+        """The property itself: a word the reader accepts is what bash and zsh both pass
+        the program. Each shell prints the word, with HOME set, so a disagreement between
+        them that the reader lets through fails here."""
+        spellings = ['~', '~/', '~/x', '~//x', "'~/x'", '\\~/x', 'a~/x', '-o~/x',
+                     '--output=~/x', '~/\'x\'', 'x~', "''~/x", '""~/x', "~'root'/x",
+                     '~\\/x', '~""/x', '~HOME/x', '~root', '~+', 'a=~/x', 'a:~/x',
+                     'PATH=a:~/b', '=git', 'HEAD~1', '~nosuchuser/x', 'a="x":~/x',
+                     "a='':~/x", 'a+=~/x', 'a+=x:~/x', 'a=\\b:~/x', "''=ls", '""=ls',
+                     "'a'=~/x", 'a\\=~/x', '-a=~/x', 'a==~/x', 'ê=~/x', 'aª=~/x',
+                     'µ+=~/x', 'x:ê=~/x']
+        # A UTF-8 locale: macOS bash then takes some non-ASCII bytes for a name's letters.
+        env = {'HOME': str(self.pad), 'PATH': scope.os.environ.get('PATH', ''),
+               'LC_ALL': 'en_US.UTF-8', 'LANG': 'en_US.UTF-8'}
+        for spelling in spellings:
+            with self.subTest(spelling=spelling):
+                try:
+                    with mock.patch.dict(scope.os.environ, {'HOME': str(self.pad)}):
+                        words = [text for kind, text in scope._lex(f'printf {spelling}')
+                                 if kind == 'word']
+                except scope._Reject:
+                    continue                              # refused: nothing to compare
+                given = {shell: subprocess.run(
+                    [shell, '-c', f"printf '%s\\n' {spelling}"], env=env, cwd=self.outside,
+                    capture_output=True, text=True).stdout.rstrip('\n')
+                         for shell in ('bash', 'zsh')}
+                self.assertEqual(given, {'bash': words[1], 'zsh': words[1]})
+
+    def test_a_file_path_that_is_no_string_is_judged_as_before(self):
+        # Only a string is expanded; anything else reaches the Write rule as it came.
+        for value in (None, 123, ['~/x']):
+            payload = {'tool_name': 'Write', 'tool_input': {'file_path': value},
+                       'cwd': str(self.pad)}
+            with self.subTest(value=value), mock.patch('sys.stderr'):
+                try:
+                    self.assertEqual(scope.decide(payload), 2)
+                except (TypeError, AttributeError):
+                    pass                     # a crash: `main` refuses on any exception
+
+    def test_the_write_tool_still_expands_its_path(self):
+        # A tool's file_path is no shell word: the harness expands its `~`.
+        payload = {'tool_name': 'Write', 'tool_input': {'file_path': '~/x.md'},
+                   'cwd': str(self.outside)}
+        with mock.patch.dict(scope.os.environ, {'HOME': str(self.pad)}), \
+                mock.patch('sys.stderr'):
+            self.assertEqual(scope.decide(payload), 0)
+        with mock.patch.dict(scope.os.environ, {'HOME': str(self.outside)}), \
+                mock.patch('sys.stderr'):
+            self.assertEqual(scope.decide(payload), 2)
+
+
 class TestWorktreeRemoveAndPrune(TempTree):
     """`remove --force` deletes a worktree with whatever is uncommitted in it, and `prune`
     deletes the record of every worktree whose folder is missing — the author's too."""

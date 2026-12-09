@@ -300,6 +300,12 @@ OPERATORS = ('&&', '||', '>>', '<<', '>&', '&>', '<&', '>|', '|', '&', ';', '<',
              '(', ')')
 #: Characters the shell expands outside single quotes ($ and ` inside "…" too).
 EXPANSION_CHARS = set('{}*?[')
+#: The unquoted name before the first unquoted `=` (or `+=`) of a word bash reads as an
+#: assignment, and so expands a `~` after an unquoted `=` or `:` in — quotes after it or
+#: not (`a="x":~/x`). zsh does not. Any non-ASCII character counts as a name character:
+#: macOS bash reads a UTF-8 name a byte at a time and takes some bytes for letters, so it
+#: expands `ê=~/x` (QA of #40) — and a refusal too many is the safe side.
+ASSIGNMENT_NAME = re.compile(r'(?:[A-Za-z_]|[^\x00-\x7f])(?:[A-Za-z0-9_]|[^\x00-\x7f])*\+?')
 
 
 class _Reject(Exception):
@@ -317,6 +323,18 @@ def _lex(command: str) -> list[tuple[str, str]]:
 
     A redirection's file descriptor is the word right before it only when that word is
     unquoted digits: `2>&1` is fd 2, `w\\ 2>&1` is the word `w 2` and then `>&1`.
+
+    A `~` is expanded here, where bash and zsh both expand it and nowhere else: a bare
+    `~` at the very start of a word, unquoted, before a `/` or the word's end
+    (`_expand_tilde`). Every word is then what the program receives, so nothing
+    downstream expands a path again — a `'~/x'`, `\\~/x`, `a~/x` or the `~/x` in `-o~/x`
+    is a folder named `~` in both shells (#40). Where the two shells disagree the hook
+    cannot know which path is meant, so it refuses: a `~` after empty quotes (`''~/x`), a
+    tilde-prefix with a quoted part (`~'me'/x`, `~\\/x`), any `~name` (a user in bash; in
+    zsh also any variable, `~HOME`), an unquoted `~` after an unquoted `=` or `:` in a word
+    whose unquoted `NAME=` or `NAME+=` makes bash read it as an assignment (`a=~/x`,
+    `a="x":~/x`, `a+=~/x`: bash expands them), and a word whose first character, empty
+    quotes aside, is an unquoted `=` (zsh's `=git`, `''=git`, is git's own path).
     """
     # Anywhere, quoted or not: a backslash before a newline is a line continuation the
     # shell deletes (`--upload-pa\\<newline>ck=` runs as `--upload-pack=`), and a
@@ -325,13 +343,26 @@ def _lex(command: str) -> list[tuple[str, str]]:
         raise _Reject('one command per call — no newlines, quoted or escaped')
     tokens: list[tuple[str, str]] = []
     word, plain_digits, started, quote = '', True, False, None
+    # The word began with an unquoted `~`; where its first quoted or escaped character
+    # is; the last character added unquoted (None after a quoted one).
+    # Where its first unquoted `/` is — the tilde-prefix's end. Whether it is shaped like
+    # an assignment: None until its first unquoted `=`.
+    tilde, quoted_at, last_plain, slash_at, assignment = False, None, None, None, None
     i, n = 0, len(command)
 
     def end_word():
-        nonlocal word, plain_digits, started
+        nonlocal word, plain_digits, started, tilde, quoted_at, last_plain, slash_at, assignment
         if started:
-            tokens.append(('word', word))
+            tokens.append(('word', _expand_tilde(word, quoted_at, slash_at)
+                           if tilde else word))
         word, plain_digits, started = '', True, False
+        tilde, quoted_at, last_plain, slash_at, assignment = False, None, None, None, None
+
+    def mark_quoted():
+        nonlocal quoted_at, last_plain
+        if quoted_at is None:
+            quoted_at = len(word)
+        last_plain = None
 
     while i < n:
         char = command[i]
@@ -339,6 +370,7 @@ def _lex(command: str) -> list[tuple[str, str]]:
             if char == "'":
                 quote = None
             else:
+                mark_quoted()
                 word += char
             i += 1
             continue
@@ -349,9 +381,11 @@ def _lex(command: str) -> list[tuple[str, str]]:
                 raise _Reject(f'`{char}` inside double quotes expands; spell the value out')
             elif char == '\\' and i + 1 < n:
                 following = command[i + 1]
+                mark_quoted()
                 word += following if following in '$`"\\' else '\\' + following
                 i += 1
             else:
+                mark_quoted()
                 word += char
             i += 1
             continue
@@ -360,10 +394,12 @@ def _lex(command: str) -> list[tuple[str, str]]:
         elif char == '\\':
             if i + 1 >= n:
                 raise _Reject('a trailing backslash')
+            mark_quoted()
             word += command[i + 1]
             started, plain_digits = True, False
             i += 1
         elif char in ('"', "'"):
+            mark_quoted()
             quote, started, plain_digits = char, True, False
         elif char == '#' and not started:
             raise _Reject('a `#` comment — the shell drops what follows it, so the hook '
@@ -386,7 +422,25 @@ def _lex(command: str) -> list[tuple[str, str]]:
             i += len(op)
             continue
         else:
+            if char == '~' and not started:
+                tilde = True
+            elif char == '~' and not word:
+                raise _Reject('a `~` after empty quotes — zsh expands it and bash does not; '
+                              'spell the path out')
+            elif char == '~' and last_plain in ('=', ':') and assignment:
+                raise _Reject('an unquoted `~` after `=` or `:` in a NAME=value word — bash '
+                              'expands it there and zsh does not; spell the path out')
+            elif char == '=' and not word and i + 1 < n and command[i + 1] not in ' \t':
+                # `not word`: empty quotes before it (`''=git`) still leave zsh's `=`
+                # at the word's start.
+                raise _Reject('a word starting with `=` — zsh replaces `=name` with the path '
+                              'of the command `name`; quote it')
+            if char == '=' and assignment is None:
+                assignment = quoted_at is None and bool(ASSIGNMENT_NAME.fullmatch(word))
+            if char == '/' and slash_at is None:
+                slash_at = len(word)
             word += char
+            last_plain = char
             started = True
             if not char.isdigit():
                 plain_digits = False
@@ -395,6 +449,24 @@ def _lex(command: str) -> list[tuple[str, str]]:
         raise _Reject('unbalanced quotes')
     end_word()
     return tokens
+
+
+def _expand_tilde(word: str, quoted_at: int | None, slash_at: int | None) -> str:
+    """[word], which began with an unquoted `~`, as bash and zsh both expand it: a bare
+    `~` before the first unquoted `/` (or the word's end) becomes the home directory.
+
+    Refused where they disagree or the hook cannot know: a quoted part in the prefix
+    (`~'me'/x`, `~\\/x`, `~''/x` — literal to bash, expanded by zsh), and any `~name`:
+    a user's home, or in zsh also a variable's value (`~HOME`), a named directory, or the
+    directory stack (`~+`, `~-`, `~1`)."""
+    end = len(word) if slash_at is None else slash_at
+    if quoted_at is not None and quoted_at <= end:
+        raise _Reject('a `~` whose prefix is partly quoted — bash takes it literally and zsh '
+                      'expands it; spell the path out')
+    if end > 1:
+        raise _Reject(f'`{word[:end]}` — a user\'s home, or in zsh a variable or named '
+                      'directory, which the hook cannot resolve; spell the path out')
+    return os.path.expanduser('~') + word[end:]
 
 
 def _harmless_redirect(op: str, target: tuple[str, str] | None) -> bool:
@@ -483,8 +555,10 @@ def commands_joins_and_writes(command: str):
 
 def _resolve(path: str, cwd: pathlib.Path) -> pathlib.Path:
     """Where the SHELL's `cd` goes: `..` removed by spelling, as `cd` (logical, the default
-    in bash and zsh) does before it changes directory. Only `cd` is judged this way."""
-    target = pathlib.Path(os.path.expanduser(path))
+    in bash and zsh) does before it changes directory. Only `cd` is judged this way.
+    [path] is a word as `_lex` gives it, `~` already expanded where the shell expands it,
+    so nothing is expanded here: a `~` left in it is a folder of that name (#40)."""
+    target = pathlib.Path(path)
     return pathlib.Path(os.path.normpath(target if target.is_absolute() else cwd / target))
 
 
@@ -493,8 +567,9 @@ def _land(path: str, cwd: pathlib.Path) -> pathlib.Path:
     write creates. The OS walks the path one component at a time and follows a symlink
     before it reads the `..` after it, so `link/..` is the parent of wherever `link`
     points — not the folder `link` sits in, which is what `normpath` would say (#23).
-    A path not made yet is resolved as far as it exists."""
-    return pathlib.Path(os.path.realpath(cwd / os.path.expanduser(path)))
+    A path not made yet is resolved as far as it exists. As for `_resolve`, a `~` left in
+    [path] is a folder of that name (#40)."""
+    return pathlib.Path(os.path.realpath(cwd / path))
 
 
 def _within(path, root) -> bool:
@@ -1098,7 +1173,7 @@ def refuse_write(path: str, cwd: pathlib.Path | None = None) -> str | None:
     if not path:
         return 'no file_path'
     cwd = cwd or pathlib.Path.cwd()
-    spelled = pathlib.Path(os.path.expanduser(path))
+    spelled = pathlib.Path(path)
     landed = _land(path, cwd)
     # macOS paths ignore case: `.GIT/config` opens as `.git/config`, and a config
     # there makes git run a program of the writer's choosing.
@@ -1148,7 +1223,10 @@ def decide(payload: dict) -> int:
         reason = refuse_bash(supplied.get('command', ''),
                              pathlib.Path(payload.get('cwd') or REPO_ROOT))
     elif tool in ('Write', 'Edit', 'NotebookEdit'):
-        reason = refuse_write(supplied.get('file_path', ''),
+        # A tool's file_path is no shell word: its `~` is expanded, as it always was here.
+        # A Bash word arrives from `_lex` already expanded wherever the shell expands it.
+        path = supplied.get('file_path', '')
+        reason = refuse_write(os.path.expanduser(path) if isinstance(path, str) else path,
                               pathlib.Path(payload.get('cwd') or pathlib.Path.cwd()))
     else:
         return 0
