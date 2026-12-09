@@ -1873,6 +1873,33 @@ PY
       "0 mode: install 1 0 0"
   done
 
+  # Its manifest gone (manifests are committed, but), a package is still not a lost 1.x
+  # vault: it has a .claude/ of its own, which 1.x only ever put at the repo root.
+  rm "$T82/pkg/aiOS/.chiron-install.json"
+  out=$(inst --target "$T82" --plan 2>&1); rc=$?
+  check "and with the package's own manifest gone: still seeded as usual" \
+    "$rc $(sect "$out" ADD 'aiOS/aios.config.toml') $(sect "$out" UNCONVERTED '')" "0 1 0"
+
+  # A backup of the vault beside it is a copy, not the vault moved; and --at-repo-root
+  # does not override the layout a 1.x install already has, as it never did.
+  T84=$(new_repo v1-docs-backup)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T84" --apply --project-name V1 >/dev/null 2>&1
+  cp -R "$T84/docs" "$T84/docs-backup"
+  out=$(inst --target "$T84" --plan 2>&1)
+  check "a docs/ vault with a docs-backup/ copy beside it: upgrades docs/, saying the copy is left" \
+    "$(grep -o 'mode: [a-z]*' <<<"$out"; grep -c 'docs-backup/ looks like a copy' <<<"$out")" \
+    "$(printf 'mode: upgrade\n1')"
+  rm -rf "$T84/docs-backup"
+  out=$(inst --target "$T84" --plan --at-repo-root 2>&1)
+  check "a docs/ vault with --at-repo-root: still that vault's upgrade" \
+    "$(grep -o 'mode: [a-z]*' <<<"$out"; sect "$out" CONVERT 'aiOS/aios.config.toml')" \
+    "$(printf 'mode: upgrade\n1')"
+  if [ -d "$T84/DOCS" ]; then      # a case-insensitive disk: DOCS is docs, not a second vault
+    out=$(inst --target "$T84" --plan --vault-root DOCS 2>&1)
+    check "--vault-root DOCS on a case-insensitive disk: upgrades, warning of nothing" \
+      "$(grep -o 'mode: [a-z]*' <<<"$out"; grep -c '^⚠' <<<"$out")" "$(printf 'mode: upgrade\n0')"
+  fi
+
   # An alias of the vault is the same vault, not a second one.
   T83=$(new_repo v1-docs-alias)
   python3 "$OLD1/tools/chiron-install.py" --target "$T83" --apply --project-name V1 >/dev/null 2>&1

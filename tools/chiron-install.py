@@ -104,7 +104,7 @@ LEGACY_MANIFEST_DIRS = ("docs/",)               # where <2.0.0 kept it, under th
 LEGACY_SOURCE_DIRS = ("ideaVerse",)             # the notes folder's name before 3.0.0
 
 
-def manifest_kind(target: Path, folder: str) -> tuple[str, Path | None, str]:
+def manifest_kind(target: Path, folder: str, _depth: int = 0) -> tuple[str, Path | None, str]:
     """What `<folder>/aiOS/.chiron-install.json` is, as (kind, path, why):
 
     - "none": there is no such file, or it cannot be reached.
@@ -115,6 +115,8 @@ def manifest_kind(target: Path, folder: str) -> tuple[str, Path | None, str]:
       a config to hold.
     - "moved": a 1.x manifest naming another folder — the vault was moved after 1.x
       installed it. `why` says so.
+    - "copy": a 1.x manifest naming another folder that still holds that vault — a
+      backup of it, say. `why` says so.
     - "unreadable": not a manifest this chiron can read."""
     path = target / folder / MANIFEST_REL
     try:
@@ -138,6 +140,9 @@ def manifest_kind(target: Path, folder: str) -> tuple[str, Path | None, str]:
         same = os.path.samefile(target / folder, target / named)
     except OSError:
         same = os.path.normpath(folder) == named
+    if not same and _depth == 0 and manifest_kind(target, named, 1)[0] == "vault":
+        return "copy", path, (f"⚠ {folder}/ looks like a copy of the 1.x vault in {named}/ "
+                              f"(its manifest names {named}/), so it is left as it is.")
     if not same:
         return "moved", path, (f"{folder}/{MANIFEST_REL} says its vault is {named}/, not "
                                f"{folder}/ — the vault was moved after it was installed. "
@@ -171,6 +176,8 @@ def legacy_manifest(target: Path, vault_root: str | None) -> Path | None:
             return path, None
         if kind == "moved":
             return None, why
+        if kind == "copy" and not quiet:
+            print(why, file=sys.stderr)
         if kind == "unreadable":
             if explicit:
                 return path, None
@@ -181,10 +188,13 @@ def legacy_manifest(target: Path, vault_root: str | None) -> Path | None:
         return None, None
 
     def real(path: Path):
+        """The file itself — an alias, or another spelling on a case-insensitive disk,
+        is the same file."""
         try:
-            return path.resolve()
+            st = os.stat(path)
+            return st.st_dev, st.st_ino
         except OSError:
-            return path
+            return str(path)
 
     def scan(skip: str | None = None):
         found, refused, seen = [], [], set()
@@ -234,11 +244,12 @@ def legacy_manifest(target: Path, vault_root: str | None) -> Path | None:
 def is_vault_config(target: Path, path: Path) -> bool:
     """Whether `path` (`<dir>/aiOS/aios.config.json`) is a 1.x vault's config: a file
     beside a chiron notes folder, not some other tool's file that shares the name, nor
-    a package's own chiron install (manifest_kind "other"). A path that cannot be read
-    is not one."""
+    a package's own chiron install: one with a manifest of its own (manifest_kind
+    "other"), or with a `.claude/` of its own, which 1.x only ever put at the repo
+    root. A path that cannot be read is not one."""
     vault = path.parent.parent
     try:
-        return (path.is_file() and has_notes_folder(vault)
+        return (path.is_file() and has_notes_folder(vault) and not (vault / ".claude").is_dir()
                 and manifest_kind(target, vault.relative_to(target).as_posix())[0] != "other")
     except OSError:
         return False
@@ -2068,7 +2079,8 @@ def main() -> int:
     manifest, manifest_path = _manifest(target / MANIFEST_REL), target / MANIFEST_REL
     if not manifest:
         try:
-            legacy = None if args.at_repo_root else legacy_manifest(target, args.vault_root)
+            # --at-repo-root too: an existing install decides its own layout.
+            legacy = legacy_manifest(target, args.vault_root)
         except ValueError as e:
             print(f"✗ {e}", file=sys.stderr)
             return 2
