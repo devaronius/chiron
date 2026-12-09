@@ -192,6 +192,24 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Fixed
 
+- **Both scope hooks read `~` where the shell does** (#40). `inspector-scope.py` and
+  `researcher-scope.py` expanded `~` in every path word, but the shell expands it only at
+  the start of an unquoted word, so `echo x > '~/scratchpad/x'` and `curl -o'~/x'` were
+  judged as `$HOME/…` while the shell wrote `./~/…`. The command reader now expands a
+  bare `~` where bash and zsh both do, before a `/` or at a word's end, and nowhere else:
+  `'~/x'`, `\~/x`, `a~/x` and the value in `-o~/x` are a folder named `~`. Where the two
+  shells disagree it refuses, since it cannot know which one runs the command:
+  - `''~/x` and `~'me'/x`: literal to bash, expanded by zsh;
+  - any `~name`: a user's home, and in zsh also a variable's value (`~HOME`);
+  - an unquoted `~` after an unquoted `=` or `:` in a word bash reads as an assignment —
+    an unquoted `NAME=` or `NAME+=`, whatever is quoted after it (`a=~/x`, `a="x":~/x`,
+    `a+=~/x`). Any non-ASCII character counts as a name's: macOS bash in a UTF-8 locale
+    expands `ê=~/x`;
+  - a word starting with `=`, empty quotes aside: zsh's `=git` and `''=git` are git's own
+    path, and `> =git` wrote to it — a hole that predates this change.
+
+  A Write tool's `file_path` still has its `~` expanded. A test compares every word the
+  reader accepts with what real bash and zsh pass the program.
 - **A stopped `--apply` names what it already moved** (#50). When a migration rename or
   directory move is refused, the apply stops before anything else is written, and its
   report used to list only the refused paths. The renames and moves that landed first were
