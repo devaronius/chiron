@@ -1812,9 +1812,10 @@ PY
     --vault-root kb >/dev/null 2>&1
   inst --target "$T74" --plan >/dev/null 2>&1
   check "two 1.x vaults and no --vault-root: refused" "$?" "2"
-  check "with --vault-root kb, that one upgrades" \
-    "$(inst --target "$T74" --plan --vault-root kb 2>&1 | head -1 | grep -o 'mode: [a-z]*')" \
-    "mode: upgrade"
+  out=$(inst --target "$T74" --plan --vault-root kb 2>&1)
+  check "with --vault-root kb, that one upgrades, warning that notes/ is left as it is" \
+    "$(grep -o 'mode: [a-z]*' <<<"$out"; grep -c 'the 1.x vault in notes/ is left' <<<"$out")" \
+    "$(printf 'mode: upgrade\n1')"
   # docs/ is one of the two as much as any other folder. (1.x itself would upgrade docs/
   # rather than install a second vault, so notes/ is brought in from another repo.)
   T76=$(new_repo v1-docs-and-notes)
@@ -1823,13 +1824,45 @@ PY
   inst --target "$T76" --plan >/dev/null 2>&1
   check "a 1.x vault in docs/ and another in notes/, no flag: refused" "$?" "2"
 
-  # A flag naming one folder is never traded for a vault in another: kb/ has no manifest,
-  # so this is an adopt into kb/, and notes/' config is held, not upgraded nor shadowed.
+  # A flag naming one folder is never traded for a vault in another, nor does it install
+  # a second vault beside one: kb/ holds none, notes/ does, so the run is refused.
   T77=$(v1_notes v1-flag-names-other)
-  out=$(inst --target "$T77" --plan --vault-root kb 2>&1)
-  check "--vault-root kb with the 1.x vault in notes/: not that vault's upgrade" \
-    "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*'; sect "$out" UNCONVERTED 'notes/aiOS/aios.config.json')" \
-    "$(printf 'mode: install\n1')"
+  out=$(inst --target "$T77" --plan --vault-root kb 2>&1); rc=$?
+  check "--vault-root kb with the 1.x vault in notes/: refused, naming notes/" \
+    "$rc $(grep -c 'names no 1.x vault, but notes/ holds one' <<<"$out")" "2 1"
+
+  # The flag picks one of two; the other keeps its manifest, so it can still be upgraded.
+  inst --target "$T76" --apply --vault-root notes >/dev/null 2>&1
+  [ -f "$T76/docs/aiOS/.chiron-install.json" ] && [ ! -e "$T76/notes/aiOS/.chiron-install.json" ] \
+    && ok "--vault-root notes upgrades notes/ and leaves docs/' 1.x manifest alone" \
+    || bad "--vault-root notes upgrades notes/ and leaves docs/' 1.x manifest alone"
+
+  # The flag spelled another way still names the folder; a symlinked vault is followed,
+  # as 1.x followed it. Both upgraded on main, and must still.
+  T80=$(new_repo v1-docs-spelled)
+  python3 "$OLD1/tools/chiron-install.py" --target "$T80" --apply --project-name V1 >/dev/null 2>&1
+  check "a docs/ vault with --vault-root ./docs: upgrades" \
+    "$(inst --target "$T80" --plan --vault-root ./docs 2>&1 | head -1 | grep -o 'mode: [a-z]*')" \
+    "mode: upgrade"
+  mkdir -p "$WORK/v1-docs-store"; mv "$T80/docs" "$WORK/v1-docs-store/docs"
+  ln -s "$WORK/v1-docs-store/docs" "$T80/docs"
+  out=$(inst --target "$T80" --plan 2>&1)
+  check "a symlinked docs/ vault, no flag: upgrades, converting its config" \
+    "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*'; sect "$out" CONVERT 'aiOS/aios.config.toml')" \
+    "$(printf 'mode: upgrade\n1')"
+
+  # A package with a chiron install of its own (2.0.0 on) is not a 1.x vault: it neither
+  # blocks an install at the root nor the upgrade of a 1.x vault beside it.
+  T81=$(v1_notes v1-beside-package); mkdir -p "$T81/pkg"
+  inst --target "$T81/pkg" --apply --project-name Pkg >/dev/null 2>&1
+  out=$(inst --target "$T81" --plan 2>&1); rc=$?
+  check "a 1.x notes/ vault beside a package's own chiron install: upgrades" \
+    "$(head -1 <<<"$out" | grep -o 'mode: [a-z]*')" "mode: upgrade"
+  T82=$(new_repo package-only); mkdir -p "$T82/pkg"
+  inst --target "$T82/pkg" --apply --project-name Pkg >/dev/null 2>&1
+  out=$(inst --target "$T82" --plan 2>&1); rc=$?
+  check "and a fresh install beside the package alone is not refused" \
+    "$rc $(head -1 <<<"$out" | grep -o 'mode: [a-z]*')" "0 mode: install"
 
   # Moved after 1.x installed it: its manifest still names notes/. Upgrading it would
   # recreate notes/ beside it, so the run says what happened instead.
