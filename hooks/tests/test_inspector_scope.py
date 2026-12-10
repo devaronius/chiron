@@ -24,7 +24,17 @@ from unittest import mock
 from _harness import REPO_ROOT, inspector_scope as scope, settings
 
 
+#: The real lookup, kept before `ScopeCase.setUp` replaces it.
+REAL_REMOTE_NAMES = scope._remote_names
+
+
 class ScopeCase(unittest.TestCase):
+    def setUp(self):
+        # The remotes come from the repository's config; a test never reads the machine's.
+        patch = mock.patch.object(scope, '_remote_names', return_value={'origin'})
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def assertRefused(self, command: str):
         reason = scope.refuse_bash(command)
         self.assertIsNotNone(reason, f'expected refusal: {command!r}')
@@ -396,6 +406,51 @@ class TestTheShellReadsWhatTheHookRead(ScopeCase):
             self.assertRefused(command)
         self.assertAllowed("find . -name '*.md' | wc -l")
         self.assertAllowed("grep -rn 'a.*b' docs")
+
+
+class TestRemotesAreNamedOrOnTheNetwork(ScopeCase):
+    """git runs upload-pack in a local remote, under that repository's config — and a
+    repository under the scratchpad is one the inspector wrote (#67)."""
+
+    def test_a_local_remote_is_refused(self):
+        for command in ('git fetch /tmp/claude/scratchpad/planted',
+                        'git ls-remote /tmp/claude/scratchpad/planted',
+                        'git remote show /tmp/claude/scratchpad/planted',
+                        'git ls-remote .', 'git ls-remote file:///tmp/claude/scratchpad/planted',
+                        'git ls-remote ext::sh', 'git fetch ../planted main',
+                        'git remote show origin /tmp/claude/scratchpad/planted',
+                        'git fetch --multiple origin /tmp/claude/scratchpad/planted'):
+            with self.subTest(command=command):
+                self.assertIn('named remote', self.assertRefused(command))
+
+    def test_a_named_remote_and_a_network_url_still_work(self):
+        for command in ('git fetch origin main', 'git fetch', 'git ls-remote',
+                        'git ls-remote --heads origin', 'git remote show origin',
+                        'git fetch --depth 1 origin main',
+                        'git ls-remote https://example.com/x/y.git',
+                        'git ls-remote git@example.com:x/y.git'):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    def test_an_option_cannot_take_the_remote_as_its_value(self):
+        # `--refm x origin` and `-qo x origin` leave git a remote other than the word judged;
+        # `-u` is `--upload-pack` to ls-remote on older gits.
+        for command in ('git fetch --refm x origin', 'git fetch -qo x origin',
+                        'git ls-remote -u /tmp/x origin', 'git fetch -u origin',
+                        'git fetch --recurse-submodules origin'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+
+    def test_a_remote_is_refused_when_the_lookup_fails(self):
+        with mock.patch.object(scope, '_remote_names', return_value=set()):
+            self.assertRefused('git fetch origin main')
+
+    def test_the_lookup_fails_closed(self):
+        for failure in (OSError('no git'), subprocess.TimeoutExpired('git', 10),
+                        subprocess.CalledProcessError(128, 'git')):
+            with self.subTest(failure=failure), mock.patch.object(
+                    scope.subprocess, 'run', side_effect=failure):
+                self.assertEqual(REAL_REMOTE_NAMES(), set())
 
 
 class TestGitOnlyReads(ScopeCase):
