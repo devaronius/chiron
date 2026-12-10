@@ -86,12 +86,17 @@ def write_claim(item_key: str, desc: str, branch: str, today: dt.date) -> Path:
     return path
 
 
-def release_claims(items, today: dt.date, *, self_handle: str) -> list[str]:
+def release_claims(items, today: dt.date, *, self_handle: str,
+                   me: str | None = None) -> list[str]:
     """Drop every claim that no longer holds anything. Returns the ids dropped.
 
     Two reasons to drop: the item has left the human lane — closed, reassigned, done —
     or the claim is not today's. A deferral is deliberately *not* one: it leaves the
     item open, and the claim expires tonight anyway.
+
+    The lane is the person at the keyboard's ([me], cli `_me`), the one `claim` judged
+    when it took the item: read as the owner's, a colleague's claim on their own item
+    looked like one that had left the lane and was dropped the same day.
 
     Sweeping rather than ignoring the expired ones, because `read_claims` already
     ignores them and a directory nothing ever deletes from grows forever.
@@ -101,7 +106,7 @@ def release_claims(items, today: dt.date, *, self_handle: str) -> list[str]:
         return []
 
     live = {item_id(i.desc) for i in items
-            if lane_of(i, self_handle=self_handle) in ("mine", "unrouted")}
+            if lane_of(i, self_handle=self_handle, me=me) in ("mine", "unrouted")}
     stamp = today.isoformat()
     dropped: list[str] = []
     for f in sorted(directory.glob("*.json")):

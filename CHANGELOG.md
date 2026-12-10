@@ -365,10 +365,6 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   so it exits 1 until the project wires one in, and the researcher hook allows it (and
   `wiki-find.py`) only when `agents.researcher.scripts` names it — the seeded config names
   none. The researcher runbook says the dispatcher supplies the publish command meanwhile.
-- **In a vault shared by several people, only the owner can dispatch** (#34): `--dispatch`
-  and the ledger run's claim sweep read lanes as `assignees.self`, so a colleague's own items
-  route as "a colleague's" and their claim is dropped by the next ledger run. `wayfinder`
-  says so.
 - **The researcher hook refuses shapes it used to wave through** (#19): `;`, `||`, a
   lone `&`, a leading `NAME=value`, `$` or a backtick inside double quotes, an unquoted
   `?`, `*`, `[` or brace (quote a URL with a query string), `curl -w` beyond `%{…}`,

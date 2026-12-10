@@ -685,6 +685,25 @@ class TestTheLedgerRunReleasesClaims(unittest.TestCase):
         oi.release_claims([self.open_item], TODAY, self_handle=SELF)
         self.assertEqual(self.held(), [])
 
+    def test_a_colleagues_claim_on_their_own_item_survives(self):
+        # #34: the sweep read lanes as the owner, so a colleague's claim looked like one
+        # whose item had left the lane, and the next ledger run dropped it.
+        theirs = item('size the PIN screen', assignee='alex')
+        oi.write_claim(oi.item_id(theirs.desc), theirs.desc, 't3code/alex', TODAY)
+        oi.release_claims([theirs], TODAY, self_handle=SELF, me='alex')
+        self.assertEqual(self.held(), [oi.item_id(theirs.desc)])
+
+    def test_a_plain_ledger_run_keeps_the_keyboard_persons_claim(self):
+        theirs = item('size the PIN screen', assignee='alex')
+        oi.write_claim(oi.item_id(theirs.desc), theirs.desc, 't3code/alex', TODAY)
+        vault = temp_vault(self, people={'stefan@example.test': 'stefan',
+                                         'alex@example.test': 'alex'})
+        with mock.patch.object(oi_cli, '_git_email', return_value='alex@example.test'), \
+             mock.patch.object(oi_cli, 'scan', return_value=[theirs]), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(oi.main(['--today', TODAY.isoformat()], vault=vault), 0)
+        self.assertEqual(self.held(), [oi.item_id(theirs.desc)])
+
     def test_the_ledger_run_releases(self):
         vault = temp_vault(self)
         with mock.patch.object(oi_cli, 'scan', return_value=[self.open_item]), \
@@ -1455,6 +1474,32 @@ class TestDispatchReadsTheBaseBranch(unittest.TestCase):
 
     def test_a_ref_given_is_the_one_read(self):
         self.assertEqual(self.refs_scanned('--ref', 'HEAD')[-1], 'HEAD')
+
+
+class TestDispatchIsTheKeyboardPersons(unittest.TestCase):
+    """#34: with two people mapped, `--dispatch` routes the keyboard person's own typed
+    items to a thread or a researcher, and only someone else's to `skip`."""
+
+    def test_a_colleague_dispatches_their_own_items(self):
+        def fog(desc, assignee, needs):
+            return oi.Item(desc=desc, status='open', due='', raised='', owner='onboarding',
+                           src='efforts/works/onboarding.md', assignee=assignee, needs=needs)
+        mine = [fog('pick the PIN length', 'alex', 'grill'),
+                fog('find how long a code lives', 'alex', 'research')]
+        owners = fog('size the PIN screen', SELF, 'grill')
+        vault = temp_vault(self, people={'stefan@example.test': 'stefan',
+                                         'alex@example.test': 'alex'})
+        out = io.StringIO()
+        with mock.patch.object(oi_cli, '_git_email', return_value='alex@example.test'), \
+             mock.patch.object(oi_cli, 'scan', return_value=[*mine, owners]), \
+             mock.patch.object(oi_claims, 'read_claims', return_value={}), \
+             contextlib.redirect_stdout(out):
+            code = oi.main(['--dispatch', 'onboarding', '--json'], vault=vault)
+        self.assertEqual(code, 0)
+        routes = {e['id']: e['route'] for e in json.loads(out.getvalue())['items']}
+        self.assertEqual(routes, {oi.item_id('pick the PIN length'): 'thread',
+                                  oi.item_id('find how long a code lives'): 'researcher',
+                                  oi.item_id('size the PIN screen'): 'skip'})
 
 
 class TestFrontierFlag(unittest.TestCase):

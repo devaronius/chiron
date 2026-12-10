@@ -69,6 +69,14 @@ class TestTheRoutes(unittest.TestCase):
         self.assertEqual({k: v['route'] for k, v in plan.items()},
                          {item_id(RESEARCH): 'queue', item_id(GRILL): 'skip'})
 
+    def test_whoever_dispatches_takes_their_own_items_not_the_owners(self):
+        # #34: a colleague dispatching their own items saw them as "a colleague's".
+        plan = {entry['id']: entry['route'] for entry in dispatch.plan(
+            items(f'{RESEARCH}. [needs:: research] [status:: open] [assignee:: willem]',
+                  f'{GRILL}. [needs:: grill] [status:: open] [assignee:: stefan]'),
+            self_handle='stefan', me='willem', source_rel=NOTES)}
+        self.assertEqual(plan, {item_id(RESEARCH): 'researcher', item_id(GRILL): 'skip'})
+
     def test_only_a_task_goes_to_the_queue_and_any_other_type_for_agent_is_misrouted(self):
         # Research is never the queue's, and an agent never answers a grill item.
         plan = routed(f'{RESEARCH}. [needs:: research] [status:: open] [assignee:: agent]',

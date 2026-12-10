@@ -17,7 +17,7 @@ from aios.vault.vault_lib import RESEARCH_DIR
 SLUG_WORDS = 5
 
 
-def plan(items, *, self_handle: str, source_rel: str) -> list[dict]:
+def plan(items, *, self_handle: str, me: str | None = None, source_rel: str) -> list[dict]:
     """One entry per frontier item: {id, route, ...}. `route` is `researcher`, `thread`,
     `queue` (an `agent` task or untyped item), `misrouted` (any other type assigned to
     `agent`), `skip`
@@ -30,11 +30,15 @@ def plan(items, *, self_handle: str, source_rel: str) -> list[dict]:
 
     [source_rel] is the notes folder as a repo-relative path (`Vault.rel('vault')`): the
     note path and the thread's prompt are read by an agent starting at the repo root.
+
+    [me] is the person at the keyboard (cli `_me`), as `--lane` and `--claim` read it:
+    whoever dispatches takes their own items, so a colleague's typed item is theirs to
+    hand off, not "a colleague's".
     """
     out = []
     for it in items:
         ref = item_id(it.desc)
-        lane = lane_of(it, self_handle=self_handle)
+        lane = lane_of(it, self_handle=self_handle, me=me)
         if lane == 'other':
             out.append({'id': ref, 'route': 'skip', 'assignee': it.assignee})
         elif lane == 'agent':
@@ -83,7 +87,7 @@ ROUTE_LABEL = {
 
 
 def render(items, effort: str, today, as_json: bool, *, self_handle: str,
-           source_rel: str) -> tuple[int, str]:
+           me: str | None = None, source_rel: str) -> tuple[int, str]:
     """`--dispatch`: (exit code, text). An effort that owns no item exits 1, as
     `--frontier` does, so a typo is not read as nothing left to hand off."""
     from aios.vault.open_items.claims import read_claims   # noqa: PLC0415
@@ -92,8 +96,8 @@ def render(items, effort: str, today, as_json: bool, *, self_handle: str,
     if not any(i.owner == effort for i in items):
         return 1, f"no item is owned by `{effort}` — check the note's basename"
     entries = plan(frontier(items, effort, read_claims(today), today,
-                            self_handle=self_handle), self_handle=self_handle,
-                     source_rel=source_rel)
+                            self_handle=self_handle),
+                   self_handle=self_handle, me=me, source_rel=source_rel)
     if as_json:
         return 0, json.dumps({'effort': effort, 'items': entries}, ensure_ascii=False, indent=2)
     lines = [f'🚚 {effort}: {len(entries)} on the frontier to dispatch']
