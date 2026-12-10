@@ -354,7 +354,8 @@ def normalize_manifest(m) -> dict | None:
     names no vault inside the repo (an empty, absolute or `..` vaultRoot would write outside
     it), or a container of the wrong kind. Everything else is kept and cleaned: a field
     the installer would index is kept only as a string, a record keeps only its own string
-    fields (so an odd value can neither crash a read nor overflow the manifest's re-write),
+    fields and the names in a rule-merged seed's `rules` and `pending` lists (so an odd
+    value can neither crash a read nor overflow the manifest's re-write),
     and an `installedAs` outside the repo is dropped, judging that file at its default
     path. A field nothing reads (`upgradedAt`) is no reason to refuse the manifest."""
     if not isinstance(m, dict):
@@ -379,8 +380,9 @@ def normalize_manifest(m) -> dict | None:
         kept = {k: rec[k] for k in RECORD_FIELDS if isinstance(rec.get(k), str)}
         if "installedAs" in kept and not _inside(kept["installedAs"]):
             del kept["installedAs"]
-        if isinstance(rec.get("rules"), list):          # a rule-merged seed's delivered rules
-            kept["rules"] = [r for r in rec["rules"] if isinstance(r, str)]
+        for key in ("rules", "pending"):                # a rule-merged seed's, see apply_plan
+            if isinstance(rec.get(key), list):
+                kept[key] = [r for r in rec[key] if isinstance(r, str)]
         out["files"][dest] = kept
     return out
 
@@ -947,7 +949,8 @@ def rules_shipped(src: str, up_to: str | None) -> dict[str, set[str]]:
 
 
 def plan_rule_seed(dest: Path, dest_rel: str, item, want: bytes,
-                   installed_version: str | None, received: list[str]) -> list[dict]:
+                   installed_version: str | None, received: list[str],
+                   owed: list[str]) -> list[dict]:
     """What an upgrade does to a rule-merged seed: append the rules new to this vault,
     and send the file to REVIEW only for what the consumer has to decide. A rule the
     consumer edited, added or deleted is theirs and goes unmentioned.
@@ -958,6 +961,11 @@ def plan_rule_seed(dest: Path, dest_rel: str, item, want: bytes,
     lists yet; the history covers a vault whose manifest predates the record. On adopt
     neither is known, so a missing rule chiron has released may be one the team deleted:
     it is named for review, never added.
+
+    A rule the vault is `owed` is new whatever the history says: an earlier run planned it
+    and could not write it (the filesystem refused, or the merged list would not parse).
+    That run still stamped the manifest with its release, whose history lists the rule,
+    so without the debt it would read as one the team deleted and never come again.
     """
     have_bytes = dest.read_bytes()
     doc = rule_doc(have_bytes)
@@ -968,7 +976,7 @@ def plan_rule_seed(dest: Path, dest_rel: str, item, want: bytes,
     ours = rule_tables(want) or {}
     shipped = rules_shipped(item.src, installed_version)
     missing = [n for n in ours if n not in doc and n not in received]
-    new = [n for n in missing if n not in shipped]
+    new = [n for n in missing if n not in shipped or n in owed]
     unsure = [n for n in missing if n in shipped] if installed_version is None else []
     changed = [n for n in ours if n in have and rule_sha(have[n]) != rule_sha(ours[n])
                and rule_sha(have[n]) in shipped.get(n, set())]
@@ -1184,7 +1192,9 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
 
         if item.src in RULE_SEEDS and dest.is_file() and not dest.is_symlink():
             received = recorded.get("rules") if isinstance(recorded.get("rules"), list) else []
-            actions += plan_rule_seed(dest, dest_rel, item, want, installed_version, received)
+            owed = recorded.get("pending") if isinstance(recorded.get("pending"), list) else []
+            actions += plan_rule_seed(dest, dest_rel, item, want, installed_version, received,
+                                      owed)
             continue
 
         if item.src == CONFIG_SEED and dest.exists() and (target / LEGACY_CONFIG_REL).exists():
@@ -1771,7 +1781,11 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
     # each is now in the file, added by this run, or one the team chose to leave out. It is
     # what tells a rule deleted later from one never delivered, on every later upgrade. A
     # rule the plan could not add (`pending`), or whose write the filesystem refused, is
-    # not given yet, so it is offered again.
+    # not given yet. It is also kept as owed, in the record's own `pending`, until a run
+    # writes it or the list holds it: this run stamps the manifest with its release, whose
+    # history lists the rule, and without the debt the next plan would read it as one the
+    # team deleted. The plan's actions are matched by `src`, so a list under another name
+    # (`--map`) is found whether or not its record says where it is.
     unwritten = {f["dest"] for f in failed}
     pending = {n for a in actions for n in a.get("pending", [])}
     pending |= {n for a in actions if a["dest"] in unwritten for n in a.get("adds", [])}
@@ -1780,10 +1794,22 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
             continue
         rec = files[item.dest]
         d = target / (rec.get("installedAs") or item.dest)
-        if d.is_file() and not d.is_symlink() and rule_doc(d.read_bytes()) is not None:
+        doc = rule_doc(d.read_bytes()) if d.is_file() and not d.is_symlink() else None
+        if doc is not None:
             ours = rule_tables(content_for(item, tokens)) or {}
             given = rec.get("rules") if isinstance(rec.get("rules"), list) else []
             rec["rules"] = sorted((set(given) | set(ours)) - pending)
+        mine = [a for a in actions if a.get("src") == item.src]
+        written = {n for a in mine if a["action"] == "merge" and a["dest"] not in unwritten
+                   for n in a.get("adds", [])}
+        owed = set(rec.get("pending") or []) | {n for a in mine for n in a.get("pending", [])}
+        owed |= {n for a in mine if a["dest"] in unwritten for n in a.get("adds", [])}
+        owed -= written | set(doc or {})
+        owed &= set(rule_tables(content_for(item, tokens)) or {})   # one chiron since dropped
+        if owed:
+            rec["pending"] = sorted(owed)
+        else:
+            rec.pop("pending", None)
 
     return {
         "chironVersion": version(),

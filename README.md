@@ -346,7 +346,9 @@ and safe to overwrite; one matching none is yours and is never touched.
 `.chiron-seed-rules.json` does the same for the severity rules, rule by rule, so an upgrade
 can tell a rule new to your vault, which it adds, from one you deleted, which it leaves.
 `chiron-release.py` writes both. The manifest also records the rules your vault was given,
-which settles it for anything installed from an unreleased checkout.
+which settles it for anything installed from an unreleased checkout, and the ones an
+upgrade could not write (a read-only list, or one the merge would have broken), which are
+offered again on the next run although your manifest is already at that release.
 
 Two file classes, distinguished by which directory they ship from:
 
