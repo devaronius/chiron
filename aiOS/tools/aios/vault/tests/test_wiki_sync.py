@@ -271,6 +271,19 @@ class GivenABaselineWrittenBeforeTheDateWasLeftOut(WikiSyncCase):
         code, out = self.run_cli('--quiet')
         self.assertEqual((code, '1 changed' in out), (1, True), out)
 
+    # The librarian reads vault-report, which recomputes the buckets itself: without the
+    # same fallback it listed every source as CHANGED while wiki-sync said in sync (#76).
+    def test_when_the_vault_report_renders_it_then_nothing_reads_as_changed(self):
+        from aios.vault import vault_report
+        _, counts = vault_report.render_wiki(ws, self.vault)
+        self.assertEqual(counts['changed'], 0)
+
+    def test_when_the_body_moved_then_the_vault_report_still_lists_it(self):
+        from aios.vault import vault_report
+        self.source('atlas/a.md', updated='2026-10-01', body='edited')
+        _, counts = vault_report.render_wiki(ws, self.vault)
+        self.assertEqual(counts['changed'], 1)
+
 
 class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
     """--update refuses to baseline sources the wiki does not reflect, unless --force.

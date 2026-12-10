@@ -258,7 +258,9 @@ def render_wiki(sync, vault: Vault) -> tuple[list[str], dict[str, int]]:
     cur, man = set(current), set(manifest)
     new = sorted(cur - man)
     deleted = sorted(man - cur)
-    changed = sorted(k for k in (cur & man) if current[k]["sha256"] != manifest[k]["sha256"])
+    changed = sorted(k for k in (cur & man)
+                     if not sync.same_source(vault.source / k, current[k]["sha256"],
+                                             manifest[k]["sha256"]))
     uncovered = sorted(k for k in cur if not sync.notes_for(k, cover))
 
     counts = {"new": len(new), "changed": len(changed),
