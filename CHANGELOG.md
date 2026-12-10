@@ -33,6 +33,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `status: shipped`, and the skill named only tickets, so a blocker on another map was
   written as a `→` line no tool reads. The field, the frontier and the hand-off step now
   say it.
+- **The researcher runbook says when the review opens, and not to publish an over-large
+  question** (#87). The paired review becomes takeable when the research pull request
+  merges. A question too big for one context is reported and left unpublished; the text
+  said only not to grow the run, which left a half-answered note free to be published.
 
 ## [4.3.0] — 2026-12-10
 
