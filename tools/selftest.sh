@@ -59,6 +59,44 @@ new_repo () {
   echo "$d"
 }
 
+# ── 0. lint ───────────────────────────────────────────────────
+# macOS's /bin/bash is 3.2, and under a UTF-8 locale it reads the bytes of a non-ASCII
+# character straight after `$name` as part of the name: `$label` then `…` reads as one
+# unbound variable, which `set -u` aborts on mid-run, with no result line. Whether that
+# happens depends on the shell's locale, so it passes under LC_ALL=C and slips through.
+# Brace it: `${label}…`. The rule has no exceptions: a match inside a comment or single
+# quotes, where bash never expands it, is flagged too, and bracing it costs nothing.
+# Checked here, before any scenario runs, so the failure names the line instead.
+head1 "0. lint — shell scripts"
+lint=$(python3 - "$CHIRON" <<'PYL'
+import os, re, sys
+root = sys.argv[1]
+pat = re.compile(rb'\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]')
+for d, dirs, files in os.walk(root):
+    dirs[:] = sorted(x for x in dirs if x != ".git")
+    for f in sorted(files):
+        if f.endswith(".sh"):
+            p = os.path.join(d, f)
+            for n, line in enumerate(open(p, "rb"), 1):
+                if pat.search(line):
+                    print(f"      {os.path.relpath(p, root)}:{n}")
+PYL
+); lint_rc=$?
+# A scan that crashed (an unreadable or dangling *.sh, no python3) found nothing because it
+# looked at nothing: that is a failure, not a clean pass.
+if [ "$lint_rc" -ne 0 ]; then
+  bad "the lint scan itself failed (python3 exited $lint_rc), so nothing after the error was checked"
+  printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
+  exit 1
+elif [ -z "$lint" ]; then
+  ok "no \$name runs straight into a non-ASCII character (bash 3.2 would read it as part of the name)"
+else
+  bad "\$name runs straight into a non-ASCII character; brace it as \${name} at:"
+  printf '%s\n' "$lint"
+  printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
+  exit 1
+fi
+
 # ── 1. install ────────────────────────────────────────────────
 head1 "1. install — empty repo"
 T=$(new_repo install)
@@ -1169,7 +1207,7 @@ for edit in 'd["vaultRoot"] = "aiOS/aios.config.toml"' "d[\"vaultRoot\"] = \"$lo
   label="${edit:0:60}"
   m48 "$edit"
   out=$(inst --target "$T48" --apply 2>&1); rc=$?
-  check "a manifest with $label…: --apply ends without a traceback" "$(grep -c Traceback <<<"$out")" "0"
+  check "a manifest with ${label}…: --apply ends without a traceback" "$(grep -c Traceback <<<"$out")" "0"
   check "and exits 1, a human needed" "$rc" "1"
   case "$edit" in        # a recorded file at a bad name is planned as missing, not written
     *vaultRoot*) check "and lists what was not written" "$(grep -c '^NOT WRITTEN' <<<"$out")" "1" ;;
