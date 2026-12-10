@@ -28,6 +28,11 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   re-dated `vault-report.md` restores it, so the next run is not paused by its own
   leftovers. Step 3 names the runbook's step 3b, which finishes open research branches.
   The schedule template tells a retired schedule to open with an `enabled: false` guard.
+- **`wayfinder` documents an effort as a blocker** (#86). `open-items.py` has read
+  `[blocked-by:: [[effort]]]` since 4.2.0, done once that effort's note says
+  `status: shipped`, and the skill named only tickets, so a blocker on another map was
+  written as a `→` line no tool reads. The field, the frontier and the hand-off step now
+  say it.
 
 ## [4.3.0] — 2026-12-10
 

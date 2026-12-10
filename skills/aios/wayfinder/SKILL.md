@@ -30,7 +30,8 @@ An open item in the effort note's `## Open items`, carrying more fields than an 
   | `task` | a person or `agent` | manual work that must happen before a decision can be made: provisioning access, moving data so its shape can be seen. An `agent` task that changes code follows the project's rule for agent work (a ticket first, if it has one) |
 
   A question only someone outside the room can answer has no type: it is `[status:: blocked]` with their handle as `assignee::`.
-- **`after::`** names, by its 8-hex id, an item this one waits on; repeat it for several. The id is what `open-items.py` prints beside the item. An item is on the **frontier** when it is open, every `after::` is done, every `blocked-by::` ticket is carried by vault items that are done, and nobody has claimed it.
+- **`after::`** names, by its 8-hex id, an item this one waits on; repeat it for several. The id is what `open-items.py` prints beside the item. An item is on the **frontier** when it is open, every `after::` is done, every `blocked-by::` ticket is carried by vault items that are done, every `blocked-by::` effort has shipped, and nobody has claimed it.
+- **`blocked-by::`** names a ticket (`#NNNNN`), or a whole effort on another map as `[[effort]]` when its work has no ticket yet. Never leave a blocker on another map as a `→` prose line: the task flow and the queue read only the field. The effort is done once its note says `status: shipped`, and both maps draw the edge.
 - **`title::`**: 3 to 6 words, the label the task flow draws. Write it when you type the question.
 - **`step::`**: the backbone step the question holds up, when surveying.
 
@@ -71,7 +72,7 @@ Run this when the user names an effort (its note's basename). Given none, ask wh
 ### Hand off to the build
 
 1. **Slice and confirm.** Propose the stories, each with its size and the stories it waits on, and wait for the human's yes. Then create them in the project's tracker, one confirmation for the batch.
-2. **One open item per story**, in the effort note: the deliverable, with the paths it touches; `Tracked as [#NNNNN]`; `[title:: …]`; `[needs:: task]`; the assignee the human chose (`agent` where the project lets an agent build it); an `[after:: <id>]` for **every fog question that decided it**; and `[blocked-by:: #NNNNN]` for each story it waits on, on this map or another. A blocker counts as done once the vault items carrying it are done.
+2. **One open item per story**, in the effort note: the deliverable, with the paths it touches; `Tracked as [#NNNNN]`; `[title:: …]`; `[needs:: task]`; the assignee the human chose (`agent` where the project lets an agent build it); an `[after:: <id>]` for **every fog question that decided it**; and `[blocked-by:: #NNNNN]` for each story it waits on, on this map or another, or `[blocked-by:: [[effort]]]` for an effort whose story does not exist yet. A ticket blocker counts as done once the vault items carrying it are done, an effort once its note says `status: shipped`.
    ```markdown
    - [ ] Add the terms reader page to the legal package, exported from its index. Tracked as [#5092](…). [title:: Terms reader page] [needs:: task] [after:: f044de30] [assignee:: agent] [blocked-by:: #5090] [status:: open] [raised:: 2026-11-25]
    ```
