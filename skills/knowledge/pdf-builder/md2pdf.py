@@ -17,11 +17,15 @@ from __future__ import annotations
 
 import argparse
 import html as htmllib
+import json
 import pathlib
 import re
 import subprocess
 import zlib
 import sys
+import tomllib
+import typing
+import unicodedata
 import urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -172,47 +176,246 @@ def split_reference(source: str) -> tuple[str, str, str]:
     """
     locator, rest = '', source.strip()
     found = re.match(r'(https?://[^\s)]+)\s*(.*)$', rest)
+    # Text straight after a URL that opens no description — no bracket, no dash, no
+    # colon — continues the locator ("…/permissions/ and /docs/plugins/"). Taken for
+    # a label it printed "and /docs/plugins/" as the entry's title.
+    continues = False
     if found:
         locator, rest = found.group(1), found.group(2).strip()
+        continues = bool(rest) and rest[0] not in '(—–-:'
     if rest.startswith('(') and rest.endswith(')'):
         rest = rest[1:-1].strip()
 
     provenance = ''
     # The clause naming how and when it was read, wherever it sits in the entry, so
     # a description after the date stays in the label instead of being absorbed.
-    tail = re.search(r'(?:via search summary|fetched|inspected read-only)'
+    tail = re.search(r'\b(?:via search summary|fetched|inspected read-only|read|called)\b'
                      r'[^,;()]*?,?\s*\d{4}-\d{2}-\d{2}', rest, re.IGNORECASE)
     if tail:
         provenance = tail.group(0).strip(' ,;—')
-        head, tail_text = (rest[:tail.start()].strip(' ,;—:'),
-                           rest[tail.end():].strip(' ,;—:'))
+        # A date read inside its own brackets — "… page (read 2026-10-23)" — leaves
+        # the brackets behind; they wrapped the provenance, not the label.
+        head, tail_text = (rest[:tail.start()].strip(' ,;—:').rstrip(' (').strip(' ,;—:'),
+                           rest[tail.end():].strip(' ,;—:').lstrip(') ').strip(' ,;—:'))
         # Rejoin with a separator, not a bare space: the provenance clause sat
         # *between* two halves of the label, and fusing them produced
         # "MMP pricing pricing decays" in the appendix that was handed over.
         rest = '; '.join(part for part in (head, tail_text) if part)
+    if continues and rest:
+        locator, rest = f'{locator} {rest}', ''
     return rest, locator, provenance
 
 
-def references_html(sources: list[str]) -> str:
-    """A References appendix, one entry per row: what it is, where, how it was read."""
+class NoteMeta(typing.NamedTuple):
+    """What a cited vault note contributes to its reference: APA's book elements."""
+    title: str
+    authors: list
+    year: str
+
+
+# Name particles that belong to the surname, so "Brian den Ouden" is "den Ouden, B.".
+PARTICLES = {'van', 'de', 'der', 'den', 'ten', 'ter', 'von', 'la', 'le', 'du', 'da',
+             'di', 'del', 'het', "'t"}
+
+
+def parse_author_field(value: str) -> list[str]:
+    """The people in an `author:` field. Emails in brackets go, and so does a "with …"
+    collaborator: APA does not list a tool such as Claude as an author."""
+    value = re.sub(r'\([^)]*\)', '', value)
+    names = [part.strip() for part in re.split(r'\s*(?:;|,|&|\band\b)\s*', value)]
+    return [n for n in names if n and not n.lower().startswith('with ')]
+
+
+def apa_name(name: str) -> str:
+    """"Renée Jansen" → "Jansen, R."; particles stay with the surname."""
+    tokens = [t if t.lower() in PARTICLES else t[:1].upper() + t[1:] for t in name.split()]
+    if not tokens:
+        return ''
+    cut = len(tokens) - 1
+    while cut > 0 and tokens[cut - 1].lower() in PARTICLES:
+        cut -= 1
+    surname, given = ' '.join(tokens[cut:]), tokens[:cut]
+    initials = ' '.join('-'.join(part[:1].upper() + '.' for part in g.split('-') if part)
+                        for g in given)
+    return f'{surname}, {initials}' if initials else f'{surname}.'
+
+
+def apa_authors(names: list[str]) -> str:
+    """APA's author element: one name, "A, & B" for two, commas and a final "&" beyond."""
+    names = [apa_name(n) for n in names if n.strip()]
+    if len(names) <= 1:
+        return ''.join(names)
+    return ', '.join(names[:-1]) + ', & ' + names[-1]
+
+
+def git_authors(path: pathlib.Path, run=subprocess.run) -> list[str]:
+    """Everyone who committed to `path`, oldest first, one entry per person.
+
+    The same person often commits under two spellings ("Renee Jansen", "renée
+    jansen"); names are matched without case or accents, and the commonest spelling
+    wins. Empty outside a repository, or with no git at all.
+    """
+    try:
+        result = run(['git', 'log', '--follow', '--reverse', '--format=%an', '--',
+                      path.name], cwd=path.parent, capture_output=True, text=True)
+    except OSError:
+        return []
+    # Outside a repository git exits non-zero with nothing on stdout, so that case
+    # needs no branch of its own: no lines, no authors.
+    spellings: dict[str, dict[str, int]] = {}
+    for name in (line.strip() for line in result.stdout.splitlines()):
+        if not name:
+            continue
+        key = ''.join(c for c in unicodedata.normalize('NFKD', name)
+                      if not unicodedata.combining(c)).casefold()
+        counts = spellings.setdefault(key, {})
+        counts[name] = counts.get(name, 0) + 1
+    return [max(counts, key=lambda n: counts[n]) for counts in spellings.values()]
+
+
+def note_meta(path: pathlib.Path, git_authors=git_authors) -> NoteMeta:
+    """A vault note's book elements: its `author:` field, else its git authors; the
+    year of `updated:` (else `created:`); its `# heading` as the title."""
+    text = path.read_text(encoding='utf-8')
+    authors = parse_author_field(frontmatter_scalar(text, 'author')) or git_authors(path)
+    date = frontmatter_scalar(text, 'updated') or frontmatter_scalar(text, 'created')
+    year = date[:4] if re.match(r'\d{4}', date) else 'n.d.'
+    body, title = strip_frontmatter(text)
+    heading = re.search(r'^# (.+)$', body, re.M)
+    return NoteMeta(heading.group(1).strip() if heading else (title or path.stem),
+                    authors, year)
+
+
+def note_resolver(vault: pathlib.Path | None, git_authors=git_authors):
+    """Name → NoteMeta for every note in `vault`, by basename as wikilinks resolve."""
+    index = {p.stem: p for p in vault.rglob('*.md')} if vault and vault.is_dir() else {}
+    return lambda name: note_meta(index[name], git_authors) if name in index else None
+
+
+def repo_vault() -> pathlib.Path | None:
+    """The vault of the repo this skill is installed in, else None.
+
+    `aiOS/aios.config.toml` is the only thing that knows where it is (`aios.config.json`
+    in a vault an upgrade has not yet converted): at the repo root, or under `vaultDir`.
+    """
+    for repo in HERE.parents:
+        toml, legacy = repo / 'aiOS' / 'aios.config.toml', repo / 'aiOS' / 'aios.config.json'
+        if not (toml.is_file() or legacy.is_file()):
+            continue
+        try:
+            cfg = (tomllib.loads(toml.read_text(encoding='utf-8')) if toml.is_file()
+                   else json.loads(legacy.read_text(encoding='utf-8')))
+        except (OSError, ValueError):
+            return None
+        root = repo if cfg.get('vaultAtRepoRoot') else repo / cfg.get('vaultDir', 'docs')
+        return root / 'vault'
+    return None
+
+
+def find_vault(md_path: pathlib.Path) -> pathlib.Path | None:
+    """The `vault` folder the note sits in, else this repo's own."""
+    for parent in md_path.resolve().parents:
+        if parent.name == 'vault':
+            return parent
+    default = repo_vault()
+    return default if default and default.is_dir() else None
+
+
+def title_key(title: str) -> str:
+    """A title as APA alphabetizes it: a leading "A", "An" or "The" is ignored."""
+    return re.sub(r'^(?:a|an|the)\s+', '', title.casefold())
+
+
+def book_reference(meta: NoteMeta, description: str, letter: str = '') -> str:
+    """A cited note as APA's book: Author. (Year). *Title*. Publisher. With no author the
+    title takes the author's place. `letter` tells apart same-author same-year works."""
+    title = f'<em>{htmllib.escape(meta.title)}</em>'
+    if description:
+        title += f' [{htmllib.escape(description)}]'
+    stop = '' if meta.title.endswith(('.', '?', '!')) and not description else '.'
+    authors = apa_authors(meta.authors)
+    joiner = '-' if letter and meta.year == 'n.d.' else ''
+    year = f'({htmllib.escape(meta.year)}{joiner}{letter}).'
+    if authors:
+        return f'{htmllib.escape(authors)} {year} {title}{stop} Vault.'
+    return f'{title}{stop} {year} Vault.'
+
+
+# A code block taller than this may break across pages. About two-thirds of an A4 page at
+# pdf.css's 8.8pt: kept whole, a longer one is pushed to a fresh page by Chromium and then
+# split anyway, stranding the text that introduced it on a page of its own.
+LONG_CODE_LINES = 40
+
+
+def references_label(count: int) -> str:
+    """APA: "References", or "Reference" when the list holds a single entry."""
+    return 'Reference' if count == 1 else 'References'
+
+
+def references_html(sources: list[str], notes=None) -> str:
+    """A References appendix after APA 7's reference-list rules, where they fit a hand-out.
+
+    Alphabetized by the entry's first word and unnumbered, because nothing in a note
+    cites by number. Each entry is one paragraph in APA's no-author order: what it is,
+    then when it was read, then where it lives. Wikilinks are flattened as in the body;
+    a reader of a PDF cannot follow them.
+    """
     if not sources:
         return ''
-    items = []
+    entries = []
+    books: list[tuple[NoteMeta, str]] = []
     for source in sources:
-        label, locator, provenance = split_reference(source)
+        cited = re.match(r'\[\[([^\]|]+)(?:\|[^\]]+)?\]\]\s*(.*)$', source.strip())
+        meta = notes(cited.group(1)) if cited and notes else None
+        if meta:
+            description = cited.group(2).strip(' —–-:')
+            if description.startswith('(') and description.endswith(')'):
+                description = description[1:-1].strip()
+            books.append((meta, description))
+            continue
+        label, locator, provenance = split_reference(convert_wikilinks(source))
         parts = []
         if label:
-            parts.append(f'<span class="ref-label">{htmllib.escape(label)}</span>')
+            stop = '' if label.endswith(('.', '?', '!')) else '.'
+            parts.append(f'<span class="ref-label">{htmllib.escape(label)}</span>{stop}')
+        link = ''
         if locator:
-            safe = htmllib.escape(locator)
-            parts.append(f'<span class="ref-loc"><a href="{safe}">{safe}</a></span>')
+            url, _, more = locator.partition(' ')
+            safe = htmllib.escape(url)
+            link = (f'<span class="ref-loc"><a href="{safe}">{safe}</a>'
+                    f'{" " + htmllib.escape(more) if more else ""}</span>')
+        if link and not label:
+            # No title: the locator takes the title's place, as APA moves the title
+            # into the author's place when there is no author.
+            parts.append(link + ('.' if provenance else ''))
+        if provenance:
+            parts.append(f'<span class="ref-prov">({htmllib.escape(provenance)}).</span>')
+        if link and label:
+            parts.append(link)
         if not label and not locator:
             parts.append(f'<span class="ref-label">{htmllib.escape(source)}</span>')
-        if provenance:
-            parts.append(f'<span class="ref-prov">{htmllib.escape(provenance)}</span>')
-        items.append('<li>' + ''.join(parts) + '</li>')
-    return ('<h2 id="references">References</h2>'
-            f'<ol class="references">{"".join(items)}</ol>')
+        key = (label or locator or source).lstrip('([\'"').casefold()
+        entries.append((key, '<li>' + ' '.join(parts) + '</li>'))
+    # Same author, same year: ordered by title, then lettered — APA's 2026a, 2026b.
+    books.sort(key=lambda b: (apa_authors(b[0].authors).casefold(), b[0].year,
+                              title_key(b[0].title)))
+    groups: dict[tuple[str, str], int] = {}
+    for meta, _ in books:
+        group = (apa_authors(meta.authors), meta.year)
+        groups[group] = groups.get(group, 0) + 1
+    seen: dict[tuple[str, str], int] = {}
+    for meta, description in books:
+        group = (apa_authors(meta.authors), meta.year)
+        letter = ''
+        if meta.authors and groups[group] > 1:
+            letter = chr(ord('a') + seen.get(group, 0))
+            seen[group] = seen.get(group, 0) + 1
+        key = (apa_authors(meta.authors) or title_key(meta.title)).casefold()
+        sort_key = f'{key} {meta.year} {title_key(meta.title)}'
+        entries.append((sort_key, f'<li>{book_reference(meta, description, letter)}</li>'))
+    entries.sort(key=lambda entry: entry[0])
+    return (f'<h2 id="references">{references_label(len(sources))}</h2>'
+            f'<ul class="references">{"".join(item for _, item in entries)}</ul>')
 
 
 def flatten_toc(tokens: list) -> list:
@@ -229,7 +432,8 @@ def flatten_toc(tokens: list) -> list:
     return out
 
 
-def toc_html(tokens: list, with_references: bool = False) -> str:
+def toc_html(tokens: list, with_references: bool = False,
+             references_label: str = 'References') -> str:
     """Two levels of contents: `##` sections and the `###` beneath each.
 
     Unordered on purpose. Section headings in this vault carry their own numbers
@@ -258,7 +462,11 @@ def toc_html(tokens: list, with_references: bool = False) -> str:
                       + '</ul>')
         items.append(f'<li>{entry(section)}{nested}</li>')
     if with_references:
-        items.append('<li><a href="#references">References</a></li>')
+        # Listed where `build_html` places it: before the first appendix.
+        refs_item = f'<li><a href="#references">{references_label}</a></li>'
+        at = next((i for i, s in enumerate(sections)
+                   if s['name'].lower().startswith('appendix')), len(items))
+        items.insert(at, refs_item)
     return f'<nav class="toc"><h2>Contents</h2><ul>{"".join(items)}</ul></nav>'
 
 
@@ -316,7 +524,8 @@ def build_html(md_path: pathlib.Path, with_mermaid: bool, with_toc: bool = True,
     try:
         import markdown
     except ImportError:
-        sys.exit("error: python-markdown missing — pip3 install --user markdown")
+        sys.exit("error: python-markdown missing — pip3 install --user markdown "
+                 "(on Homebrew's Python add --break-system-packages)")
 
     raw = md_path.read_text(encoding="utf-8")
     raw_text = raw
@@ -341,13 +550,14 @@ def build_html(md_path: pathlib.Path, with_mermaid: bool, with_toc: bool = True,
         body = (f'<header class="cover">{title_block}{cover_html(raw_text)}</header>'
                 + front_matter + body[first_section.start():])
 
-    refs = references_html(sources) if with_references else ''
+    refs = (references_html(sources, note_resolver(find_vault(md_path)))
+            if with_references else '')
     # Belt and braces with the template: a note that writes its own `## References`
     # would otherwise get a second <h2 id="references">, and the contents anchor
     # resolves to whichever came first — the prose, not the citations.
     body_has_references = bool(re.search(r'<h2[^>]*>References</h2>', body))
     if refs and body_has_references:
-        refs = refs.replace('<h2 id="references">References</h2>',
+        refs = refs.replace(f'<h2 id="references">{references_label(len(sources))}</h2>',
                             '<h3 id="references-list">Cited sources</h3>', 1)
     if with_toc:
         # Only add the contents entry when the appendix owns the `#references`
@@ -355,8 +565,16 @@ def build_html(md_path: pathlib.Path, with_mermaid: bool, with_toc: bool = True,
         # and appending a second entry lists References twice, both resolving to
         # the prose — the navigation failure the demotion was meant to end.
         body = insert_toc(body, toc_html(getattr(md, "toc_tokens", []),
-                                         bool(refs) and not body_has_references))
-    body += refs
+                                         bool(refs) and not body_has_references,
+                                         references_label(len(sources))))
+    # APA puts the reference list before any appendix.
+    appendix = re.search(r'<h2[^>]*>Appendix', body, flags=re.I)
+    body = (body[:appendix.start()] + refs + body[appendix.start():]
+            if appendix else body + refs)
+    body = re.sub(r'<pre>(<code[^>]*>)(.*?)</code></pre>',
+                  lambda b: (f'<pre class="long-code">{b.group(1)}{b.group(2)}</code></pre>'
+                             if b.group(2).count('\n') >= LONG_CODE_LINES else b.group(0)),
+                  body, flags=re.S)
 
     for i, src in enumerate(diagrams):
         if with_mermaid:
