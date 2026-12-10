@@ -16,6 +16,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   directly, so right after an upgrade it listed every source as CHANGED while
   `wiki-sync.py` reported the wiki in sync. The librarian reads the report, so it would
   have recompiled the whole wiki. The report now uses `wiki_sync.same_source`.
+- **wiki-sync skips the `+/` inbox** (#77). It hashed every note under the vault, so an
+  unfiled capture showed as NEW and UNCOVERED, `--update` refused over it, and once
+  forced, its path reached the committed `wiki/.wiki-sync.json`. One consumer files raw
+  mail there and gitignores it for the personal data. That consumer carries a local
+  edit of `aios/vault/wiki_sync.py` making the same change: take this version, and it
+  stops being a CONFLICT.
 
 ## [4.1.0] — 2026-12-10
 

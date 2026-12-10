@@ -83,6 +83,11 @@ def scan_sources(source: Path) -> dict[str, dict]:
         sys.exit(f"vault not found at {source}")
     for p in sorted(source.rglob("*.md")):
         rel = p.relative_to(source).as_posix()
+        # The `+/` inbox is unfiled capture, often gitignored (raw mail, personal data):
+        # its paths must never reach the committed manifest, and nothing in it is
+        # compiled until it is filed.
+        if rel.startswith("+/"):
+            continue
         out[rel] = {"sha256": sha256(p), "size": p.stat().st_size}
     return out
 
