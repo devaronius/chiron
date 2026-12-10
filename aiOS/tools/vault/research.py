@@ -2,7 +2,8 @@
 """research — the researcher's verbs on an open `research` item.
 
 Entry script for `aios.vault.research`. `publish` posts to a tracker, which a vault module
-may not import: a project that has one joins it here, by passing `publish` to `main`.
+may not import: a project that has one defines `publish(**kwargs)` in
+`aiOS/tools/vault/local/research_publish.py`, its own file, and leaves this one alone.
 Without one, `publish` says so and exits 1, and `show` works as ever.
 
 Usage:

@@ -18,6 +18,15 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `docPaths.absent` in `aios.config.toml` lists them, and the allowlist's own rule holds
   them too: an entry no prose names, or whose file now exists, fails. The test also reads
   the `aios.config.json` of a vault whose conversion is still held.
+- **A project joins its tracker to `research.py publish` in a file of its own** (#81).
+  The entry script told a project to pass `publish` to `main` there, and the entry script
+  is a managed file: the edit made it a CONFLICT an upgrade never updated again.
+  `publish` now comes from `aiOS/tools/vault/local/research_publish.py` when the project
+  has one: a `publish(**kwargs)` taking `item`, `slug`, `note`, `title`, `description`
+  and `edits`. A file that does not load, or defines no `publish`, refuses the publish
+  and does not read as "no tracker". With no file, `publish` exits 1 as before. A
+  consumer that edited `aiOS/tools/vault/research.py` moves its `publish` to the new file
+  and takes chiron's entry script back.
 
 ## [4.2.0] — 2026-12-10
 

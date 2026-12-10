@@ -386,7 +386,8 @@ Two file classes, distinguished by which directory they ship from:
 runs* — the briefing note's name, the wiki skill's name, capture vocabulary, repo-root mode —
 is in `aiOS/aios.config.toml`. Editing a **script** instead forks it permanently from upstream
 bug fixes, so project-specific scripts belong in `aiOS/tools/vault/local/`, which the installer
-never manages.
+never manages. A project with a tracker joins it to `research.py publish` there:
+`local/research_publish.py` defines `publish(**kwargs)`, and the entry script stays chiron's.
 
 Editing a framework **prose** file — an agent runbook, a template, a map — is a different
 matter, and it is fine. Nothing is lost: the file becomes a CONFLICT and is never overwritten.

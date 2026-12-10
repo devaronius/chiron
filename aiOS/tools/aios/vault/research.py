@@ -10,10 +10,11 @@ script, so the review's words, and with them its id, cannot change.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import sys
 from collections.abc import Callable
 from datetime import date
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from aios.core.git import Git, GitError
 from aios.vault.open_items import edit
@@ -74,12 +75,42 @@ def show(items: list, research: str) -> str:
     return '\n'.join(lines)
 
 
+# Where a project joins its tracker, relative to the aiOS directory. `local/` is the
+# project's own folder: the installer ships nothing there and never touches it.
+PUBLISH_JOIN = Path('tools') / 'vault' / 'local' / 'research_publish.py'
+
+
+def project_publish(aios_dir: Path) -> Callable[..., None] | None:
+    """The project's own `publish`, from `aiOS/tools/vault/local/research_publish.py`, or
+    None when the project has no such file.
+
+    A file that is there but does not load, or defines no `publish`, raises: falling back
+    to "no tracker" would tell the researcher to publish by hand in a project that has
+    wired a tracker and broken it."""
+    path = aios_dir / PUBLISH_JOIN
+    if not path.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location('research_publish', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except Exception as exc:
+        raise ResearchError(f'{PUBLISH_JOIN.as_posix()} did not load '
+                            f'({type(exc).__name__}: {exc}); nothing is published') from None
+    publish = getattr(module, 'publish', None)
+    if not callable(publish):
+        raise ResearchError(f'{PUBLISH_JOIN.as_posix()} defines no `publish` function; '
+                            'nothing is published')
+    return publish
+
+
 def main(argv: list[str] | None = None, *,
          publish: Callable[..., None] | None = None, vault: Vault | None = None) -> int:
-    """`publish` is handed in by the entry script, which joins this to the project's
-    tracker: a vault module imports no tracker. It is called with the parsed arguments and
-    `edits`, the function that turns the base branch at a commit into the item edits.
-    Without one, `publish` refuses and `show` works as ever."""
+    """`publish` joins this to the project's tracker: a vault module imports no tracker.
+    It comes from the project's `local/research_publish.py` (see `project_publish`),
+    unless a caller hands one in. It is called with the parsed arguments and `edits`, the
+    function that turns the base branch at a commit into the item edits. Without one,
+    `publish` refuses and `show` works as ever."""
     vault = vault or Vault.default()
     source_rel = vault.rel('vault')
     parser = argparse.ArgumentParser(
@@ -96,10 +127,16 @@ def main(argv: list[str] | None = None, *,
     pub.add_argument('--description', help='the PR description')
     args = parser.parse_args(argv)
     if args.verb == 'publish' and publish is None:
+        try:
+            publish = project_publish(vault.aios_dir)
+        except ResearchError as exc:
+            print(f'research.py: {exc}', file=sys.stderr)
+            return 1
+    if args.verb == 'publish' and publish is None:
         # Refused before anything is fetched or read: there is nowhere to publish to.
         print('research.py: publish needs a tracker to open its pull request on, and this '
-              "project's entry script hands in none. Commit the note and close the item "
-              'by hand, or join a tracker in aiOS/tools/vault/research.py.', file=sys.stderr)
+              'project has joined none. Commit the note and close the item by hand, or '
+              f'define `publish` in aiOS/{PUBLISH_JOIN.as_posix()}.', file=sys.stderr)
         return 1
 
     # Read from the base branch as committed, never the working tree: the dispatcher may be

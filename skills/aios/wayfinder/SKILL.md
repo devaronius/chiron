@@ -117,7 +117,7 @@ A `research` item is worked by an agent whose context nobody reads, so its findi
 
 The researcher writes its findings to one vault note on a `research/` branch and opens a PR: **the PR is the human gate.** It marks its own item done and appends `→ <date> findings: [[note]]` under the review item. It never rewords the review item, because a reword would orphan every `after::` pointing at it. Findings carry quotes and paths, not a précis: whoever reads them cannot go back to the agent.
 
-A `research` item is handed to the `researcher` agent through [Dispatch](#dispatch). It publishes through `aiOS/tools/vault/research.py`, which makes both item edits — once the project has done two things: named `research.py` in `agents.researcher.scripts` (the researcher's hook refuses it otherwise) and joined a tracker in its entry script (`publish` exits 1 until then). Until both are done, give the researcher the publish command yourself when you dispatch it, and make the two item edits when you merge its PR.
+A `research` item is handed to the `researcher` agent through [Dispatch](#dispatch). It publishes through `aiOS/tools/vault/research.py`, which makes both item edits — once the project has done two things: named `research.py` in `agents.researcher.scripts` (the researcher's hook refuses it otherwise) and joined a tracker by defining `publish` in `local/research_publish.py` beside that script (`publish` exits 1 until then). Until both are done, give the researcher the publish command yourself when you dispatch it, and make the two item edits when you merge its PR.
 
 ## Where things live
 

@@ -165,7 +165,7 @@ class TestShowOnTheCommandLine(CommandLineCase):
 
 
 class TestPublishWithoutATracker(CommandLineCase):
-    """A project whose entry script joins no tracker: `publish` says so, and exits 1."""
+    """A project that has joined no tracker: `publish` says so, and exits 1."""
 
     def test_it_refuses_with_a_message_not_a_traceback(self):
         code, out, err = self.run_main(*self.publish_argv())
@@ -194,6 +194,58 @@ class TestPublishHandsTheTrackerTheEdits(CommandLineCase):
 
     def test_the_note_is_passed_on_as_given(self):
         self.assertEqual(self.published()['note'], f"{self.vault.rel('vault')}/{NOTE}")
+
+
+class TestPublishThroughTheProjectsOwnFile(CommandLineCase):
+    """A project joins its tracker in `local/research_publish.py`, which is its own file:
+    the entry script stays chiron's."""
+
+    def join(self, source: str) -> None:
+        path = self.vault.aios_dir / research.PUBLISH_JOIN
+        path.parent.mkdir(parents=True)
+        path.write_text(source, encoding='utf-8')
+
+    def test_its_publish_is_called_with_the_arguments_and_the_edits(self):
+        seen = self.repo / 'seen.txt'
+        self.join('def publish(**kw):\n'
+                  f'    open({str(seen)!r}, "w").write(kw["slug"] + " " + str(callable(kw["edits"])))\n')
+        code, _, err = self.run_main(*self.publish_argv())
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen.read_text(), 'code-lifetime True')
+
+    def test_a_publish_handed_in_wins_over_the_file(self):
+        self.join('def publish(**kw):\n    raise SystemExit("the file was used")\n')
+        handed = {}
+        code, _, err = self.run_main(*self.publish_argv(), publish=lambda **kw: handed.update(kw))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(handed['slug'], 'code-lifetime')
+
+    def test_a_file_that_does_not_load_refuses_and_does_not_read_as_no_tracker(self):
+        self.join('import a_module_nobody_has\n')
+        code, out, err = self.run_main(*self.publish_argv())
+        self.assertEqual(code, 1)
+        self.assertIn('did not load', err)
+        self.assertNotIn('publish needs a tracker', err)
+        self.assertNotIn('Traceback', out + err)
+
+    def test_a_file_without_a_publish_function_refuses(self):
+        self.join('publish = "not a function"\n')
+        code, _, err = self.run_main(*self.publish_argv())
+        self.assertEqual(code, 1)
+        self.assertIn('defines no `publish` function', err)
+
+    def test_what_its_publish_refuses_is_a_message_and_exit_1(self):
+        self.join('from aios.vault.research import ResearchError\n'
+                  'def publish(**kw):\n    raise ResearchError("the board said no")\n')
+        code, out, err = self.run_main(*self.publish_argv())
+        self.assertEqual(code, 1)
+        self.assertIn('the board said no', err)
+        self.assertNotIn('Traceback', out + err)
+
+    def test_show_does_not_load_it(self):
+        self.join('raise SystemExit("loaded for show")\n')
+        code, _, _ = self.run_main('show', '--item', RID)
+        self.assertEqual(code, 0)
 
 
 class TestPublishAtTheRepoRoot(TestPublishHandsTheTrackerTheEdits):
