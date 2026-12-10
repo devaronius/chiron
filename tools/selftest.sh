@@ -663,13 +663,15 @@ if git -C "$CHIRON" rev-parse -q --verify "$PRE_AIOS^{commit}" >/dev/null; then
   python3 "$OLD/tools/chiron-install.py" --target "$T20" --apply --project-name "Pre" >/dev/null
   rm "$T20/aiOS/templates/base.md"
   out=$(inst --target "$T20" --apply 2>&1)
+  # Only verify keeps a deletion (chiron-install.py, "On verify a missing file"); once
+  # VERSION moves past 3.1.0 this run is an upgrade, which restores the file.
   if [ "$(cat "$OLD/VERSION")" = "$(cat "$CHIRON/VERSION")" ]; then
     grep -q "mode: verify" <<<"$out" && ok "same VERSION: verify mode" || bad "same VERSION: verify mode"
+    [ -e "$T20/aiOS/templates/base.md" ] && bad "a recorded file the user deleted stays deleted" \
+                                         || ok "a recorded file the user deleted stays deleted"
   fi
   [ -f "$T20/aiOS/tools/aios/vault/vault_lint.py" ] && ok "the package is added alongside the shims" \
                                                     || bad "the package is added alongside the shims"
-  [ -e "$T20/aiOS/templates/base.md" ] && bad "a recorded file the user deleted stays deleted" \
-                                       || ok "a recorded file the user deleted stays deleted"
   out=$( cd "$T20" && python3 aiOS/tools/vault/vault-lint.py -q 2>&1 )
   grep -q "Traceback" <<<"$out" && bad "the shims run" || ok "the shims run"
   out=$( cd "$T20" && bash aiOS/tools/run-tests.sh 2>&1 )
@@ -1326,10 +1328,14 @@ head1 "23. severity rules — a new rule is added on upgrade, and nothing of the
 # its own rules and a rule it deleted stay as they are.
 # A vault installed before the manifest recorded which rules it was given: the record is
 # dropped, so the history alone decides, as it does for every vault upgraded from 3.1.0.
+# It says 3.1.0, as such a vault's manifest does. Left at this checkout's VERSION, it
+# reads once that VERSION is released as a vault that was shipped the new rule and
+# deleted it, and every check below inverts on the release commit.
 norec23 () { python3 - "$1/aiOS/.chiron-install.json" <<'PY23'
 import json, sys
 p = sys.argv[1]; m = json.load(open(p))
 m["files"]["aiOS/runbooks/inspector/severity-rules.toml"].pop("rules", None)
+m["chironVersion"] = "3.1.0"
 json.dump(m, open(p, "w"), indent=2)
 PY23
 }
@@ -1492,7 +1498,113 @@ check "and the vault's copy is not rewritten" \
 sed -i.bak '/^\[pr-title-format\]/,/^why/ s/^level = "medium"/level = "low"/' "$T53/aiOS/runbooks/inspector/severity-rules.toml"
 check "a rule the vault tuned itself is left unmentioned" \
   "$(python3 "$RFIX/tools/chiron-install.py" --target "$T53" --plan 2>&1 | grep -c 'severity-rules.toml')" "0"
-
+# A merge the filesystem refuses on the upgrade to a release still stamps the manifest
+# with that release, whose history lists the rule. The rule is kept as owed (`pending`),
+# so it is offered again rather than read as one the team deleted. Through the real
+# refusal, against a released fixture, so it holds at any VERSION.
+T60=$(new_repo rules-refused-on-release)
+inst --target "$T60" --apply --project-name "Owed" --base-branch main >/dev/null 2>&1
+norec23 "$T60"
+R60="$T60/aiOS/runbooks/inspector/severity-rules.toml"
+python3 - "$R60" <<'PY23'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r"\[resource-lifetime\]\n(?:[^\[\n].*\n)*\n", "", t))
+PY23
+chmod 444 "$R60"
+python3 "$RFIX/tools/chiron-install.py" --target "$T60" --apply >/dev/null 2>&1
+chmod 644 "$R60"
+check "a merge refused on the release: the manifest is at that release, the rule owed" \
+  "$(python3 -c 'import json,sys;m=json.load(open(sys.argv[1]));r=m["files"]["aiOS/runbooks/inspector/severity-rules.toml"];print(m["chironVersion"], r.get("pending"))' "$T60/aiOS/.chiron-install.json")" \
+  "$NEXT ['resource-lifetime']"
+check "and the next run offers it again" \
+  "$(sect "$(python3 "$RFIX/tools/chiron-install.py" --target "$T60" --plan 2>&1)" MERGE 'adds rule(s) resource-lifetime')" "1"
+python3 "$RFIX/tools/chiron-install.py" --target "$T60" --apply >/dev/null 2>&1
+check "and once written, it is given and owed no more" \
+  "$(python3 -c 'import json,sys;r=json.load(open(sys.argv[1]))["files"]["aiOS/runbooks/inspector/severity-rules.toml"];print("resource-lifetime" in r["rules"], "pending" in r)' "$T60/aiOS/.chiron-install.json")$(grep -c '^\[resource-lifetime\]' "$R60")" \
+  "True False1"
+# Two rules owed, and the team pastes one in by hand, as the REVIEW notes invite: the
+# other is still offered.
+EXTRA="$WORK/chiron-rules-extra"; mkdir -p "$EXTRA"
+( cd "$CHIRON" && tar cf - --exclude=./.git --exclude=./.git/* . ) | ( cd "$EXTRA" && tar xf - )
+printf '\n[zz-a]\nlevel = "low"\ncovers = "a"\nwhy = "a"\n\n[zz-b]\nlevel = "low"\ncovers = "b"\nwhy = "b"\n' \
+  >> "$EXTRA/seeds/inspector-severity-rules.toml"
+printf '# Changelog\n\n## [%s] — selftest fixture\n' "$NEXT" > "$EXTRA/CHANGELOG.md"
+python3 "$EXTRA/tools/chiron-release.py" --set "$NEXT" >/dev/null || bad "extra fixture release failed"
+T61=$(new_repo rules-owed-one-by-hand)
+inst --target "$T61" --apply --project-name "Hand" --base-branch main >/dev/null 2>&1
+R61="$T61/aiOS/runbooks/inspector/severity-rules.toml"
+chmod 444 "$R61"
+python3 "$EXTRA/tools/chiron-install.py" --target "$T61" --apply >/dev/null 2>&1
+chmod 644 "$R61"
+printf '\n[zz-a]\nlevel = "low"\ncovers = "ours"\nwhy = "ours"\n' >> "$R61"
+check "two rules owed, one pasted in by hand: the other is still offered" \
+  "$(sect "$(python3 "$EXTRA/tools/chiron-install.py" --target "$T61" --plan 2>&1)" MERGE 'adds rule(s) zz-b — ')" "1"
+# A list under another name (--map): what the upgrade merged there is given, so a rule
+# the team then deletes stays deleted.
+T62=$(new_repo rules-mapped)
+inst --target "$T62" --apply --project-name "Mapped" --base-branch main >/dev/null 2>&1
+mkdir -p "$T62/custom"; mv "$T62/aiOS/runbooks/inspector/severity-rules.toml" "$T62/custom/rules.toml"
+MAP62="seeds/inspector-severity-rules.toml=custom/rules.toml"
+out=$(python3 "$EXTRA/tools/chiron-install.py" --target "$T62" --apply --map "$MAP62" 2>&1)
+check "a mapped list: the upgrade merges the new rules there" \
+  "$(grep -c '^\[zz-[ab]\]' "$T62/custom/rules.toml")" "2"
+python3 - "$T62/custom/rules.toml" <<'PY23'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r"\n\[zz-[ab]\]\n(?:[^\[\n].*\n)*", "\n", t))
+PY23
+check "and once the team deletes them, the next run does not add them back" \
+  "$(python3 "$EXTRA/tools/chiron-install.py" --target "$T62" --plan --map "$MAP62" 2>&1 | grep -c 'adds rule(s)')" "0"
+# A rule the team deleted, which a release then drops from the seed and a later one brings
+# back: the history up to the vault's version says it was given, so it stays deleted —
+# by upgrade, and by adopt, where the plan only names it for review.
+DROP="$WORK/chiron-rules-drop"; BACK="$WORK/chiron-rules-back"; mkdir -p "$DROP" "$BACK"
+for d in "$DROP" "$BACK"; do
+  ( cd "$CHIRON" && tar cf - --exclude=./.git --exclude=./.git/* . ) | ( cd "$d" && tar xf - )
+done
+python3 - "$DROP/seeds/inspector-severity-rules.toml" <<'PY23'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r"\[naming\]\n(?:[^\[\n].*\n)*\n", "", t))
+PY23
+printf '# Changelog\n\n## [%s] — selftest fixture\n' "$NEXT" > "$DROP/CHANGELOG.md"
+python3 "$DROP/tools/chiron-release.py" --set "$NEXT" >/dev/null || bad "drop fixture release failed"
+cp "$DROP/.chiron-seed-rules.json" "$BACK/.chiron-seed-rules.json"
+printf '# Changelog\n\n## [%s] — selftest fixture\n' "$NEXT2" > "$BACK/CHANGELOG.md"
+python3 "$BACK/tools/chiron-release.py" --set "$NEXT2" >/dev/null || bad "back fixture release failed"
+for how in upgrade adopt; do
+  T57=$(new_repo "rules-dropped-and-back-$how")
+  inst --target "$T57" --apply --project-name "Back" --base-branch main >/dev/null 2>&1
+  norec23 "$T57"
+  python3 - "$T57/aiOS/runbooks/inspector/severity-rules.toml" <<'PY23'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r"\[naming\]\n(?:[^\[\n].*\n)*\n", "", t))
+PY23
+  [ "$how" = adopt ] && rm "$T57/aiOS/.chiron-install.json"
+  python3 "$DROP/tools/chiron-install.py" --target "$T57" --apply >/dev/null 2>&1
+  check "$how: a deleted rule a release drops and a later one restores is not added back" \
+    "$(python3 "$BACK/tools/chiron-install.py" --target "$T57" --plan 2>&1 | grep -c 'adds rule(s).*naming')" "0"
+done
+# A damaged record is no licence: the history still says the deleted rule was given.
+T59=$(new_repo rules-damaged-record)
+inst --target "$T59" --apply --project-name "Damaged" --base-branch main >/dev/null 2>&1
+python3 - "$T59/aiOS/runbooks/inspector/severity-rules.toml" <<'PY23'
+import re, sys
+p = sys.argv[1]; t = open(p).read()
+open(p, "w").write(re.sub(r"\[naming\]\n(?:[^\[\n].*\n)*\n", "", t))
+PY23
+for bogus in '[]' '["x"]'; do
+  python3 - "$T59/aiOS/.chiron-install.json" "$bogus" <<'PY23'
+import json, sys
+p, r = sys.argv[1:]; m = json.load(open(p))
+m["files"]["aiOS/runbooks/inspector/severity-rules.toml"]["rules"] = json.loads(r)
+json.dump(m, open(p, "w"), indent=2)
+PY23
+  check "a rules record of $bogus does not add back a rule the team deleted" \
+    "$(inst --target "$T59" --plan 2>&1 | grep -c 'adds rule(s).*naming')" "0"
+done
 # ── 24. the config moves from JSON to TOML ──────────────────
 head1 "24. aios.config — an upgrade converts a JSON config to TOML, every value kept"
 # A vault configured before 4.0.0 holds aios.config.json, edited by its team. A TOML seed
