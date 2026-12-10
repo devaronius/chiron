@@ -28,6 +28,16 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   address now holds no backslash, and the refusal says so. The researcher's copy of the
   rule changes with it; the researcher was never exposed, because `sed` is not on its
   allowlist.
+- **The inspector fetches only from a named remote** (#67). `git fetch`, `ls-remote` and
+  `remote show` took any remote, a repository under the scratchpad included. git runs
+  upload-pack in a local remote, under that repository's config, which the inspector
+  could have written. Nothing there ran a program on git 2.54, but a review has no use
+  for such a remote. A remote is now a name this repository's config holds, or for
+  `ls-remote` a network URL; a local path, `.`, `file://` and `<helper>::` are refused,
+  and so is every named remote when the config cannot be read. The options of the three
+  verbs come from a list spelled in full, so `--refm x origin` or `-qo x origin` cannot
+  make git take another word as the remote; `-u`, which older gits read on `ls-remote`
+  as `--upload-pack`, is not on it.
 
 ## [4.0.0] — 2026-12-10
 

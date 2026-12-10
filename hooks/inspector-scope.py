@@ -201,6 +201,28 @@ GIT_GLOBAL_FLAGS = {'--no-pager', '-P', '--version', '--help'}
 # `git config` reads or writes; only the reading forms are let through, because a written
 # `core.fsmonitor` is run by the very next `git status`.
 GIT_CONFIG_READ = {'--get', '--get-all', '--get-regexp', '--list', '-l'}
+# The options fetch, ls-remote and remote show may be given, spelled in full. git also
+# takes a shortened long option (`--refm`) and a cluster of short ones (`-qo`), and either
+# can turn the word the hook reads as the remote into an option's value, leaving git a
+# different remote. So every other `-…` word is refused — `-u` among them, which older
+# gits read on ls-remote as `--upload-pack` (#67).
+# Those whose value may be the next word, so the value is not read as the remote:
+GIT_REMOTE_VALUE_OPTIONS = {
+    '--depth', '--deepen', '--shallow-since', '--shallow-exclude', '-o',
+    '--server-option', '--negotiation-tip', '-j', '--jobs', '--filter', '--sort',
+}
+GIT_REMOTE_FLAGS = {
+    '-q', '--quiet', '-v', '--verbose', '--all', '--multiple', '-p', '--prune', '-P',
+    '--prune-tags', '-t', '--tags', '-n', '--no-tags', '--dry-run', '-f', '--force',
+    '--atomic', '--unshallow', '--update-shallow', '--progress', '--no-progress',
+    '--porcelain', '--write-fetch-head', '--no-write-fetch-head', '-k', '--keep', '-a',
+    '--append', '--no-recurse-submodules', '--show-forced-updates',
+    '--no-show-forced-updates', '--refetch', '-4', '--ipv4', '-6', '--ipv6',
+    '--heads', '--branches', '--refs', '--get-url', '--symref', '--exit-code',
+}
+# A remote git reaches over the network: `scheme://` other than file, or scp-like
+# `[user@]host:path` (a colon before any slash). `<helper>::` is neither.
+NETWORK_REMOTE = re.compile(r'^(?!file:)(?:[a-z][a-z0-9+.-]*://|[^/:<>=]+:(?!:))')
 # `prune` is not here: it deletes the records of every worktree whose folder is missing —
 # the author's and any other agent's included — and a review has no use for it (#26).
 GIT_WORKTREE_OK = {'add', 'list', 'remove'}
@@ -646,6 +668,52 @@ def _git_globals(words: list[str]) -> list[str]:
     return out
 
 
+def _remote_names() -> set[str]:
+    """The remotes this repository's config names, or none when it cannot be read — so a
+    failed lookup refuses every named remote rather than passing one."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    try:
+        listed = subprocess.run(
+            ['git', '-C', str(REPO_ROOT), '-c', 'core.fsmonitor=false', 'config',
+             '--get-regexp', r'^remote\..*\.url$'],
+            capture_output=True, text=True, env=env, timeout=10, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {line.split(' ', 1)[0][len('remote.'):-len('.url')] for line in listed.splitlines()}
+
+
+def refuse_remote(rest: list[str], every: bool = False) -> str | None:
+    """Refuse a fetch, ls-remote or remote show from anything but a remote this
+    repository's config names, or a network URL (#67).
+
+    git runs upload-pack in a local remote, and upload-pack reads that remote's config —
+    which the inspector wrote, if the remote is a repository under its scratchpad. Probed on
+    git 2.54, no command-naming key there ran during fetch or ls-remote; refused anyway,
+    since a git release can change that and a review has no use for such a remote.
+    """
+    operands, skip = [], False
+    for word in rest:
+        if skip:
+            skip = False
+        elif word in GIT_REMOTE_VALUE_OPTIONS:
+            skip = True
+        elif word.startswith('-') and word.split('=', 1)[0] not in (
+                GIT_REMOTE_FLAGS | GIT_REMOTE_VALUE_OPTIONS):
+            return (f'Spell each option of this git command in full and on its own, not '
+                    f'`{word}`: git reads a shortened or clustered option differently from '
+                    'this check, and can take the remote it judged as an option value.')
+        elif not word.startswith('-'):
+            operands.append(word)
+    remotes = operands if every or '--multiple' in rest else operands[:1]
+    names = _remote_names() if remotes else set()
+    for remote in remotes:
+        if remote not in names and not NETWORK_REMOTE.match(remote):
+            return (f'Fetch from a named remote such as origin, not `{remote}`: a local '
+                    'remote runs git in that repository, under config the inspector could '
+                    'have written.')
+    return None
+
+
 def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
     # The repository git opens must be one git registered — never a directory the
     # agent could have filled with a `config` of its own (a bare repository needs no
@@ -732,6 +800,15 @@ def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
                 '`--contains <rev>`); a bare name creates a branch and `-d`/`-m`/`-f` move one')
     if sub == 'remote' and (len(subs) > 1 and subs[1] not in GIT_REMOTE_READ):
         return '`git remote` only shows (`-v`, `show`, `get-url`); the rest rewrites the remote'
+    after = words[words.index(sub) + 1:]
+    if sub in ('fetch', 'ls-remote'):
+        reason = refuse_remote(after)
+        if reason:
+            return reason
+    if sub == 'remote' and subs[1:2] == ['show']:
+        reason = refuse_remote(after[after.index('show') + 1:], every=True)
+        if reason:
+            return reason
     if sub == 'symbolic-ref' and (len(subs) != 2 or not flags - {'-C'} <= {'--short', '-q'}):
         return '`git symbolic-ref` only reads (`git symbolic-ref [--short] HEAD`)'
     if sub not in GIT_READONLY:

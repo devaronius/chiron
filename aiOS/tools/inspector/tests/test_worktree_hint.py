@@ -47,9 +47,10 @@ class GivenTheTreeVerbsWorktreeHint(unittest.TestCase):
         self.hook = load_hook()
         root = os.path.realpath(REPO)
         # Run as from the repository root, which git registered — the hook asks git for
-        # that list, so it is stubbed with what `git worktree list` would say.
+        # that list and for the remotes, so both are stubbed with what git would say.
         for name, value in (('REPO_ROOT', pathlib.Path(root)),
-                            ('_registered_roots', lambda: {root})):
+                            ('_registered_roots', lambda: {root}),
+                            ('_remote_names', lambda: {'origin'})):
             patcher = mock.patch.object(self.hook, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
