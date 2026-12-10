@@ -9,6 +9,16 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Added
+
+- **Both scope hooks allow `set -o pipefail && ` in front of a piped command** (#69). A
+  pipeline exits with its last command's status, so a checker piped into `tail` read as
+  exit 0 after a crash, and neither agent could say otherwise: `;` is not a join the
+  hooks take, and `set` was not on either allowlist. The one form allowed is
+  `set -o pipefail`, first on the line, joined by `&&`. Every other `set` stays refused:
+  `set -a` exports each later assignment. The inspector's runbook names the form where it
+  tells the inspector not to pipe a command whose exit code it reports.
+
 ### Fixed
 
 - **The inspector's `sed -n` can no longer write a file** (#66). The hook read a sed

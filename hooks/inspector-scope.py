@@ -1076,6 +1076,14 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
                         'resolve the same place the shell will')
             cwd = target
             continue
+        if head == 'set':
+            # The one `set` let through: a pipeline exits with its last command's status,
+            # so a checker piped into `tail` reads as 0 after a crash (#69). Every other
+            # form stays refused — `set -a` exports each later assignment.
+            if words != ['set', '-o', 'pipefail'] or index or joins[:1] != ['&&']:
+                return ('`set` only as `set -o pipefail && <command> | …`, first on the line, '
+                        'so a piped checker keeps its exit status')
+            continue
         if head in ('python', 'python3'):
             reason = refuse_python(segment, cwd)
             if reason:
