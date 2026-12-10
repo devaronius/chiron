@@ -7,6 +7,18 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Fixed
+
+- **The inspector's `sed -n` can no longer write a file** (#66). The hook read a sed
+  address as "slash, anything but a slash, slash", while sed reads `\/` inside one as a
+  literal slash. So `sed -n '/\/,/w ./p' a.txt` passed as two addresses and a `p`, and sed
+  ran it as one address and `w ./p`, writing a file named `p` in the repository. An
+  address now holds no backslash, and the refusal says so. The researcher's copy of the
+  rule changes with it; the researcher was never exposed, because `sed` is not on its
+  allowlist.
+
 ## [4.0.0] — 2026-12-10
 
 ### Added

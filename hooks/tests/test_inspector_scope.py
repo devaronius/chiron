@@ -475,6 +475,16 @@ class TestReadOnlyHeadsStayReadOnly(ScopeCase):
                         'find docs -name note.md'):
             self.assertAllowed(command)
 
+    def test_a_sed_script_holding_a_backslash_is_refused(self):
+        # sed reads `\/` in an address as a literal slash, so `/\/,/w ./p` is the address
+        # `/\/,/` and the command `w ./p`: it writes a file named p (#66).
+        for command in ("sed -n '/\\/,/w ./p' a.txt", "sed -n '/a\\/b/p' a.txt"):
+            with self.subTest(command=command):
+                self.assertIn('backslash', self.assertRefused(command))
+        for command in ("sed -n '1,20p' f", "sed -n '/a/,/b/p' f", "sed -n '$p' f"):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
     def test_cd_goes_only_where_the_hook_can_follow(self):
         for command in ('cd -P docs && ls', 'cd nowhere && ls', 'cd && ls', 'cd a b'):
             self.assertRefused(command)
