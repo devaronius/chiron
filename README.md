@@ -324,6 +324,7 @@ And the vault tools':
 | `pathRoots` | folders whose bare paths in an open item count as deliverables | `[]` |
 | `clientOnlyMarkers` | phrases marking an API field client-side only, for contradiction-check | `[]` |
 | `agentDocs.commandsRetired` | `.claude/commands/` is retired in favour of skills | `false` |
+| `docPaths.absent` | paths the agent docs name that are correctly absent, for `test_doc_paths.py` | `[]` |
 | `commits.types`, `commits.scope` | the commit convention `commit_rules` checks | Conventional Commits, any scope |
 
 An upgrade lists any of these a vault's config does not set under **CONFIG** in its plan

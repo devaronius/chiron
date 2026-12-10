@@ -7,6 +7,18 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **A project declares its own correctly absent paths** (#80). `test_doc_paths.py` fails
+  on a path the agent docs name that does not exist, and its allowlist lived only in the
+  test file, which an upgrade replaces: a consumer with a file made at run time, or a
+  branch name that looks like a path, could only edit the test and keep it as a CONFLICT.
+  `docPaths.absent` in `aios.config.toml` lists them, and the allowlist's own rule holds
+  them too: an entry no prose names, or whose file now exists, fails. The test also reads
+  the `aios.config.json` of a vault whose conversion is still held.
+
 ## [4.2.0] — 2026-12-10
 
 ### Added
