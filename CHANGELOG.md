@@ -9,6 +9,26 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Added
+
+- **An effort can block an item** (#74). `[blocked-by:: [[effort_note]]]` holds an item
+  until that effort's note says `status: shipped` — not until the effort has no open
+  items, which it also has between its last grill and its handoff. The item is off the
+  frontier and out of the agent lane meanwhile, both efforts' task flows draw the edge
+  (the blocking effort as an outside node, the waiting item as one its map box `holds`),
+  and a ledger run reports a name no effort note carries.
+- **`open-items.py --show <effort>`** prints the URL of an effort's live task flow,
+  serving it first when nothing does (#74). `--panel` stays silent on a live server, so
+  a closed tab had no way back.
+- **A ledger run redraws the committed task flows** (#74). Every effort note that already
+  carries the graph markers and whose drawing changed is rewritten, with `updated:` set to
+  today, so a status change lands with every graph it moves. `wiki-sync` leaves the graph
+  block out of a source's hash, so a redraw is not a CHANGED source.
+- `Item.completed` carries a done item's `completed::` date (#74).
+
+These three are MobileCarrier's work since the 4.0.0 port, merged onto chiron's own
+changes to the same files.
+
 ### Fixed
 
 - **vault-report honours a pre-4.0 wiki baseline** (#76). 4.0.0 accepts a 3.x baseline's

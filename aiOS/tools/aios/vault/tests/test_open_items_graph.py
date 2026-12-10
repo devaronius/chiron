@@ -183,8 +183,10 @@ class EdgeKindsAndTypes(unittest.TestCase):
         # A kind with no ARROWS entry raises KeyError at render time rather than
         # drawing something wrong.
         out = wg.render(model([node(1), node(2), node(3)],
-                              [(1, 2, 'blocks'), (2, 3, 'carved'), (3, 999, 'spun')],
-                              outside=[node(999, 'outside', 'bug', 'a bug')]))
+                              [(1, 2, 'blocks'), (2, 3, 'carved'), (3, 999, 'spun'),
+                               (wg.MAP_ID, 998, 'holds')],
+                              outside=[node(999, 'outside', 'bug', 'a bug'),
+                                       node(998, 'outside', 'task', 'a waiting item')]))
         for arrow in wg.ARROWS.values():
             self.assertIn(arrow, out)
 

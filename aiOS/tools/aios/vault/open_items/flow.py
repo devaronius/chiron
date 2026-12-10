@@ -11,8 +11,8 @@ from pathlib import Path
 
 from aios.vault.open_items import graph
 from aios.vault.open_items.claims import claims_dir, read_claims
-from aios.vault.open_items.items import (Item, blockers_done, item_id, scan, sort_key,
-                                        ticket_of)
+from aios.vault.open_items.items import (Item, blockers_done, efforts_done, item_id, scan,
+                                        sort_key, ticket_of)
 
 
 def carriers(items) -> dict[str, list[Item]]:
@@ -51,7 +51,7 @@ def frontier(items, effort: str, claims: dict[str, str], today: dt.date, *,
     picked = [i for i in items
               if i.owner == effort and i.status == "open"
               and item_id(i.desc) not in claims and blockers_done(i, items)
-              and tickets_done(i, items)]
+              and tickets_done(i, items) and efforts_done(i)]
     picked.sort(key=lambda i: sort_key(i, today, self_handle=self_handle))
     return picked
 
@@ -125,6 +125,10 @@ def flow_model(items, effort: str, claims: dict[str, str]) -> dict:
     `after::` from the item it names, a `blocked-by::` from the item carrying that
     ticket. A ticket carried outside this effort, or by no item at all, is drawn as an
     `outside` node.
+
+    An effort blocker (`[blocked-by:: [[effort]]]`) is an `outside` node too, showing that
+    effort's status and open count. The other side is drawn as well: each open item on
+    another map that waits on this effort is an `outside` node the map box `holds`.
     """
     mine = [i for i in items if i.owner == effort]
     by_ticket = carriers(items)
@@ -134,7 +138,8 @@ def flow_model(items, effort: str, claims: dict[str, str]) -> dict:
             return "done"
         if item_id(i.desc) in claims:
             return "claimed"
-        if i.status == "blocked" or not blockers_done(i, items) or not tickets_done(i, items):
+        if (i.status == "blocked" or not blockers_done(i, items)
+                or not tickets_done(i, items) or not efforts_done(i)):
             return "blocked"
         return "frontier"
 
@@ -160,6 +165,29 @@ def flow_model(items, effort: str, claims: dict[str, str]) -> dict:
                 "id": source, "kind": "outside", "type": "story",
                 "title": short_title(label[0]) if label else f"#{t} — not in the vault"})
             edges.append((source, item_id(i.desc), "blocks"))
+        for name, status in i.efforts:
+            source = re.sub(r"\W", "_", name)   # a mermaid node id
+            if status == "shipped":
+                label = "✓ shipped"
+            elif status is None:
+                label = "no effort note"
+            else:
+                n_open = sum(1 for c in items
+                             if c.owner == name and c.status in ("open", "blocked"))
+                label = f"{status or 'no status'} · {n_open} open"
+            outside.setdefault(source, {"id": source, "kind": "outside", "type": "effort",
+                                        "title": label})
+            edges.append((source, item_id(i.desc), "blocks"))
+
+    glyph = {k: v[0] for k, v in graph.GRAPH_STATES.items()}
+    for w in items:
+        if w.owner == effort or w.status == "done" or effort not in (n for n, _ in w.efforts):
+            continue
+        wid = item_id(w.desc)
+        outside.setdefault(wid, {"id": wid, "kind": "outside",
+                                 "type": NEEDS_TO_TYPE.get(w.needs, w.needs or "?"),
+                                 "title": f"{w.owner} · {short_title(w)} {glyph[kind(w)]}"})
+        edges.append((graph.MAP_ID, wid, "holds"))
 
     return {
         "map_id": effort, "title": effort, "heading": effort,
@@ -344,19 +372,42 @@ def panel(items, key: str, worktree: Path, out=print, *, spawn, wait: float = 5.
     match = next((i for i in items if item_id(i.desc) == key), None)
     if match is None or not match.needs:
         return 0
-    path = panel_file(worktree, match.owner)
-    if live_port(path, match.owner):
+    if live_port(panel_file(worktree, match.owner), match.owner):
         return 0
-    spawn(match.owner)
+
+    return _start(match.owner, worktree, out, spawn=spawn, wait=wait)
+
+
+def show(items, effort: str, worktree: Path, out=print, *, spawn, wait: float = 5.0) -> int:
+    """Name the URL of an effort's task flow, serving it first when nothing here does.
+
+    `--panel` stays silent on a live server because its tab is already open; a developer
+    asking to see the map may have closed that tab, so this names the page every time.
+    """
+    if not any(i.owner == effort for i in items):
+        out(f"no item is owned by `{effort}` — check the note's basename")
+        return 1
+    port = live_port(panel_file(worktree, effort), effort)
+    if port:
+        out(f"http://127.0.0.1:{port}/")
+        return 0
+
+    return _start(effort, worktree, out, spawn=spawn, wait=wait)
+
+
+def _start(effort: str, worktree: Path, out, *, spawn, wait: float) -> int:
+    """Spawn a server for `effort` and print its URL once it answers; exit 1 if it never does."""
+    path = panel_file(worktree, effort)
+    spawn(effort)
     deadline = time.monotonic() + wait
     while time.monotonic() < deadline:
-        port = live_port(path, match.owner)
+        port = live_port(path, effort)
         if port:
             out(f"http://127.0.0.1:{port}/")
 
             return 0
         time.sleep(0.1)
-    out(f"the task-flow server for {match.owner} did not start within {wait:g} s")
+    out(f"the task-flow server for {effort} did not start within {wait:g} s")
 
     return 1
 
@@ -440,6 +491,41 @@ def render_flow(items, effort: str, write: bool, source: Path) -> tuple[int, str
     except graph.GraphError as exc:
         return 1, f"{note.relative_to(source).as_posix()}: nothing written — {exc}"
     return 0, f"{note.relative_to(source).as_posix()}: {done}"
+
+
+def redraw_graphs(items, source: Path, today: dt.date) -> list[str]:
+    """Rewrite every effort note's committed task flow whose drawing changed, and return
+    the notes rewritten, vault-relative.
+
+    Run by the ledger, the command everyone runs after a status change, so a change lands
+    in the same PR as every graph it moves — the other map of an effort blocker included.
+    Only a note that already carries the graph markers is touched: drawing a first graph
+    is charting's call (`--flow --write`). Claims are left out, as in `render_flow`.
+    A rewritten note's frontmatter `updated:` becomes [today], or a check
+    that every changed note carries today's date would fail the change that merely ran
+    the ledger.
+    """
+    written = []
+    for rel in sorted({i.src for i in items if i.src.startswith("efforts/")}):
+        note = source / rel
+        try:
+            text = note.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if graph.GRAPH_OPEN not in text or graph.GRAPH_CLOSE not in text:
+            continue
+        block = graph.render(flow_model(items, Path(rel).stem, {}))
+        current = text.split(graph.GRAPH_OPEN, 1)[1].split(graph.GRAPH_CLOSE, 1)[0]
+        if current.strip("\n") != block.strip("\n"):
+            graph.write(note, block)
+            text = note.read_text(encoding="utf-8")
+            if text.startswith("---\n"):
+                head, sep, body = text.partition("\n---")
+                head = re.sub(r"^updated:.*$", f"updated: {today.isoformat()}", head,
+                              count=1, flags=re.M)
+                note.write_text(head + sep + body, encoding="utf-8")
+            written.append(rel)
+    return written
 
 
 def render_frontier(items, effort: str, today: dt.date, as_json: bool, *,

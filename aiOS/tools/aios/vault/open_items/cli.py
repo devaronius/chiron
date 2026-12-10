@@ -16,10 +16,10 @@ from aios.core.git import Git, GitError
 from aios.vault.open_items.claims import claim, read_claims, release, release_claims
 from aios.vault.open_items.dispatch import render as render_dispatch
 from aios.vault.open_items.flow import (
-    IDLE_SECONDS, make_server, panel, panel_file, render_coverage, render_flow, render_frontier,
-    serve_until_idle)
+    IDLE_SECONDS, make_server, panel, panel_file, show, render_coverage, render_flow,
+    render_frontier, redraw_graphs, serve_until_idle)
 from aios.vault.open_items.items import (assignee_for, dangling_after, path_roots, scan,
-                                        untethered_stories)
+                                        unknown_efforts, untethered_stories)
 from aios.vault.open_items.ledger import lane_json, ledger_path, render, render_lane
 from aios.vault.vault_lib import Vault
 
@@ -77,6 +77,9 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     ap.add_argument("--panel", metavar="ID",
                     help="After a claim: serve the item's task flow, if it is a fog "
                          "question, and print the URL only when a new server started.")
+    ap.add_argument("--show", metavar="EFFORT",
+                    help="Print the URL of one effort's live task flow for an editor's side "
+                         "panel, serving it first when this worktree does not yet.")
     ap.add_argument("--flow", metavar="EFFORT",
                     help="Print one effort's task flow as mermaid, drawn from after:: "
                          "edges. With --write, splice it into the effort note.")
@@ -144,13 +147,16 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
                     record.unlink()
         return 0
 
-    if args.panel:
+    if args.panel or args.show:
         def spawn(effort: str) -> None:
             subprocess.Popen(
                 [sys.executable, str(vault.aios_dir / "tools" / "vault" / "open-items.py"),
                  "--serve", effort, "--port", "0"],
                 cwd=vault.repo_root, start_new_session=True, stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        if args.show:
+            return show(items, args.show, vault.repo_root, spawn=spawn)
 
         return panel(items, args.panel, vault.repo_root, spawn=spawn)
 
@@ -197,8 +203,13 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     for it, ref in dangling_after(items):
         if it.status != "done":
             print(f"  ⚠️  `after:: {ref}` names no item — {it.desc} [{it.src}]")
+    for it, name in unknown_efforts(items):
+        print(f"  ⚠️  `blocked-by:: [[{name}]]` names no effort note — {it.desc} [{it.src}]")
     # Wayfinder's hand-off done-test: every handed-off story placed in the task flow.
     for it, missing in untethered_stories(items):
         print(f"  ⚠️  ticketed item lacks {', '.join(missing)}: the task flow cannot "
               f"place it — {it.desc} [{it.src}]")
+    # Every committed task flow this run's statuses moved, both sides of an effort blocker.
+    for rel in redraw_graphs(items, vault.source, today):
+        print(f"  ↻ redrew the task flow in {rel}")
     return 0
