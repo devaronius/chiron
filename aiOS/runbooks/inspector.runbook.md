@@ -246,7 +246,7 @@ Each finding gets one level and one rule. The ladder, and what each level must c
    | 1 | `<test command> trips` (worktree root) | 1 | `StateError: cannot emit after close` |
    | 2 | `git checkout feat/x` (repo) | refused by hook | `Refused by the Inspector scope: …` |
 
-   Include refused and failed commands. Record each exit code as your harness reports it, when you run the command, not afterwards from memory. **Never pipe a command whose exit code you report**, because a pipe reports the last command's code. Run it plain, and keep its output short with the tool's own quiet or summary option.
+   Include refused and failed commands. Record each exit code as your harness reports it, when you run the command, not afterwards from memory. **Never pipe a command whose exit code you report** without `set -o pipefail && ` in front, because a pipe reports the last command's code. Run it plain where you can, and keep its output short with the tool's own quiet or summary option.
 3. **Issues discovered.** Findings grouped by severity, each with `file:line`, the concrete failure, and the AC it breaks if any. Then the follow-ups, each with its target.
 4. **What was left undone.** Everything you did not do, and why:
    - your `unverified` list;

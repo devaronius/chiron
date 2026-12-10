@@ -458,6 +458,27 @@ class TestGitOnlyReads(ScopeCase):
         self.assertNotIn(scope.os.path.realpath(gone), roots)
 
 
+class TestPipefail(ScopeCase):
+    """A pipeline exits with its last command's status, so a piped checker needs
+    `set -o pipefail` in front to keep its own (#69)."""
+
+    def test_pipefail_leads_a_piped_command(self):
+        self.assertAllowed('set -o pipefail && python3 aiOS/tools/vault/vault-lint.py | tail -5')
+
+    def test_every_other_set_is_refused(self):
+        for command in ('set -a && ls', 'set +o pipefail && ls', 'set -e && ls',
+                        'set && ls', 'set -o pipefail -a && ls', 'set -o errexit && ls',
+                        'set -eo pipefail && ls'):
+            with self.subTest(command=command):
+                self.assertIn('pipefail', self.assertRefused(command))
+
+    def test_pipefail_anywhere_but_first_or_alone_is_refused(self):
+        for command in ('ls && set -o pipefail && ls', 'set -o pipefail',
+                        'set -o pipefail | ls', 'ls | set -o pipefail'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+
+
 class TestReadOnlyHeadsStayReadOnly(ScopeCase):
 
     def test_flags_that_run_or_write_are_refused(self):
