@@ -2,8 +2,8 @@
 up: []
 tags: ["runbook", "sprint-note"]
 related: ["[[sprint-note.template]]"]
-created: {{date}}
-updated: {{date}}
+created: 2026-10-08
+updated: 2026-12-04
 sources: []
 aliases: ["Sprint Note Runbook"]
 ---

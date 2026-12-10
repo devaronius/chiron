@@ -2,8 +2,8 @@
 up: []
 tags: ["runbook", "agent", "inspector"]
 related: ["[[vault-map]]", "[[skill-map]]"]
-created: {{date}}
-updated: {{date}}
+created: 2026-10-08
+updated: 2026-12-10
 sources: []
 aliases: ["Inspector Runbook", "inspector", "QA runbook"]
 ---

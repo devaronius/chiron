@@ -38,6 +38,14 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   merges. A question too big for one context is reported and left unpublished; the text
   said only not to grow the run, which left a half-answered note free to be published.
 
+### Fixed
+
+- **Six runbooks shipped `created: {{date}}` unfilled** (#88). `api-note`,
+  `daily-briefing`, `day-note`, `inspector`, `researcher` and `sprint-note` carried the
+  placeholder in their frontmatter, and a runbook is a managed file, which the installer
+  copies without filling anything. They carry real dates now, and selftest refuses a
+  `{{` in an installed runbook.
+
 ## [4.3.0] — 2026-12-10
 
 ### Added

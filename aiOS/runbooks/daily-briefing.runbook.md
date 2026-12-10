@@ -2,8 +2,8 @@
 up: []
 tags: ["runbook", "daily-briefing"]
 related: ["[[daily-briefing.template]]", "[[day-note.runbook]]"]
-created: {{date}}
-updated: {{date}}
+created: 2026-10-08
+updated: 2026-12-04
 sources: []
 aliases: ["Daily Briefing Runbook", "daily-briefing"]
 ---
