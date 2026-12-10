@@ -7,7 +7,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
-## [Unreleased]
+## [4.0.0] — 2026-12-10
 
 ### Added
 
@@ -220,6 +220,23 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
   A Write tool's `file_path` still has its `~` expanded. A test compares every word the
   reader accepts with what real bash and zsh pass the program.
+- **A 1.x vault outside `docs/` upgrades instead of being adopted** (#57). A 1.x manifest
+  lived under the vault, and the installer looked for one only under `docs/`. So a vault
+  installed with `--vault-root notes` was adopted: a fresh `aiOS/aios.config.toml` was
+  seeded beside its `notes/aiOS/aios.config.json`, every value went back to its default,
+  and the whole aiOS was added a second time at the repo root. The lookup now finds the
+  1.x manifest in whichever top-level folder holds it. It refuses rather than guesses when
+  two folders hold one, or when the vault was moved after 1.x installed it, naming both.
+  It passes over a backup copy of the vault, a package with a chiron install of its own,
+  and a folder it can't read. A 1.x config whose manifest was lost is reported as
+  UNCONVERTED, and no TOML is seeded beside it.
+- **A 1.x upgrade leaves `vault-health` where it is** (#8). 2.0.0 renamed it into
+  `ideaverse-vault-health/` and 3.0.0 moved it back, so the rename counted as arriving in
+  the folder the move was leaving. Every 1.x upgrade was BLOCKED there. The workaround,
+  moving the folder back by hand, got an edited `SKILL.md` overwritten. A rename that a
+  later release's move carries straight back is now dropped, so `vault-health/` is not
+  touched. A skill left half-moved by a stopped run is read where it stands, so an edit to
+  it stays a CONFLICT instead of being planned as an ADD.
 - **A stopped `--apply` names what it already moved** (#50). When a migration rename or
   directory move is refused, the apply stops before anything else is written, and its
   report used to list only the refused paths. The renames and moves that landed first were
