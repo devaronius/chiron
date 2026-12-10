@@ -1856,7 +1856,7 @@ class TestUntetheredStories(unittest.TestCase):
 
 
 class TestServeTheTaskFlow(unittest.TestCase):
-    """`--serve`: the live task flow for T3's side panel."""
+    """`--serve`: the live task flow for an editor's side panel."""
 
     def setUp(self):
         self.items = [oi.Item(desc='pick the PIN length', status='open', due='', raised='',
@@ -2067,6 +2067,30 @@ class TestPanel(unittest.TestCase):
         self.serve(pathlib.Path('/work/t3-sibling'))
         self.run_panel('pick the PIN length')
         self.assertEqual(self.spawned, ['onboarding'])
+
+
+class TestShow(TestPanel):
+    """`--show`: a developer asked to see an effort's map — name its page, serving it if needed."""
+
+    def run_show(self, effort):
+        return oi.show(self.items, effort, self.here, self.printed.append,
+                       spawn=self.spawn, wait=2.0)
+
+    def test_a_live_server_from_this_worktree_is_named_again(self):
+        port = self.serve(self.here)
+        self.assertEqual(self.run_show('onboarding'), 0)
+        self.assertEqual(self.spawned, [])
+        self.assertEqual(self.printed, [f'http://127.0.0.1:{port}/'])
+
+    def test_no_server_starts_one_and_names_its_port(self):
+        self.assertEqual(self.run_show('onboarding'), 0)
+        self.assertEqual(self.spawned, ['onboarding'])
+        self.assertEqual(self.printed, [f'http://127.0.0.1:{self.port}/'])
+
+    def test_an_effort_with_no_items_is_refused(self):
+        self.assertEqual(self.run_show('onbaording'), 1)
+        self.assertEqual(self.spawned, [])
+        self.assertIn('onbaording', self.printed[0])
 
 
 class TestServeRecordsItself(unittest.TestCase):

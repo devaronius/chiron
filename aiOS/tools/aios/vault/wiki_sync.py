@@ -44,10 +44,15 @@ MANIFEST_NAME = ".wiki-sync.json"                      # baseline lives with the
 
 
 FRONTMATTER_UPDATED_LINE = re.compile(rb'^updated:[^\r\n]*\r?\n', re.M)
+# The wayfinder task flow between these markers is generated: the open-items ledger redraws
+# it whenever a status moves, on this map or another. Hashing it would make each
+# redraw a CHANGED source whose compiled note holds nothing to reconcile.
+GRAPH_BLOCK = re.compile(rb'<!-- wayfinder:graph -->.*?<!-- /wayfinder:graph -->', re.S)
 
 
 def sha256(path: Path) -> str:
-    """Hash of a source with its frontmatter `updated:` line left out.
+    """Hash of a source with its frontmatter `updated:` line and its generated task flow
+    (`GRAPH_BLOCK`) left out.
 
     The date is bookkeeping: the nightly sweep bumps it on a note whose prose did not
     move, and hashing it made that bump a CHANGED source that the compiled note, which
@@ -60,6 +65,7 @@ def sha256(path: Path) -> str:
         if end != -1:
             head = FRONTMATTER_UPDATED_LINE.sub(b'', data[:end + 1], count=1)
             data = head + data[end + 1:]
+    data = GRAPH_BLOCK.sub(b'', data)
     h = hashlib.sha256()
     h.update(data)
     return h.hexdigest()

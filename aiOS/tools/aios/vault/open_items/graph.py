@@ -12,7 +12,7 @@ The model is a plain dict:
      'title':  str,                                        # map title, 'Wayfinder: ' stripped
      'nodes':  [{'id': int, 'title': str, 'type': str, 'kind': str}],   # the map's tickets
      'outside':[{'id': int, 'title': str, 'type': str, 'kind': 'outside'}],  # spun-out items
-     'edges':  [(source_id, target_id, 'blocks' | 'carved' | 'spun')]}
+     'edges':  [(source_id, target_id, 'blocks' | 'carved' | 'spun' | 'holds')]}
 
 `kind` is a key of GRAPH_STATES. A node shows **two** dimensions at once: its **fill is the
 ticket type** (what kind of session it will be), while **stroke, dash and glyph are its
@@ -23,7 +23,9 @@ stopped mattering and items outside the map carry a work-item type instead.
 
 Edge kinds render as three visually distinct arrows:
 `blocks` is a real blocking link, `carved` is a ticket carved out of another's
-answer, and `spun` leaves the box for work ruled beyond the destination.
+answer, and `spun` leaves the box for work ruled beyond the destination. A fourth,
+`holds`, leaves the box from the box itself (source `MAP_ID`): an item on another map
+that waits on this whole effort (`[blocked-by:: [[effort]]]`).
 
 One node is drawn that no work item backs: the **origin** — where the loose idea
 arrived, before `/grill-with-docs` charted it into tickets. It is not an exception to
@@ -90,7 +92,12 @@ FLAT_CLASSDEFS = {
     'outside': 'classDef outside fill:#403a4d,stroke:#b9a7d0,color:#ffffff,stroke-dasharray: 5 3',
 }
 
-ARROWS = {'blocks': '-->', 'carved': '-. carved out .->', 'spun': '== spun out ==>'}
+ARROWS = {'blocks': '-->', 'carved': '-. carved out .->', 'spun': '== spun out ==>',
+          'holds': '-. holds .->'}
+# Edges drawn after the box closes: their target sits outside it.
+OUTWARD = ('spun', 'holds')
+# The subgraph's own id: a `holds` edge starts at the whole map, not at one ticket.
+MAP_ID = 'MAP'
 
 # The origin: the loose idea the map was charted from. Stadium-shaped and dotted so it
 # reads as prior to the board rather than as a ticket on it.
@@ -151,7 +158,7 @@ def _roots(model: dict) -> list[int]:
     blocker, not from the idea. `spun` edges do not, since their target is outside the box.
     """
     inside = {n['id'] for n in model['nodes']}
-    pointed_at = {t for _, t, kind in model['edges'] if kind != 'spun' and t in inside}
+    pointed_at = {t for _, t, kind in model['edges'] if kind not in OUTWARD and t in inside}
     return [n['id'] for n in model['nodes'] if n['id'] not in pointed_at]
 
 
@@ -166,7 +173,7 @@ def render(model: dict) -> str:
     """Mermaid source plus the one-line glyph legend — the two mechanical parts, nothing else."""
     everything = model['nodes'] + model['outside']
     out = ['```mermaid', 'flowchart TD',
-           f'    subgraph MAP["{_heading(model)}"]',
+           f'    subgraph {MAP_ID}["{_heading(model)}"]',
            # Without it mermaid ranks the box's content sideways, whatever the chart says.
            '        direction TB']
     out += [_node(n, '        ') for n in model['nodes']]
@@ -175,7 +182,7 @@ def render(model: dict) -> str:
     if roots:
         out.append(f'        {ORIGIN_ID}(["{ORIGIN_LABEL}"])')
 
-    inside = [e for e in model['edges'] if e[2] != 'spun']
+    inside = [e for e in model['edges'] if e[2] not in OUTWARD]
     if roots or inside:
         out.append('')
         out += [f'        {ORIGIN_ID} -.-> N{r}' for r in roots]
@@ -185,13 +192,14 @@ def render(model: dict) -> str:
         out += [f'        N{s} {ARROWS[kind]} N{t}' for s, t, kind in inside]
     out.append('    end')
 
-    spun = [e for e in model['edges'] if e[2] == 'spun']
+    spun = [e for e in model['edges'] if e[2] in OUTWARD]
     if model['outside']:
         out.append('')
         out += [_node(n, '    ') for n in model['outside']]
     if spun:
         out.append('')
-        out += [f'    N{s} {ARROWS["spun"]} N{t}' for s, t, _ in spun]
+        out += [f'    {s if s == MAP_ID else f"N{s}"} {ARROWS[kind]} N{t}'
+                for s, t, kind in spun]
 
     # Only the states actually present are declared or explained — a legend listing
     # glyphs that appear nowhere reads as a claim about the board.

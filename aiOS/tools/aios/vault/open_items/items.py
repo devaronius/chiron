@@ -9,12 +9,15 @@ import re
 from pathlib import Path, PurePosixPath
 
 from aios.core.git import Git
+from aios.vault.vault_lib import parse_frontmatter
 
 CALLOUT_RE = re.compile(r"^\s*(?:>\s?)+")            # strip callout '>' prefixes
 FENCE_RE = re.compile(r"^\s*(?:>\s?)*```")           # code-fence toggle
 TASK_RE = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*(.*)$")
 FIELD_RE = re.compile(
-    r"\[(status|due|raised|owner|assignee|completed|needs|after|blocked-by|step|title)::\s*([^\]]*)\]")
+    r"\[(status|due|raised|owner|assignee|completed|needs|after|blocked-by|step|title)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]")
+# A value may hold a wikilink: `[blocked-by:: [[effort]]]` names an effort.
+WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 GLYPH_RE = re.compile(r"^(?:[✅\U0001F534⏳\U0001F4C5⚠️]\s*)+")
 GLYPH = {"blocked": "🔴", "open": "⏳", "done": "✅"}
 
@@ -28,10 +31,11 @@ NO_DUE = "9999-12-31"
 
 class Item:
     __slots__ = ("desc", "status", "due", "raised", "owner", "assignee", "src",
-                 "needs", "after", "step", "title", "blocked_by")
+                 "needs", "after", "step", "title", "blocked_by", "completed", "efforts")
 
     def __init__(self, desc, status, due, raised, owner, src, assignee="",
-                 needs="", after=(), step="", title="", blocked_by=()):
+                 needs="", after=(), step="", title="", blocked_by=(), completed="",
+                 efforts=()):
         self.desc, self.status, self.due = desc, status, due
         self.raised, self.owner, self.src = raised, owner, src
         self.assignee = assignee
@@ -44,6 +48,11 @@ class Item:
         # decides (`queue-select.py`), never `is_ready`. The task flow resolves it offline
         # against the vault item carrying the ticket (`flow.tickets_done`).
         self.blocked_by = list(blocked_by)
+        self.completed = completed  # `completed::`, the date a done item was closed
+        # Efforts the item waits on (`[blocked-by:: [[effort]]]`), as (basename, the
+        # `status:` of that effort's note, or None when no note under efforts/ has the
+        # name). Resolved at scan time, so every predicate stays a function of the items.
+        self.efforts = list(efforts)
 
     def age(self, today: dt.date):
         if not self.raised:
@@ -143,6 +152,22 @@ def blockers_done(it: Item, items) -> bool:
     return all(status.get(ref) == "done" for ref in it.after)
 
 
+def efforts_done(it: Item) -> bool:
+    """Every effort the item waits on has shipped (`status: shipped` in its note).
+
+    Not "no open items left": between an effort's last grill and its handoff it has
+    none, and the waiting story would reach the queue before anything was built.
+    """
+    return all(status == "shipped" for _, status in it.efforts)
+
+
+def unknown_efforts(items) -> list[tuple[Item, str]]:
+    """Every `[blocked-by:: [[name]]]` on an open item that names no effort note, as
+    (the item, the name). It holds the item, like a dangling `after::`."""
+    return [(it, name) for it in items if it.status != "done"
+            for name, status in it.efforts if status is None]
+
+
 def is_ready(it: Item, today: dt.date, items) -> bool:
     """Agent lane: may the queue pick this up now?
 
@@ -161,7 +186,7 @@ def is_ready(it: Item, today: dt.date, items) -> bool:
     """
     if it.due_malformed():
         return False
-    if not blockers_done(it, items):
+    if not blockers_done(it, items) or not efforts_done(it):
         return False
     due = it.due_date()
     return due is None or due <= today
@@ -309,6 +334,9 @@ def blockers(pairs) -> list[str]:
     found: list[str] = []
     for key, value in pairs:
         if key == "blocked-by":
+            value = WIKILINK_RE.sub(" ", value)     # an effort, read by effort_blockers
+            if not value.strip():
+                continue
             tokens = [t for t in re.split(r"[\s,;]+", value.strip()) if t]
             clean = [t for t in tokens if re.fullmatch(r"#?\d{4,}", t)]
             found.extend(t.lstrip("#") for t in clean)
@@ -316,6 +344,23 @@ def blockers(pairs) -> list[str]:
                 if value.strip():
                     found.append(value.strip())
     return found
+
+
+def effort_blockers(pairs) -> list[str]:
+    """The efforts every `blocked-by::` names as `[[basename]]`, in order."""
+    return [m.group(1).strip() for key, value in pairs if key == "blocked-by"
+            for m in WIKILINK_RE.finditer(value)]
+
+
+def effort_statuses(notes) -> dict[str, str]:
+    """Each effort note's basename → its frontmatter `status:` ("" when it has none).
+    Only notes under `efforts/` count: a concept note sharing the name is no effort."""
+    out: dict[str, str] = {}
+    for rel, text in notes:
+        if rel.startswith("efforts/"):
+            status = parse_frontmatter(text)[0].get("status") or ""
+            out[PurePosixPath(rel).stem] = str(status).strip().lower()
+    return out
 
 
 def item_id(desc: str) -> str:
@@ -396,6 +441,7 @@ def scan(today: dt.date, source: Path, ref: str | None = None) -> list[Item]:
 def scan_notes(notes: list[tuple[str, str]]) -> list[Item]:
     """Every open item in `notes`, given as (vault-relative path, text) pairs."""
     found: list[Item] = []
+    statuses = effort_statuses(notes)
     for rel, text in notes:
         owner, _ = owner_of(rel)
         in_fence = False
@@ -429,6 +475,8 @@ def scan_notes(notes: list[tuple[str, str]]) -> list[Item]:
                 step=fields.get("step") or "",
                 title=fields.get("title") or "",
                 blocked_by=blockers(pairs),
+                completed=fields.get("completed") or "",
+                efforts=[(n, statuses.get(n)) for n in effort_blockers(pairs)],
             ))
     return dedupe(found)
 

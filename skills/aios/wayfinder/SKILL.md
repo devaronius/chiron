@@ -59,7 +59,7 @@ Charting is done when `python3 aiOS/tools/vault/open-items.py` prints no `⚠️
 
 Run this when the user names an effort (its note's basename). Given none, ask which: never guess.
 
-1. **Load** the effort note and `open-items.py --frontier <effort>`. To watch the task flow live in an editor's side panel, run `open-items.py --panel <id>` after claiming: it serves the item's task flow and prints the URL only when it started a new server. Do not start a second `--serve` for the same effort; it only stacks a second tab.
+1. **Load** the effort note and `open-items.py --frontier <effort>`. To watch the task flow live in an editor's side panel, run `open-items.py --panel <id>` after claiming: it serves the item's task flow and prints the URL only when it started a new server. Do not start a second `--serve` for the same effort; it only stacks a second tab. To see an effort's map on request, `open-items.py --show <effort>` prints its URL, serving it first if nothing does.
 2. **Choose the item**: the one the user named, otherwise the first on the frontier in your lane: assigned to you, or unrouted. A colleague's item is theirs to take, and an `agent` item belongs to whatever runs the agent lane. **Claim it before any work** with `open-items.py --claim <id>`. A claim is machine-local: it hides the item from the frontier and the digest until the end of the day, and refuses a second claim from another branch on this machine, but a session on another machine cannot see it. So re-read the frontier at claim time, never from a list taken earlier in the session.
 3. **Check its framing** against the code before you act on it. Write a wrong cost, blocker or option as a `→` line under the item first.
 4. **Resolve it** as its `needs::` row says.
