@@ -12,6 +12,7 @@ same reason — a map may legitimately describe a package that has not landed ye
 """
 from __future__ import annotations
 
+import json
 import pathlib
 import re
 import tomllib
@@ -19,12 +20,24 @@ import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
 
+def _config() -> dict:
+    """This install's config: `aios.config.toml`, or the `aios.config.json` of a vault
+    whose conversion is still held. Empty when neither can be read."""
+    aios = REPO_ROOT / 'aiOS'
+    for name, decode in (('aios.config.toml', tomllib.loads), ('aios.config.json', json.loads)):
+        try:
+            cfg = decode((aios / name).read_text(encoding='utf-8'))
+        except OSError:
+            continue
+        except ValueError:
+            return {}
+        return cfg if isinstance(cfg, dict) else {}
+    return {}
+
+
 def _vault_prefix() -> str:
-    """The vault directory as it appears in a path, from `aios.config.toml`."""
-    try:
-        cfg = tomllib.loads((REPO_ROOT / 'aiOS' / 'aios.config.toml').read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return 'docs/'
+    """The vault directory as it appears in a path, from the config."""
+    cfg = _config()
     return '' if cfg.get('vaultAtRepoRoot') else f"{cfg.get('vaultDir', 'docs')}/"
 
 
@@ -41,7 +54,9 @@ TOKEN = re.compile(r'`([^`\n]+)`')
 
 #: Paths that are correctly absent, each with the reason. An entry here is a claim that
 #: the reference is right and the file's absence is expected — not a way to silence a
-#: failure. If you add one, say why.
+#: failure. If you add one, say why. These are chiron's own; a project lists its own
+#: under `docPaths.absent` in the config (see `project_absent`), not in this file, which
+#: an upgrade replaces.
 ALLOWED = {
     # A multi-megabyte mermaid bundle, fetched on first use and gitignored.
     '.claude/skills/pdf-builder/.mermaid.min.js',
@@ -73,9 +88,20 @@ RENAMED = {
 }
 
 
-def allowed() -> set[str]:
-    """ALLOWED with `{vault}` resolved for this install's vault directory."""
-    return {path.replace('{vault}', _VAULT) for path in ALLOWED}
+def project_absent(config: dict) -> set[str]:
+    """The paths a project declares correctly absent: `docPaths.absent` in its config,
+    written as they appear in the prose. A file made at run time and a branch name that
+    looks like a path are the usual two. Held to the allowlist's own rule: an entry no
+    prose names, or whose file now exists, fails `test_allowlist_has_no_dead_entries`."""
+    absent = (config.get('docPaths') or {}).get('absent') or []
+    return {path for path in absent if isinstance(path, str)}
+
+
+def allowed(config: dict | None = None) -> set[str]:
+    """ALLOWED with `{vault}` resolved for this install's vault directory, and the
+    project's own absent paths beside it."""
+    built_in = {path.replace('{vault}', _VAULT) for path in ALLOWED}
+    return built_in | project_absent(_config() if config is None else config)
 
 
 def generated() -> set[str]:
@@ -122,9 +148,10 @@ class TestReferencedPathsExist(unittest.TestCase):
     @unittest.skipIf(SOURCE_TREE, SOURCE_SKIP)
     def test_no_prose_points_at_a_file_that_does_not_exist(self):
         missing = {}
+        absent = allowed() | generated()
         for doc in documents():
             for path in referenced_paths(doc.read_text(encoding='utf-8')):
-                if (path in allowed() or path in generated() or (REPO_ROOT / path).exists()
+                if (path in absent or (REPO_ROOT / path).exists()
                         or (REPO_ROOT / RENAMED.get(path, path)).exists()):
                     continue
                 missing.setdefault(path, []).append(
@@ -156,6 +183,23 @@ class TestReferencedPathsExist(unittest.TestCase):
                               'allowlisted but no longer referenced — remove it')
                 self.assertFalse((REPO_ROOT / path).exists(),
                                  'allowlisted but now exists — remove it')
+
+
+class TestAProjectsAbsentPaths(unittest.TestCase):
+    def test_a_path_the_config_declares_absent_joins_the_allowlist(self):
+        config = {'docPaths': {'absent': ['aiOS/.stop-flag']}}
+        self.assertIn('aiOS/.stop-flag', allowed(config))
+        self.assertNotIn('aiOS/.stop-flag', allowed({}))
+
+    def test_the_built_in_entries_stay_when_a_project_adds_its_own(self):
+        config = {'docPaths': {'absent': ['aiOS/.stop-flag']}}
+        self.assertLess(allowed({}), allowed(config))
+
+    def test_a_config_without_the_key_or_with_a_wrong_shape_adds_nothing(self):
+        for config in ({}, {'docPaths': {}}, {'docPaths': {'absent': None}},
+                       {'docPaths': {'absent': [7, None]}}, {'docPaths': None}):
+            with self.subTest(config=config):
+                self.assertEqual(allowed(config), allowed({}))
 
 
 if __name__ == '__main__':

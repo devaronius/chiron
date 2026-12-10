@@ -59,6 +59,11 @@ protectedPaths = []
 [agentDocs]
 commandsRetired = false  # true once .claude/commands/ is retired in favour of skills
 
+[docPaths]
+# Paths your skills, runbooks or maps name that are correctly absent: a file made at
+# run time, a branch name that looks like a path. Say why beside each one.
+absent = []
+
 [commits]
 # Commit types and a scope pattern ('\d+' for a ticket number); empty is
 # Conventional Commits, any scope.
