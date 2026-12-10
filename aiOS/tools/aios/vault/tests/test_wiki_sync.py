@@ -285,6 +285,27 @@ class GivenABaselineWrittenBeforeTheDateWasLeftOut(WikiSyncCase):
         self.assertEqual(counts['changed'], 1)
 
 
+class GivenANoteInTheInbox(WikiSyncCase):
+    """`+/` holds unfiled captures — in one consumer, raw mail with personal data, so it
+    is gitignored. Its paths must never reach the committed manifest, and nothing in it
+    is compiled until it is filed (#77)."""
+
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md')
+        self.note('a-note', ['a'])
+        self.baseline()
+        self.source('+/2026-12-10-mail.md')
+
+    def test_when_checked_then_it_is_neither_new_nor_uncovered(self):
+        self.assertEqual(self.run_cli('--quiet'), (
+            0, '\nSummary: 0 new, 0 changed, 0 deleted, 0 uncovered.  Wiki is in sync.\n'))
+
+    def test_when_updated_then_the_manifest_leaves_it_out(self):
+        self.assertEqual(self.run_cli('--update')[0], 0)
+        self.assertEqual(self.manifest_files(), ['atlas/a.md'])
+
+
 class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
     """--update refuses to baseline sources the wiki does not reflect, unless --force.
 
