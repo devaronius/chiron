@@ -1048,6 +1048,39 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
     return refuse_linked_output(where)
 
 
+#: The project's own rules for its toolchain, beside this hook. `buildCommands` grants a
+#: head whole, and a tool with both reading and writing verbs under one head (`dart test`,
+#: `dart run`) cannot be listed safely on that alone (#68). `local/` is the project's: the
+#: installer never writes there, and the inspector cannot — it is outside the scratchpad.
+PROJECT_TOOLCHAIN = pathlib.Path(__file__).resolve().parent / 'local' / 'inspector_toolchain.py'
+
+
+def refuse_project_toolchain(words: list[str], where: pathlib.Path) -> str | None:
+    """What the project's `refuse_toolchain(words, where, scope)` says of a build command
+    this hook already allowed: None to allow it, or the refusal. `scope` holds this hook's
+    names, for its path checks (`in_scratchpad`, `in_review_tree`). No file, no further rule; a
+    file that cannot be loaded or run refuses, since its rules are then unknown."""
+    if not PROJECT_TOOLCHAIN.is_file():
+        return None
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('inspector_toolchain', PROJECT_TOOLCHAIN)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        # This hook's names as a namespace: it runs as `__main__` or loaded by path, so
+        # there is no module of its own to import.
+        import types
+        reason = module.refuse_toolchain(words, where, types.SimpleNamespace(**globals()))
+    except Exception as error:
+        return (f'{PROJECT_TOOLCHAIN.name} in the hooks\' local/ folder holds this project\'s '
+                f'toolchain rules and could not be used ({type(error).__name__}: {error}), so '
+                f'`{words[0]}` is refused. Report it; the file needs fixing.')
+    if reason is not None and not isinstance(reason, str):
+        return (f'{PROJECT_TOOLCHAIN.name} must return None or the refusal as text, so '
+                f'`{words[0]}` is refused. Report it; the file needs fixing.')
+    return reason
+
+
 def _links_out(root: pathlib.Path) -> list[pathlib.Path] | None:
     """Committed symlinks of the worktree at [root] that lead out of the scratchpad, or
     None when they cannot be listed. `ls-files -s` lists them at any depth (mode 120000).
@@ -1182,7 +1215,7 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
                         'registered for it.')
             continue
         if head in BUILD_HEADS:
-            reason = refuse_build(words, cwd)
+            reason = refuse_build(words, cwd) or refuse_project_toolchain(words, cwd)
             if reason:
                 return reason
             continue

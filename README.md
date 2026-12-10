@@ -284,7 +284,7 @@ and the seeded file says what each key does in a comment beside it.
 |---|---|---|
 | `agents.inspector.tracker` | `github` or `ado`: which adapter `pr.py` loads | `""` (no client) |
 | `agents.inspector.scripts` | the client the scope hook lets the inspector run; `["aiOS/tools/inspector/pr.py"]` | `[]` |
-| `agents.inspector.buildCommands` | the project's toolchain the inspector may run (`flutter`, `npm`, …) | `[]` |
+| `agents.inspector.buildCommands` | the project's toolchain the inspector may run (`flutter`, `npm`, …). A listed tool runs every verb it has; narrow it with `.claude/hooks/local/inspector_toolchain.py` (below) | `[]` |
 | `agents.inspector.testAffecting` | what `tree` counts as able to change a test result: an entry ending in `/` matches a directory, any other a path suffix (`.dart`, `pubspec.yaml`, `goldens/`) | `[]` (every dirty path counts) |
 | `agents.inspector.releaseTargets` | PRs into these branches are release integration, which `sync` refuses without `--force` | `[]` (nothing gated) |
 | `agents.inspector.releaseSources` | PRs out of these branches are release integration too | `[]` |
@@ -292,6 +292,25 @@ and the seeded file says what each key does in a comment beside it.
 | `agents.inspector.bodyCheck` | GitHub only: the CI check that already fails a body missing a template heading, so `body` leaves that to it | `""` |
 | `ado.org`, `ado.project`, `ado.repoName` | the Azure DevOps board (`--ado-org`, `--ado-project`, `--ado-repo`) | none; required for `ado` |
 | `ado.repoId` | optional; the API uses it in place of the name | none |
+
+**Narrowing a build tool.** `buildCommands` grants a tool whole: the hook judges where it
+starts, not which of its verbs run, so with `dart` listed `dart test` and `dart run` both
+pass. A project that needs only the verbs that read writes its own rule in
+`.claude/hooks/local/inspector_toolchain.py`:
+
+```python
+def refuse_toolchain(words, where, scope):
+    """None to allow the command, or the refusal as text."""
+    if words[0] == 'dart' and words[1:2] not in (['test'], ['analyze']):
+        return '`dart` runs here only to test and analyze.'
+    return None
+```
+
+`words` is the command as the program receives it, `where` the folder it runs in, and
+`scope` the hook's own names (`in_scratchpad`, `in_review_tree`). The hook calls it for a
+`buildCommands` tool it has already allowed, so the rule can only refuse. A file that
+cannot be loaded, or returns anything but `None` or text, refuses every build command.
+`local/` is yours: the installer never writes or reports it.
 
 And the vault tools':
 

@@ -1086,6 +1086,54 @@ class TestWorktreeRemoveAndPrune(TempTree):
             self.assertAllowed(f'{add} >/dev/null 2>&1 && git worktree list')
 
 
+class TestProjectToolchainRules(ScopeCase):
+    """`buildCommands` grants a head whole; a project narrows it to the verbs that only
+    read with `local/inspector_toolchain.py` beside the hook (#68)."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+        self.rules = self.folder / 'inspector_toolchain.py'
+        for patch in (mock.patch.object(scope, 'PROJECT_TOOLCHAIN', self.rules),
+                      mock.patch.object(scope, 'BUILD_HEADS', {'dart'})):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_without_the_file_a_build_command_runs_as_before(self):
+        self.assertAllowed('dart run')
+
+    def test_the_project_refuses_what_the_hook_allowed(self):
+        self.rules.write_text(
+            'def refuse_toolchain(words, where, scope):\n'
+            "    return None if words[1:2] == ['test'] else 'dart only tests here'\n")
+        self.assertAllowed('dart test')
+        self.assertEqual(self.assertRefused('dart run'), 'dart only tests here')
+
+    def test_the_project_cannot_allow_what_the_hook_refused(self):
+        self.rules.write_text('def refuse_toolchain(words, where, scope):\n    return None\n')
+        self.assertIn('points `dart` at a folder', self.assertRefused('dart test -C /tmp'))
+
+    def test_the_rules_see_the_folder_the_command_runs_in_and_the_hook(self):
+        self.rules.write_text(
+            'def refuse_toolchain(words, where, scope):\n'
+            "    return f'{where}|{scope.AGENT}'\n")
+        self.assertEqual(scope.refuse_bash('dart test', REPO_ROOT), f'{REPO_ROOT}|inspector')
+
+    def test_a_head_outside_build_commands_never_reaches_the_rules(self):
+        self.rules.write_text("def refuse_toolchain(words, where, scope):\n    return 'no'\n")
+        self.assertAllowed('ls docs')
+        self.assertNotEqual(self.assertRefused('npm test'), 'no')
+
+    def test_rules_that_cannot_be_used_refuse_and_name_the_file(self):
+        for source in ('def broken(:\n', 'x = 1\n', 'import nowhere_at_all\n',
+                       'def refuse_toolchain(words, where, scope):\n    raise ValueError\n',
+                       'def refuse_toolchain(words, where, scope):\n    return 1\n'):
+            with self.subTest(source=source):
+                self.rules.write_text(source)
+                self.assertIn('inspector_toolchain.py', self.assertRefused('dart test'))
+
+
 class TestToolchainOutputStaysInTheScratchpad(TempTree):
     """A configured build command writes where it runs; a branch can commit any of those
     paths as a link out. In the scratchpad, every committed link of the worktree and every

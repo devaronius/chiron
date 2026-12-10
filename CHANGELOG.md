@@ -18,6 +18,18 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `set -o pipefail`, first on the line, joined by `&&`. Every other `set` stays refused:
   `set -a` exports each later assignment. The inspector's runbook names the form where it
   tells the inspector not to pipe a command whose exit code it reports.
+- **A project narrows a build tool to the verbs it trusts** (#68).
+  `agents.inspector.buildCommands` grants a tool whole, so a project whose tool both reads
+  and writes under one name (`dart test` and `dart run`, `flutter test` and
+  `flutter test --update-goldens`) could not list it without also granting the rest, and
+  had to keep an edited copy of the hook. The hook now calls
+  `.claude/hooks/local/inspector_toolchain.py`, when the project has one, for each build
+  command it has already allowed: `refuse_toolchain(words, where, scope)` returns `None`
+  or the refusal. It can only refuse, never allow what the hook refused, and a file that
+  cannot be loaded refuses every build command. With no file, nothing changes. The
+  installer never writes or reports `local/`. README § *The inspector's pull-request
+  client* has an example.
+
 
 ### Fixed
 
