@@ -160,8 +160,9 @@ HEAD_REFUSED_OPTIONS = {
              '-fls'),
 }
 # `sed` reads a line range and nothing else: `-i` edits in place and a `w` command
-# writes, so only `sed -n '<range>p' <file>` is let through.
-SED_PRINT = re.compile(r'^(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?p$')
+# writes, so only `sed -n '<range>p' <file>` is let through. An address holds no backslash:
+# sed reads `\/` as a literal slash, so `/\/,/w ./p` is one address and a `w` (#66).
+SED_PRINT = re.compile(r'^(?:\d+|\$|/[^/\\]*/)(?:,(?:\d+|\$|/[^/\\]*/))?p$')
 
 #: The toolchain the Inspector runs to turn opinions into facts — `agents.inspector.
 #: buildCommands` in aios.config.toml, e.g. ["flutter", "dart", "go", "npm"]. Empty by
@@ -856,7 +857,8 @@ def refuse_head(words: list[str]) -> str | None:
         if len(words) < 3 or words[1] != '-n' or not SED_PRINT.match(words[2]) \
                 or any(w.startswith('-') for w in files):
             return ("sed only as `sed -n '<from>,<to>p' [file]` — `-i` edits in place and "
-                    'a `w` command writes a file')
+                    'a `w` command writes a file. An address is a line number, `$` or a '
+                    '`/pattern/` with no backslash in it.')
         return None
     if head == 'uniq' and len([w for w in words[1:] if w == '-' or not w.startswith('-')]) > 1:
         return '`uniq` with a second operand writes to it; pipe its output instead'

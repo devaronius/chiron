@@ -164,7 +164,7 @@ HEAD_REFUSED_OPTIONS = {
 }
 
 
-SED_PRINT = re.compile(r'^(?:\d+|\$|/[^/]*/)(?:,(?:\d+|\$|/[^/]*/))?p$')
+SED_PRINT = re.compile(r'^(?:\d+|\$|/[^/\\]*/)(?:,(?:\d+|\$|/[^/\\]*/))?p$')
 
 
 ENV_ASSIGN = re.compile(r'^\w+=')
@@ -586,7 +586,8 @@ def refuse_head(words: list[str]) -> str | None:
         if len(words) < 3 or words[1] != '-n' or not SED_PRINT.match(words[2]) \
                 or any(w.startswith('-') for w in files):
             return ("sed only as `sed -n '<from>,<to>p' [file]` — `-i` edits in place and "
-                    'a `w` command writes a file')
+                    'a `w` command writes a file. An address is a line number, `$` or a '
+                    '`/pattern/` with no backslash in it.')
         return None
     if head == 'uniq' and len([w for w in words[1:] if w == '-' or not w.startswith('-')]) > 1:
         return '`uniq` with a second operand writes to it; pipe its output instead'
