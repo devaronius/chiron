@@ -7,6 +7,16 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Fixed
+
+- **vault-report honours a pre-4.0 wiki baseline** (#76). 4.0.0 accepts a 3.x baseline's
+  whole-file hash until the next `--update`, but `vault_report` compared the hashes
+  directly, so right after an upgrade it listed every source as CHANGED while
+  `wiki-sync.py` reported the wiki in sync. The librarian reads the report, so it would
+  have recompiled the whole wiki. The report now uses `wiki_sync.same_source`.
+
 ## [4.1.0] — 2026-12-10
 
 ### Added
