@@ -17,7 +17,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   (`System.Parent` on Azure DevOps, the sub-issue parent on GitHub); `story` then numbers
   the parent's criteria (`#44244 AC1`), names the parent under `parent`, and fingerprints
   them, so the basis check notices when the parent's criteria change. One level up, and
-  only when the item has none of its own.
+  only when the item has none of its own. A GitHub parent in another repository counts as
+  none, and a parent that cannot be read leaves the item as it stands, with the failure in
+  `reason`.
 
 ### Changed
 

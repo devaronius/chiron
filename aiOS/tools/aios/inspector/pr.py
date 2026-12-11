@@ -91,14 +91,20 @@ def story(client, number: int, headings=core.AC_HEADINGS) -> dict:
     criteria are then numbered under the parent (`#44244 AC1`), `parent` names it, and
     the fingerprint is the parent's criteria — so `basis_warning`, which runs this again
     on the same ticket, notices when the parent's criteria change. One level up only.
+    A parent that cannot be read does not fail the ticket: it is reviewed as it stands,
+    and `reason` says the parent was not read.
     """
     issue = client.ticket(number)
     criteria = _criteria(issue, headings)
     out = {k: v for k, v in issue.items() if k != 'criteria'}
     cited = number
+    unread = None
     if not criteria:
-        above = client.parent_of(number)
-        parent = client.ticket(above) if above else None
+        try:
+            above = client.parent_of(number)
+            parent = client.ticket(above) if above and above != number else None
+        except (core.InspectorError, OSError, subprocess.CalledProcessError) as error:
+            parent, unread = None, error
         inherited = _criteria(parent, headings) if parent else None
         if inherited:
             out['parent'] = {key: parent.get(key) for key in ('number', 'title', 'state', 'url')}
@@ -114,6 +120,9 @@ def story(client, number: int, headings=core.AC_HEADINGS) -> dict:
                   else 'a heading named ' + ' or '.join(f'"{h}"' for h in headings)
                   + ' (agents.inspector.acHeadings)')
         out['reason'] = f'no acceptance criteria under {looked} — review against the title and body'
+    if unread:
+        out['reason'] = '; '.join(filter(None, [
+            out.get('reason'), f'its parent could not be read ({unread})']))
     out['basis_fingerprint'] = core.fingerprint(json.dumps(out['acceptance_criteria']))
     return out
 
