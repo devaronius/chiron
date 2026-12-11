@@ -13,7 +13,8 @@ Two rules:
   Bash  — an ALLOWLIST of command heads, each read-only head held to the options that
           only read. Arbitrary interpreters are refused, because `python3 -c "import
           subprocess..."` reopens everything the list closes.
-  Write — paths under the vault or a scratchpad only, and never a protected note. A `>`
+  Write — paths under the vault or the session's scratchpad only, and never a protected
+          note or an existing note that holds open items. A `>`
           redirect, and a file `curl -o` or `-D` writes, get the same rule.
           `publish` refuses to *commit* the same set; this stops it being written at all.
 
@@ -814,6 +815,43 @@ def is_protected(rel: pathlib.Path) -> bool:
     return any(str(rel).startswith(prefix) for prefix in PROTECTED)
 
 
+# Claude Code's temp root. The session's scratchpad is `<root>/<project>/<session_id>/
+# scratchpad`; a folder of that name anywhere else is another session's, or just a folder.
+TEMP_ROOT = re.compile(r'^/(?:private/)?tmp/claude-\d+/')
+#: The PreToolUse payload's `session_id`, set by `main` for one decision. Empty when the
+#: harness gave none — then any `scratchpad` segment outside the repo is taken, which is
+#: all the hook can know. The same rule as `inspector-scope.py`.
+SESSION_ID = ''
+
+
+def _scratchpad_spelling(path: pathlib.PurePath) -> bool:
+    parts = path.parts
+    if 'scratchpad' not in parts:
+        return False
+    if not SESSION_ID:
+        return True
+    index = parts.index('scratchpad')
+    return bool(TEMP_ROOT.match(str(path))) and index > 0 and parts[index - 1] == SESSION_ID
+
+
+# A task line carrying a `status::` field: an open item, done or not.
+ITEM_LINE = re.compile(r'^\s*(?:>\s*)*[-*]\s*\[[ xX]\].*\[status::', re.M)
+
+
+def holds_items(target: pathlib.Path) -> bool:
+    """Whether an existing note carries an open item.
+
+    An item's id is the hash of its words, and `after::` edges point at it, so a
+    researcher that could rewrite the note could orphan them. Its own findings note has
+    no items, so it stays writable while it is drafted; a note that does not exist yet
+    holds nothing.
+    """
+    try:
+        return bool(ITEM_LINE.search(target.read_text(errors='replace')))
+    except OSError:
+        return False
+
+
 def refuse_write(path: str) -> str | None:
     if not path:
         return 'no file_path'
@@ -828,9 +866,9 @@ def refuse_write(path: str) -> str | None:
         # Outside the repo the session scratchpad is the only sanctioned target. Matched
         # as a path SEGMENT rather than a substring, so a checkout that happens to live
         # under a directory of that name does not switch the whole scope off.
-        if 'scratchpad' in target.parts:
+        if _scratchpad_spelling(target):
             return None
-        return f'{text} is outside the repository and not in a scratchpad'
+        return f'{text} is outside the repository and not in your scratchpad'
     if not str(rel).startswith(VAULT):
         return (f'{rel} — you may write your one note under {VAULT}, and nothing else: '
                 'not a protected note, not the compiled wiki, not code, not the '
@@ -839,6 +877,10 @@ def refuse_write(path: str) -> str | None:
         return (f'{rel} is owned exclusively by another session (it matches '
                 '`agents.researcher.protectedPaths`). Write your findings in your own '
                 'note; handing them on is the dispatcher\'s step, not a write of yours.')
+    if holds_items(target):
+        return (f'{rel} holds open items, so it belongs to the session driving it. An item '
+                'changes only through the publish script, which makes its edits itself; '
+                'write your findings in your own note.')
     return None
 
 
@@ -851,12 +893,16 @@ def main() -> int:
         return 0
     if not isinstance(payload, dict) or payload.get('agent_type') != AGENT:
         return 0
+    global SESSION_ID
+    SESSION_ID = str(payload.get('session_id') or '')
     try:
         return decide(payload)
     except Exception as error:                   # noqa: BLE001 — any crash must refuse
         print(f'Refused by the Researcher scope: the hook failed ({error!r}).',
               file=sys.stderr)
         return 2
+    finally:
+        SESSION_ID = ''                          # one decision, never the next caller's
 
 
 def decide(payload: dict) -> int:

@@ -201,6 +201,7 @@ GIT_GLOBAL_FLAGS = {'--no-pager', '-P', '--version', '--help'}
 # `git config` reads or writes; only the reading forms are let through, because a written
 # `core.fsmonitor` is run by the very next `git status`.
 GIT_CONFIG_READ = {'--get', '--get-all', '--get-regexp', '--list', '-l'}
+GIT_CONFIG_READ_VERBS = {'get', 'list'}          # the subcommand syntax of newer git
 # The options fetch, ls-remote and remote show may be given, spelled in full. git also
 # takes a shortened long option (`--refm`) and a cluster of short ones (`-qo`), and either
 # can turn the word the hook reads as the remote into an option's value, leaving git a
@@ -786,7 +787,10 @@ def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
                         'else is the author\'s or another agent\'s, and `--force` deletes it '
                         'with whatever is uncommitted in it.')
         return None
-    if sub == 'config' and not GIT_CONFIG_READ & set(words):
+    # Only the word right after `config` decides: git takes a later `--get` or `list` as a
+    # value or a file name and writes anyway (`git config core.fsmonitor x --get` writes).
+    after = words[words.index('config') + 1:] if sub == 'config' else []
+    if sub == 'config' and (after[0] if after else '') not in GIT_CONFIG_READ | GIT_CONFIG_READ_VERBS:
         return ('Read config with `git config --get <key>` or `--list`; writing it is '
                 'refused, since a written `core.fsmonitor` runs on the next `git status`.')
     if sub == 'fetch' and any(':' in w or w.startswith('+') for w in subs[1:]):

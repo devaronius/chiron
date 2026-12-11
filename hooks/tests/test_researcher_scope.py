@@ -330,7 +330,10 @@ class TestInterpreters(ScopeCase):
         with mock.patch.object(scope, 'SCRIPTS', (*scope.SCRIPTS,
                                                   'aiOS/tools/vault/research.py')):
             self.assertAllowed('python3 aiOS/tools/vault/research.py show --item 1a2b3c4d')
-        self.assertRefused('python3 aiOS/tools/vault/research.py show --item 1a2b3c4d')
+        # Against the shipped default, not the live config: a vault that follows the
+        # runbook lists `research.py` itself, and there the refusal would be wrong.
+        with mock.patch.object(scope, 'SCRIPTS', ('aiOS/tools/vault/research-capture.py',)):
+            self.assertRefused('python3 aiOS/tools/vault/research.py show --item 1a2b3c4d')
 
     def test_inline_python_is_refused_because_it_reopens_everything(self):
         self.assertIn('may only launch', self.assertRefused('python3 -c "import os"'))
@@ -579,6 +582,77 @@ class TestProtectedPaths(unittest.TestCase):
     def test_nothing_is_protected_by_default(self):
         with mock.patch.object(scope, 'PROTECTED', ()):
             self.assertIsNone(scope.refuse_write(self.note('owned.md')))
+
+
+class TestNotesHoldingOpenItems(unittest.TestCase):
+    """An existing note with an open item belongs to the session driving it, wherever it
+    lies — the researcher's own folder included, so no prefix list can say it."""
+
+    def setUp(self):
+        self._dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self._dir.cleanup)
+        root = pathlib.Path(self._dir.name).resolve()
+        self.works = root / VAULT / 'calendar' / 'research'
+        self.works.mkdir(parents=True)
+        for attr, value in (('REPO_ROOT', root), ('PROTECTED', ())):
+            patch = mock.patch.object(scope, attr, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def note(self, name: str) -> str:
+        target = self.works / name
+        target.write_text('---\ntags: []\n---\n\n# n\n')
+        return str(target)
+
+    def holding(self, line: str) -> str:
+        target = self.works / 'effort.md'
+        target.write_text(f'---\ntags: []\n---\n\n# n\n\n{line}\n')
+        return str(target)
+
+    def test_a_note_with_an_open_item_is_refused(self):
+        for line in ('- [ ] Decide it [status:: open]',
+                     '- [x] Decided [status:: done] [completed:: 2026-01-01]',
+                     '> - [ ] Quoted in a callout [status:: blocked]'):
+            with self.subTest(line=line):
+                self.assertIn('holds open items', scope.refuse_write(self.holding(line)))
+
+    def test_a_plain_checkbox_is_not_an_open_item(self):
+        self.assertIsNone(scope.refuse_write(self.holding('- [ ] buy milk')))
+
+    def test_a_note_without_items_and_a_new_note_stay_writable(self):
+        self.assertIsNone(scope.refuse_write(self.note('finding.md')))
+        self.assertIsNone(scope.refuse_write(str(self.works / 'not-written-yet.md')))
+
+
+class TestSessionScratchpad(unittest.TestCase):
+    """With a `session_id` in the payload, only that session's scratchpad counts."""
+
+    def verdict(self, path: str, session: str | None) -> int:
+        payload = {'agent_type': 'researcher', 'tool_name': 'Write',
+                   'tool_input': {'file_path': path}}
+        if session is not None:
+            payload['session_id'] = session
+        with mock.patch.object(scope.sys, 'stdin', io.StringIO(json.dumps(payload))), \
+                redirect_stderr(io.StringIO()):
+            return scope.main()
+
+    def test_this_sessions_scratchpad_is_allowed(self):
+        self.assertEqual(self.verdict('/private/tmp/claude-501/proj/abc/scratchpad/a.md', 'abc'), 0)
+        self.assertEqual(self.verdict('/tmp/claude-501/proj/abc/scratchpad/a.md', 'abc'), 0)
+
+    def test_another_sessions_or_a_folder_of_that_name_is_refused(self):
+        for path in ('/private/tmp/claude-501/proj/other/scratchpad/a.md',
+                     '/Users/x/other/scratchpad/a.md',
+                     '/private/tmp/abc/scratchpad/a.md'):
+            with self.subTest(path=path):
+                self.assertEqual(self.verdict(path, 'abc'), 2)
+
+    def test_without_a_session_id_any_scratchpad_segment_counts(self):
+        self.assertEqual(self.verdict('/Users/x/other/scratchpad/a.md', None), 0)
+
+    def test_the_session_does_not_outlive_its_decision(self):
+        self.verdict('/tmp/claude-501/proj/abc/scratchpad/a.md', 'abc')
+        self.assertEqual(scope.SESSION_ID, '')
 
 
 class TestScratchpad(unittest.TestCase):
