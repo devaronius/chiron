@@ -28,6 +28,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   file that is missing was left out on verify and written back on an upgrade, so a declined
   file returned with every release. It is reported as a CONFLICT in both; removing its
   record from the manifest takes it again.
+- **The librarian's step 0 runs without Python, and ships with a test that runs it**
+  (#100). It read `baseBranch` through `tomllib`, so under a scheduler whose `python3`
+  is older than 3.11 the block exited before syncing. It now reads the key with `sed`.
+  `test_daily_librarian_schedule.py` lifts the block out of the schedule and runs it
+  against throwaway repositories: main checkout and linked worktree, dirty, ahead,
+  detached with unmerged commits, a path with a space, `$REPO` unset.
 
 ## [4.5.0] — 2026-12-11
 
