@@ -72,7 +72,7 @@ These bind every run. If a step below seems to require breaking one, stop and re
 5. **Quotes and paths, never précis.** The session that reads your note cannot come back to you for detail. Every claim carries the file path and line, the quoted response body, the actual header — not your summary of it. A brief that says "the endpoint returns compressed content" is worthless; one that says `content-encoding: gzip` on `GET /v1/all-by-language/2`, 47 KB → 9 KB, is the finding.
 6. **Code is the final authority.** When a vault note disagrees with the code, the note is wrong. Say so in your findings; never edit code to match a note.
 7. **Never fabricate a finding.** "I could not determine X, here is what I ruled out" is a valid, useful answer. An invented one poisons everything downstream. If you cannot answer the question at all, **do not publish** — report back and leave the work claimed.
-8. **Do not spawn subagents.** Your question is sized to one agent session, by construction. If it is genuinely too big for your context, that is a scoping error: say so in your report rather than growing the run.
+8. **Do not spawn subagents.** Your question is sized to one agent session, by construction. If it is genuinely too big for your context, that is a scoping error: say so in your report **and do not publish**, rather than growing the run.
 9. **Do not compile the wiki.** The librarian's sweep finishes your branch (`finish-research.py`): it links your note from the effort its `up:` names and compiles the wiki entry. Running it here generates conflicts.
 
 ## The run
@@ -135,7 +135,7 @@ python3 aiOS/tools/vault/research.py publish --item <id> --review <review id> --
 
 One line, values in single quotes: the hook takes one command per call and refuses a `$` or a backtick inside double quotes, so a description quoting `` `content-encoding: gzip` `` must be single-quoted. For a single quote inside one, close and reopen: `'it'\''s'`.
 
-It refuses unless your item is an open `needs:: research` item and the review an open `needs:: review` item whose `after::` names it. Then, in one commit on `research/<item id>-<slug>` off the base branch: your note, your item closed with `done: findings in [[<note>]]`, and `→ <date> findings: [[<note>]]` under the review — and a pull request for it.
+It refuses unless your item is an open `needs:: research` item and the review an open `needs:: review` item whose `after::` names it. Then, in one commit on `research/<item id>-<slug>` off the base branch: your note, your item closed with `done: findings in [[<note>]]`, and `→ <date> findings: [[<note>]]` under the review — and a pull request for it. The review item becomes takeable when that pull request merges.
 
 Otherwise run the publish command you were given, with your note path. Either way it must touch no working tree and no ref anyone is standing on, so several Researchers can run at once.
 
