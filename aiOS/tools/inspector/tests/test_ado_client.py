@@ -182,6 +182,30 @@ class GivenAWorkItem(unittest.TestCase):
             'System.Title': 'T', 'Microsoft.VSTS.Common.AcceptanceCriteria': '<ul><li>a</li></ul>'}}})
         self.assertEqual(cli.story(ado(fake), 5)['acceptance_criteria'], {'#5 AC1': 'a'})
 
+    def test_WHEN_a_task_has_no_criteria_THEN_story_returns_its_parents(self):
+        fake = FakeAdo({
+            ('GET', '/_apis/wit/workitems/9'): {'fields': {'System.Title': 'Task',
+                                                           'System.Parent': 5}},
+            ('GET', '/_apis/wit/workitems/5'): {'fields': {
+                'System.Title': 'Story',
+                'Microsoft.VSTS.Common.AcceptanceCriteria': '<ul><li>a</li><li>b</li></ul>'}}})
+        told = cli.story(ado(fake), 9)
+        self.assertEqual(told['acceptance_criteria'], {'#5 AC1': 'a', '#5 AC2': 'b'})
+        self.assertEqual((told['number'], told['parent']['number'], told['parent']['title']),
+                         (9, 5, 'Story'))
+        self.assertIn("its parent #5's", told['reason'])
+        self.assertEqual(told['basis_fingerprint'], cli.story(ado(fake), 5)['basis_fingerprint'])
+        self.assertIn('fields=System.Parent', ' '.join(url for _, url, _ in fake.calls))
+
+    def test_WHEN_it_has_criteria_of_its_own_THEN_the_parent_is_never_asked(self):
+        fake = FakeAdo({('GET', '/_apis/wit/workitems/9'): {'fields': {
+            'System.Title': 'Task', 'System.Parent': 5,
+            'Microsoft.VSTS.Common.AcceptanceCriteria': '<ul><li>own</li></ul>'}}})
+        told = cli.story(ado(fake), 9)
+        self.assertEqual(told['acceptance_criteria'], {'#9 AC1': 'own'})
+        self.assertNotIn('parent', told)
+        self.assertEqual(len(fake.calls), 1)
+
 
 class GivenTheRequiredBuild(unittest.TestCase):
     def build(self, context, status='approved', blocking=True):

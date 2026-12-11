@@ -694,6 +694,53 @@ class GivenShowAndStory(unittest.TestCase):
         self.assertEqual(json.loads(out)['acceptance_criteria'], {})
         self.assertIn('no acceptance criteria', json.loads(out)['reason'])
 
+    def with_parent(self, parent_body, parent='api repos/{owner}/{repo}/issues/5/parent'):
+        fake = cli_gh()
+        fake.answers['issue view 5'] = json.dumps({**TICKET5, 'body': 'prose only'})
+        fake.answers[parent] = json.dumps({'number': 3})
+        fake.answers['issue view 3'] = json.dumps(
+            {**TICKET5, 'number': 3, 'title': 'The story', 'body': parent_body})
+        return fake
+
+    def test_WHEN_a_sub_issue_has_no_criteria_THEN_story_returns_its_parents(self):
+        fake = self.with_parent('## Acceptance criteria\n- one\n- two')
+        told = cli.story(GitHub(run=fake), 5)
+        self.assertEqual(told['acceptance_criteria'], {'#3 AC1': 'one', '#3 AC2': 'two'})
+        self.assertEqual((told['number'], told['parent']['number'], told['parent']['title']),
+                         (5, 3, 'The story'))
+        self.assertIn("its parent #3's", told['reason'])
+
+    def test_WHEN_the_parent_has_none_either_THEN_the_child_is_reported_as_before(self):
+        told = cli.story(GitHub(run=self.with_parent('prose only')), 5)
+        self.assertEqual(told['acceptance_criteria'], {})
+        self.assertNotIn('parent', told)
+        self.assertIn('review against the title and body', told['reason'])
+
+    def test_WHEN_github_answers_404_for_the_parent_THEN_there_is_none(self):
+        def no_parent(args, stdin):
+            raise core.InspectorError('gh api repos/{owner}/{repo}/issues/5/parent failed: '
+                                      'gh: No parent issue found (HTTP 404)')
+        fake = cli_gh()
+        fake.answers['api repos/{owner}/{repo}/issues/5/parent'] = no_parent
+        self.assertIsNone(GitHub(run=fake).parent_of(5))
+
+    def test_WHEN_the_parent_lookup_fails_otherwise_THEN_it_is_not_read_as_no_parent(self):
+        def refused(args, stdin):
+            raise core.InspectorError('gh api failed: HTTP 401: Bad credentials')
+        fake = cli_gh()
+        fake.answers['api repos/{owner}/{repo}/issues/5/parent'] = refused
+        with self.assertRaises(core.InspectorError):
+            GitHub(run=fake).parent_of(5)
+
+    def test_WHEN_the_parents_criteria_change_THEN_the_childs_basis_warns(self):
+        seen = cli.story(GitHub(run=self.with_parent('## Acceptance criteria\n- one')), 5)
+        now = cli.basis_warning(GitHub(run=self.with_parent('## Acceptance criteria\n- other')),
+                                {'ticket': '5', 'basis_fingerprint': seen['basis_fingerprint']})
+        self.assertIn('changed since this review was written', now)
+        same = cli.basis_warning(GitHub(run=self.with_parent('## Acceptance criteria\n- one')),
+                                 {'ticket': '5', 'basis_fingerprint': seen['basis_fingerprint']})
+        self.assertIsNone(same)
+
     def configured(self, body, argv, headings=('Done when',)):
         fake = cli_gh()
         fake.answers['issue view 5'] = json.dumps({**TICKET5, 'body': body})
