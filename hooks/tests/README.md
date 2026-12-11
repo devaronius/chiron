@@ -18,7 +18,7 @@ real vault**, so the suite passes regardless of what is uncommitted in your work
 | `open-items-lane.py` | `SessionStart` | the digest, the always-exit-0 contract, the inner timeout |
 
 > **Project notes.** A project's own hook code and its tests live in `local/` beside the
-> hooks (`local/tests/` for the tests), and its own notes on them in `local/README.md`.
+> hooks (`local/tests/` for the tests), and its own notes on them in `local/notes.md`.
 > chiron never writes there.
 
 ## What a scope hook is for

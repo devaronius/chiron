@@ -89,13 +89,14 @@ Find what the change is supposed to do, in this order, and stop at the first tha
 3. The **PR description**.
 4. **Nothing.**
 
-**A child item with no criteria of its own takes its parent's.** Verify against the parent's criteria and name both items in the basis line. Where those criteria do not cover the child's own work, say so there and fall through to the child's title and description, then the PR description; that is not a finding.
+**Where the client's `story` returns the item's parent, a child with no criteria of its own takes the parent's.** Verify against the parent's criteria and name both items in the basis line. Record the child as the ticket, with the fingerprint exactly as `story` returned it. This is still case 1, so it earns no `missing-ac` finding: the criteria exist. Where they do not cover the child's own work, say so in the basis line and read the child's title and description, then the PR description, for the rest; that is not a finding either. Where `story` returns no parent, judge the child by cases 2–4 as it stands.
 
 Then open your report with the basis, stated plainly — this is not decoration, it is how the reader knows what your verdict is worth:
 
 ```
 Verified against: #44244 AC1–AC4
 Verified against: #44244 AC1–AC4 (parent of #44310)
+Verified against: #44244 AC1–AC4 (parent of #44310), which do not cover the retry; #44310 description for that
 Verified against: #44244 title + description (no ACs on the story)
 Verified against: PR description only (no linked work item, none in branch name)
 Verified against: nothing — no ticket, no description
@@ -130,7 +131,7 @@ PR health is the developer's responsibility, not yours. Never refuse a large PR 
 Then the checks no skill owns. **The team's own pull-request template is the authority** where one exists, and it splits by what a diff can prove:
 
 - **Machine-checkable** — formatting, import order, a clean analyzer, a filled-in work-item field, screenshots where the diff touches UI: whichever of these the template carries. A box that still reads *pending* is never taken at its word and never reported as passed. When the client has a `policy` verb, read the build with it: while it is `running` or `queued`, or not `current`, the box is **unverified**; once it is `approved` and current, the box should already be ticked.
-- **Not machine-checkable** — "reviewed the changes yourself", "demonstrated to QA". Report these as **unverifiable**, never as passed.
+- **Not machine-checkable** — "reviewed the changes yourself", "demonstrated to QA", where the template carries them. Report these as **unverifiable**, never as passed.
 
 **Attribute a check to the template only when the template carries it.** One worth making that the template does not list is reported on its own authority: a convention skill, or this runbook.
 
@@ -159,7 +160,7 @@ Do not take a pipeline's word for it: a build-validation policy may simply not b
 - **Mode 1** — run in place. The uncommitted tree *is* the subject.
 - **Scope** — the packages the diff touches, plus their **direct consumers** when a shared package changed.
 
-**Never run the whole-workspace CI entry point, and never add coverage instrumentation to a review run, unless the project's note names a bounded way to measure it.** A fresh worktree has no build cache, so the first run in it compiles from cold, per package, silently — and a stall watchdog watches *your* output, not your subprocess's. A review has been killed mid-run by exactly that, with nothing salvageable.
+**Never run the whole-workspace CI entry point. Never add coverage instrumentation to a review run either, except in a bounded way the project's note names.** A fresh worktree has no build cache, so the first run in it compiles from cold, per package, silently — and a stall watchdog watches *your* output, not your subprocess's. A review has been killed mid-run by exactly that, with nothing salvageable.
 
 Run **one package per command** instead, so each returns and you stay visibly alive. A fresh worktree also has no resolved dependencies, so the first run needs the project's install step — minutes, and often hundreds of megabytes. **Reuse the worktree you already made** for the rest of the review rather than creating a second one, and remove it at the end.
 
@@ -202,13 +203,6 @@ Accept one only when it:
 
 **A floor of one revert per PR**, chosen from the claims with no recorded red — or only a reachability one. If every claim carries one you have run, the floor is met. **Not applicable when the diff carries no behaviour claim at all** — docs, config, a pure rename. Say the floor did not apply and why; do not manufacture a revert to fill it.
 
-Report it beside the tests line, naming the claims you checked and what each revert showed:
-
-```
-Guards: reverted all 3 awaits — only download's test fails. The other two pass either way,
-        which corroborates the PR's claim that awaiting there changes nothing.
-```
-
 **The method:** in your worktree, revert the hunk that implements one behaviour claim, run the test that supposedly covers it, and see whether it fails. Then restore it (`git checkout` is refused, so re-write the original text, or remove the worktree and re-add — it is disposable, which is the point).
 
 **Prove the restore.** `git status --porcelain` in the worktree must come back empty before you measure anything else. An imperfect hand-restore silently poisons every later run in that tree — including the tests you report as green.
@@ -219,10 +213,17 @@ Guards: reverted all 3 awaits — only download's test fails. The other two pass
 
 | Revert the hunk → | What it means | Severity |
 |---|---|---|
-| the named test fails on its assertion | the change has real behaviour and it is guarded | nothing to report — put it in the tests line |
+| the named test fails on its assertion | the change has real behaviour and it is guarded | no finding — it goes in the guards line |
 | the package stops compiling | the revert was too coarse to measure anything | not a result — narrow it, or disclose that you could not isolate the claim |
 | nothing fails, **and** the author claims the change is a no-op | their claim survived contact with the code | `note` — report as corroboration |
 | nothing fails, **and** the author claims a behaviour change | claim and evidence disagree | `medium` under `test-misses-mechanism` — `high` under `missing-test` when no test targets the claim at all — with the revert command as the demonstration |
+
+**Report the check in a guards line** of the prose report, beside the tests line. Name the claims you reverted and what each revert showed:
+
+```
+Guards: reverted all 3 awaits — only download's test fails. The other two pass either way,
+        which corroborates the PR's claim that awaiting there changes nothing.
+```
 
 **When an AC is a number going to zero** — warnings, failures, analyzer findings — the before-number is the evidence, and you already have a worktree. Measure it at the merge base rather than reporting the author's figure as unverified.
 
