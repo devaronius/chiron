@@ -19,6 +19,15 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   the title page and the contents. A code block wraps where it clipped at the margin,
   and one of 40 lines or more may break across pages. The vault a cited note is looked
   up in comes from `aios.config.toml`, as the test harness already read it.
+- **`daily-librarian` syncs its checkout first and leaves a no-op sweep clean** (#85).
+  The sweep now works in the checkout the job started in, where it used to `cd` to the
+  main checkout: a worktree harness forbids leaving its directory, and the main checkout
+  may hold someone's edits. Step 0 fetches the base branch and fast-forwards a main
+  checkout or detaches a linked worktree onto it; a checkout holding unreviewed work
+  pauses the run with one push notification and changes nothing. A sweep that only
+  re-dated `vault-report.md` restores it, so the next run is not paused by its own
+  leftovers. Step 3 names the runbook's step 3b, which finishes open research branches.
+  The schedule template tells a retired schedule to open with an `enabled: false` guard.
 
 ## [4.3.0] — 2026-12-10
 

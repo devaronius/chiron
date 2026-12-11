@@ -68,6 +68,10 @@ history with a note saying when and why:
 > <Why, in one or two lines.>
 ```
 
+Open the retired prompt with a guard, so a job nobody disabled stops by itself:
+**"If the front matter says `enabled: false`, report "disabled in
+aiOS/schedules/<schedule-slug>.md" and stop before any step."**
+
 Setting `enabled: false` here is **only a spec change** — also disable the job in the
 scheduler that actually runs it, or the retired routine keeps firing alongside its
 replacement.
