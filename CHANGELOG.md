@@ -18,6 +18,14 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   prompt opens by reading it. `vault-report` reports `[SCHED]` for a listed name with no
   schedule file, and for a listed schedule whose prompt never reads the switch.
 
+### Changed
+
+- **`schedule.template.md` is shaped as the prompt it produces** (#101): the opening
+  sentence, the goal, the steps, the guardrails last and the summary, as the shipped
+  schedules are written, with the author's notes below a rule. It names the `[SCHED]`
+  check, and it resolves the repo as `daily-librarian` does: the checkout the job started
+  in, never a `cd` to another.
+
 ### Fixed
 
 - **A file installed under a mapped name can move back to the name chiron ships** (#98).
