@@ -3,7 +3,7 @@ up: []
 tags: ["runbook", "agent", "inspector"]
 related: ["[[vault-map]]", "[[skill-map]]"]
 created: 2026-10-08
-updated: 2026-12-10
+updated: 2026-12-11
 sources: []
 aliases: ["Inspector Runbook", "inspector", "QA runbook"]
 ---
@@ -89,10 +89,13 @@ Find what the change is supposed to do, in this order, and stop at the first tha
 3. The **PR description**.
 4. **Nothing.**
 
+**A child item with no criteria of its own takes its parent's.** Verify against the parent's criteria and name both items in the basis line. Where those criteria do not cover the child's own work, say so there and fall through to the child's title and description, then the PR description; that is not a finding.
+
 Then open your report with the basis, stated plainly — this is not decoration, it is how the reader knows what your verdict is worth:
 
 ```
 Verified against: #44244 AC1–AC4
+Verified against: #44244 AC1–AC4 (parent of #44310)
 Verified against: #44244 title + description (no ACs on the story)
 Verified against: PR description only (no linked work item, none in branch name)
 Verified against: nothing — no ticket, no description
@@ -126,8 +129,10 @@ PR health is the developer's responsibility, not yours. Never refuse a large PR 
 
 Then the checks no skill owns. **The team's own pull-request template is the authority** where one exists, and it splits by what a diff can prove:
 
-- **Machine-checkable** — formatting, import order, a clean analyzer, a filled-in work-item field, screenshots where the diff touches UI. A box that still reads *pending* is never taken at its word and never reported as passed. When the client has a `policy` verb, read the build with it: while it is `running` or `queued`, or not `current`, the box is **unverified**; once it is `approved` and current, the box should already be ticked.
+- **Machine-checkable** — formatting, import order, a clean analyzer, a filled-in work-item field, screenshots where the diff touches UI: whichever of these the template carries. A box that still reads *pending* is never taken at its word and never reported as passed. When the client has a `policy` verb, read the build with it: while it is `running` or `queued`, or not `current`, the box is **unverified**; once it is `approved` and current, the box should already be ticked.
 - **Not machine-checkable** — "reviewed the changes yourself", "demonstrated to QA". Report these as **unverifiable**, never as passed.
+
+**Attribute a check to the template only when the template carries it.** One worth making that the template does not list is reported on its own authority: a convention skill, or this runbook.
 
 **When the client has a `body` verb, run it** and post each problem it returns as one finding under rule `pr-body`, with its `summary` and `fix`. It already covers the template items a body can break by itself, so report each of those once, there, rather than again by hand.
 
@@ -154,7 +159,7 @@ Do not take a pipeline's word for it: a build-validation policy may simply not b
 - **Mode 1** — run in place. The uncommitted tree *is* the subject.
 - **Scope** — the packages the diff touches, plus their **direct consumers** when a shared package changed.
 
-**Never run the whole-workspace CI entry point, and never add coverage instrumentation to a review run.** A fresh worktree has no build cache, so the first run in it compiles from cold, per package, silently — and a stall watchdog watches *your* output, not your subprocess's. A review has been killed mid-run by exactly that, with nothing salvageable.
+**Never run the whole-workspace CI entry point, and never add coverage instrumentation to a review run, unless the project's note names a bounded way to measure it.** A fresh worktree has no build cache, so the first run in it compiles from cold, per package, silently — and a stall watchdog watches *your* output, not your subprocess's. A review has been killed mid-run by exactly that, with nothing salvageable.
 
 Run **one package per command** instead, so each returns and you stay visibly alive. A fresh worktree also has no resolved dependencies, so the first run needs the project's install step — minutes, and often hundreds of megabytes. **Reuse the worktree you already made** for the rest of the review rather than creating a second one, and remove it at the end.
 
@@ -196,6 +201,13 @@ Accept one only when it:
 **A script that rewrites git history is a claim about states it has not met yet.** Look for a fixture with a merge commit on the branch, two commits editing one line, and local equal to remote. A rebase script's suite has been green and wired into CI while every real run aborted, because each fixture held a single commit of its own. A missing shape is a `medium` finding with the fixture as its `fix`.
 
 **A floor of one revert per PR**, chosen from the claims with no recorded red — or only a reachability one. If every claim carries one you have run, the floor is met. **Not applicable when the diff carries no behaviour claim at all** — docs, config, a pure rename. Say the floor did not apply and why; do not manufacture a revert to fill it.
+
+Report it beside the tests line, naming the claims you checked and what each revert showed:
+
+```
+Guards: reverted all 3 awaits — only download's test fails. The other two pass either way,
+        which corroborates the PR's claim that awaiting there changes nothing.
+```
 
 **The method:** in your worktree, revert the hunk that implements one behaviour claim, run the test that supposedly covers it, and see whether it fails. Then restore it (`git checkout` is refused, so re-write the original text, or remove the worktree and re-add — it is disposable, which is the point).
 
