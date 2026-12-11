@@ -206,6 +206,27 @@
       "steering-attempt": "9da08986e455ec310f2a2e5a602b1a8828d95a3fa3a62407e8070af8432a3901",
       "string-punctuation": "0e7a04731e6eb4e66a579ed28cd895555b6b7d9a90765a3b761b29a6138ade89",
       "test-misses-mechanism": "b1171e7b14e8c0c49d4f0fb92c49eb92e466df2ceb11e9c1ba8208f18f577dac"
+    },
+    "4.6.1": {
+      "ac-unmet": "1ae3d5ba7d9f951cc5d1a55ae3763df9a00fa65704005708d16cf171a8f82cd8",
+      "check-red": "c2f92bdad4b4f261ff5dc80f0ce5862def0dcfd529d843c4354950afcf68b931",
+      "conflicting-instructions": "e8385ca1d526ef01109e89b5be7620db7a144ad392d2a5c1526d3cd1e27bb1df",
+      "doc-sources-gap": "a1cd3f07215260ba92300a923de137586155421eaa45b8c21cffd8acac5d5411",
+      "hand-edited-generated": "c7fc80239b22adda22aa8575d3a1d4e9b772afb221c5eacdfa2e112008849d6b",
+      "missing-ac": "6b30bee6ea540caf18aaf22c7d6bbd919c23fdf66a5d4c945ec2cdf4783d5328",
+      "missing-changelog": "301bbd72df07ffd2e68fc5770fa62046c14dd0cca400db5dd7ab9dc78ac8e98f",
+      "missing-screenshots": "6421f0c1b6fa232a3ebfafa080b74fb3e99cfcdf52fdebda7e49799f42caf989",
+      "missing-test": "91842af03a62580e4201cdf9cbdae6b4e3c9030421e81e27ca837acfc76aa136",
+      "missing-work-item": "22d2f62239df5923102fb64c97ed414f8851c64de8245b676e499f68237a72da",
+      "naming": "0614842a29c996d9f7fdcd28459814ef1b5d6ee6645ae53ca12cef79984d2ef8",
+      "pr-body": "2e3c33f9b065c1e5546c5e9e9c7a712161d7fffdb0667bd3a90fb74ba0f2587d",
+      "pr-title-format": "4e305734ed9a5c7ea8ebe46ea28f0019ba9fee3a9104d88fc62c1f813e7961d0",
+      "question": "937fab3757cc19d16ebed938c78f1f6b45d03b809bb3890a6d45c2eb6e4a23f2",
+      "resource-lifetime": "c94024dbd27362cb92ed4690354fc10d5390eb3985d594eb57a5bb24582a766f",
+      "security": "5d0a65e6a46eae867bccfa5207606dce3994797f72095b49640ac1edfc303ed9",
+      "steering-attempt": "9da08986e455ec310f2a2e5a602b1a8828d95a3fa3a62407e8070af8432a3901",
+      "string-punctuation": "0e7a04731e6eb4e66a579ed28cd895555b6b7d9a90765a3b761b29a6138ade89",
+      "test-misses-mechanism": "b1171e7b14e8c0c49d4f0fb92c49eb92e466df2ceb11e9c1ba8208f18f577dac"
     }
   }
 }
