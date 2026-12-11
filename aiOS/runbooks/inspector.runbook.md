@@ -89,7 +89,7 @@ Find what the change is supposed to do, in this order, and stop at the first tha
 3. The **PR description**.
 4. **Nothing.**
 
-**Where the client's `story` returns the item's parent, a child with no criteria of its own takes the parent's.** Verify against the parent's criteria and name both items in the basis line. Record the child as the ticket, with the fingerprint exactly as `story` returned it. This is still case 1, so it earns no `missing-ac` finding: the criteria exist. Where they do not cover the child's own work, say so in the basis line and read the child's title and description, then the PR description, for the rest; that is not a finding either. Where `story` returns no parent, judge the child by cases 2–4 as it stands.
+**Where the client's `story` returns the item's parent, a child with no criteria of its own takes the parent's.** Verify against the parent's criteria and name both items in the basis line. Record the child as the ticket, with the fingerprint exactly as `story` returned it for the child. This is still case 1, so it earns no `missing-ac` finding: the criteria exist. Where they do not cover the child's own work, say so in the basis line and read the child's title and description, then the PR description, for the rest; that is not a finding either. Where `story` returns no parent, judge the child by cases 2–4 as it stands.
 
 Then open your report with the basis, stated plainly — this is not decoration, it is how the reader knows what your verdict is worth:
 
@@ -160,7 +160,7 @@ Do not take a pipeline's word for it: a build-validation policy may simply not b
 - **Mode 1** — run in place. The uncommitted tree *is* the subject.
 - **Scope** — the packages the diff touches, plus their **direct consumers** when a shared package changed.
 
-**Never run the whole-workspace CI entry point. Never add coverage instrumentation to a review run either, except in a bounded way the project's note names.** A fresh worktree has no build cache, so the first run in it compiles from cold, per package, silently — and a stall watchdog watches *your* output, not your subprocess's. A review has been killed mid-run by exactly that, with nothing salvageable.
+**Never run the whole-workspace CI entry point. Never add coverage instrumentation to a review run either, except in a bounded way the project's note (`local/inspector.md`) names.** A fresh worktree has no build cache, so the first run in it compiles from cold, per package, silently — and a stall watchdog watches *your* output, not your subprocess's. A review has been killed mid-run by exactly that, with nothing salvageable.
 
 Run **one package per command** instead, so each returns and you stay visibly alive. A fresh worktree also has no resolved dependencies, so the first run needs the project's install step — minutes, and often hundreds of megabytes. **Reuse the worktree you already made** for the rest of the review rather than creating a second one, and remove it at the end.
 
