@@ -17,6 +17,13 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   every runbook `local/<name>.md` in the runbooks folder; where the project's note is more
   specific it wins. `local/` is the project's own, as it is for the vault tools and the
   hooks. `writing-for-agents` says where such a fact goes.
+- **The sprint note has a build for vaults whose day notes are scratch** (#95).
+  `calendar.cadence = []` turned on `[DAY-CITE]` and left the runbook knowing only the
+  merge build. The records build reads commits, releases, the tracker's sprint work
+  items, the vault's dated trail, chat once for the range and one monitoring pull at
+  sprint end; a day note in range is read for leads and never cited, and nothing is
+  deleted. The sprint written up is the last past one. The sprint-note and day-note
+  templates say what changes in such a vault.
 
 ## [4.4.0] — 2026-12-11
 

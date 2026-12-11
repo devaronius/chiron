@@ -12,7 +12,7 @@ aliases: ["Sprint Note Runbook"]
 
 > **Project notes.** When `local/sprint-note.md` exists in this folder, read it before acting. It holds this project's own names, sources and additions, and where it is more specific it wins.
 
-Instructions for merging a closed sprint's week/day/briefing notes into one **sprint note**. This is the **runbook**: it says how to build it. The output skeleton it fills lives in [[sprint-note.template]].
+Instructions for building a closed sprint's **sprint note**: by merging its day and briefing notes, or, in a vault whose day notes are scratch, from durable records. This is the **runbook**: it says how to build it. The output skeleton it fills lives in [[sprint-note.template]].
 
 > **Audience:** the team *and* stakeholders (POs, business). Unlike the day note and the daily briefing, this note is read by non-engineers too — see the "For stakeholders" rule below.
 
@@ -21,6 +21,33 @@ Instructions for merging a closed sprint's week/day/briefing notes into one **sp
 At the end of a sprint, on request — not scheduled. **Take the sprint's name from the tracker, never from arithmetic.** Numbering that resets on a cycle boundary (per quarter, per release train) is common, so "sprint 7" may be followed by "sprint 1"; verify what people actually call the *next* sprint in chat or tickets before writing a heading or a "carried into" section.
 
 **Sprints are counted in workdays — Monday to Friday.** A tracker usually stores calendar boundaries, so a ten-workday sprint ends on the trailing weekend; its real last day is the Friday before. Take the boundaries from the tracker, then trim both ends to workdays before writing `coverage`, the `# ` heading or any "n days" count. A gap at the end of a sprint is measured in workdays too — two empty weekdays is two, not four.
+
+**The sprint being written up is the last one the tracker calls past**, or the current one when this runs on its final day. On the Monday after, the tracker's "current" is already the next sprint.
+
+## Which build this vault uses
+
+`calendar.cadence` in `aiOS/aios.config.toml` decides.
+
+- **`days` is in the cadence (the default): the merge build.** Day notes and briefings are primary sources. This runbook folds them into the sprint note and deletes them, and every section below applies.
+- **`days` is not in the cadence: the records build.** A day note is optional scratch, no day is owed one, and `vault-lint` reports `[DAY-CITE]` for a durable note that cites one. The sprint note is built from records that exist whether or not anyone wrote a note that day. Read [The records build](#the-records-build) in place of *Inputs*, and skip *Deleting the merged source notes*: nothing is merged, so nothing is deleted. The other sections apply, reading "the dailies" and "the notes" as "the records".
+
+## The records build
+
+Read every one for `<start>` → `<end>`:
+
+1. **Commits and pull requests** on the base branch: `git log origin/<baseBranch> --since=<start> --until=<end+1> --no-merges`. Run it to `<end+3>` as well: weekend commits show whether the sprint really ended on its last workday.
+2. **Releases**: the changelog and the version manifest's history, as in *Inputs* 3.
+3. **The sprint's work items** from the tracker, each with its state and assignee, as the sprint stood on its last workday.
+4. **The vault's own dated trail**: effort notes and decision blocks touched in range (`git log --since=<start> --name-only` over the vault), and open items whose `raised::` or resolution date falls in range.
+5. **Chat**: the project's threads, read once for the whole range.
+6. **Monitoring**: one pull at sprint end with the console's date range set to the sprint, read as a daily series. A list that shows only the current window is reported as of sprint end, and the note says so.
+7. **The previous sprint note**, as in *Inputs* 4.
+
+A day note, if one exists for a date in range, is scratch: read it for leads and cite what it points at, never the day note itself.
+
+Which tracker query, which chat threads and which console are the project's own, so they live in this runbook's project notes (`local/sprint-note.md`).
+
+In *Process*, step 7 builds one row per day from the single pull. In *Output*, `sources` holds the records read. Once the draft is accepted, compile it with the wiki-sync skill named in [[skill-map]].
 
 ## Inputs (where to look)
 

@@ -8,6 +8,8 @@ sources: []
 aliases: []
 ---
 
+<!-- Scratch vault (`days` is not in `calendar.cadence`): this note is optional and nothing durable may link it. Keep this banner and the two free-form sections; delete At a glance, Deadlines, Tasks and the conventions section. A decision belongs in the concept or effort note it is about, and an open item in its owning note. -->
+
 > **Day note for {{date}}** — `vault/calendar/days/{{date}}.md`. One file per working day: the raw daily log and a primary source that `wiki-sync` mines. Capture what happened today, keep it source-traceable, fill the sections that apply and delete the rest. **Summarise, don't transcribe.**
 >
 > Frontmatter: `tags` = topical; `related` = `[[wikilinks]]` to projects, efforts, people, adjacent days; `sources` = every URL / ticket / link this note draws on.
