@@ -120,6 +120,9 @@ if grep -q '{{' "$T/docs/project-brief.md"
 if grep -rq '{{PROJECT_NAME}}\|{{VAULT_PREFIX}}' "$T/aiOS/runbooks/" "$T/aiOS/tools/" "$T/aiOS/templates/" "$T/.claude/skills/" "$T/.claude/hooks/"
   then bad "managed payload carries no install tokens"
   else ok "managed payload carries no install tokens"; fi
+if grep -rq '{{' "$T/aiOS/runbooks/"
+  then bad "no runbook carries an unfilled placeholder"
+  else ok "no runbook carries an unfilled placeholder"; fi
 if python3 -c "import tomllib;tomllib.load(open('$T/aiOS/aios.config.toml','rb'))" 2>/dev/null
   then ok "aios.config.toml is valid TOML"; else bad "aios.config.toml is valid TOML"; fi
 [ -e "$T/aiOS/aios.config.json" ] && bad "no JSON config beside it" || ok "no JSON config beside it"

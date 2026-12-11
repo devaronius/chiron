@@ -2,8 +2,8 @@
 up: []
 tags: ["runbook", "api-note"]
 related: ["[[api-note.template]]", "[[vault-map]]"]
-created: {{date}}
-updated: {{date}}
+created: 2026-10-08
+updated: 2026-11-07
 sources: []
 aliases: ["API Note Runbook", "api-note"]
 ---

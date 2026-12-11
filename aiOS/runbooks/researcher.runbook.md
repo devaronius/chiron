@@ -2,8 +2,8 @@
 up: []
 tags: ["runbook", "agent", "researcher"]
 related: ["[[research.template]]", "[[vault-map]]", "[[skill-map]]"]
-created: {{date}}
-updated: {{date}}
+created: 2026-10-08
+updated: 2026-12-08
 sources: []
 aliases: ["Researcher Runbook", "researcher"]
 ---
