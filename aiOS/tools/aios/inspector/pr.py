@@ -103,7 +103,7 @@ def story(client, number: int, headings=core.AC_HEADINGS) -> dict:
         try:
             above = client.parent_of(number)
             parent = client.ticket(above) if above and above != number else None
-        except (core.InspectorError, OSError, subprocess.CalledProcessError) as error:
+        except (core.InspectorError, ValueError, OSError, subprocess.CalledProcessError) as error:
             parent, unread = None, error
         inherited = _criteria(parent, headings) if parent else None
         if inherited:

@@ -742,10 +742,12 @@ class GivenShowAndStory(unittest.TestCase):
     def test_WHEN_the_parent_cannot_be_read_THEN_the_ticket_is_still_returned(self):
         def refused(args, stdin):
             raise core.InspectorError('gh api failed: HTTP 403: rate limit exceeded')
-        for failing in ('api repos/{owner}/{repo}/issues/5/parent', 'issue view 3'):
+        for failing, answer in (('api repos/{owner}/{repo}/issues/5/parent', refused),
+                                ('issue view 3', refused),
+                                ('issue view 3', '<html>not json</html>')):
             fake = self.with_parent('## Acceptance criteria\n- one')
-            fake.answers[failing] = refused
-            with self.subTest(failing=failing):
+            fake.answers[failing] = answer
+            with self.subTest(failing=failing, answer=str(answer)[:12]):
                 code, out, _ = run_cli(['show', '--pr', '7'], GitHub(run=fake))
                 self.assertEqual(code, 0)
                 ticket = json.loads(out)['tickets'][0]
