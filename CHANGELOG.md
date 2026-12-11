@@ -7,6 +7,17 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **A shipped schedule is switched off in the config** (#102). Retiring `daily-briefing`
+  or `daily-day-note` meant editing the file (`enabled: false`), which made it a CONFLICT
+  no upgrade updated again; deleting it brought it back on the next upgrade. `schedules.off`
+  in `aios.config.toml` lists the schedules that are off, and every shipped schedule's
+  prompt opens by reading it. `vault-report` reports `[SCHED]` for a listed name with no
+  schedule file, and for a listed schedule whose prompt never reads the switch.
+
 ## [4.5.0] — 2026-12-11
 
 ### Added

@@ -7,6 +7,8 @@ enabled: true
 requires: []
 ---
 
+**Stop first when this schedule is switched off:** if `schedules.off` in `aiOS/aios.config.toml` lists `daily-day-note`, report "daily-day-note is off in aiOS/aios.config.toml" and stop before any step.
+
 Assemble (or augment) today's day note. Resolve the repo root first, as `$REPO`: use `$VAULT_REPO` when the scheduler sets it, otherwise derive it from the working directory with `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`. If neither works, report that and stop; never guess a path. Then `cd "$REPO"` before any other step.
 
 The goal: build today's day note from the day's sources, following [[day-note.runbook]] exactly.

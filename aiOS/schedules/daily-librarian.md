@@ -7,6 +7,8 @@ enabled: true
 requires: []
 ---
 
+**Stop first when this schedule is switched off:** if `schedules.off` in `aiOS/aios.config.toml` lists `daily-librarian`, report "daily-librarian is off in aiOS/aios.config.toml" and stop before any step.
+
 Run the **librarian** maintenance sweep for this vault. Work in the checkout the job started in, which may be the main checkout or a linked worktree, and which a scheduler may reuse from run to run: resolve it as `$REPO`, from `$VAULT_REPO` when the scheduler sets it, otherwise with `git rev-parse --show-toplevel` from the working directory, and run every step from there. Never `cd` to another checkout: a worktree harness forbids leaving its own directory, and the main checkout may hold someone's uncommitted edits. If neither resolves to a checkout holding `aiOS/`, report that and stop; never guess a path. Leave real changes uncommitted for a human to review (a sweep with none ends at step 6), and name the checkout you worked in at the top of the summary.
 
 The goal: keep the vault and the compiled wiki healthy without a human in the loop — repair what is deterministic, and write everything else up as proposals rather than acting on it.

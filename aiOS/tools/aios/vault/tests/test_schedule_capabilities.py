@@ -97,6 +97,53 @@ class TestWithoutSectionIsAHeading(ScheduleCapabilityCase):
                                     '## Without browser-control   \n\nFall back.\n'), [])
 
 
+class TestSchedulesSwitchedOff(unittest.TestCase):
+    """`schedules.off` in the config switches a shipped schedule off.
+
+    A project that retired a shipped schedule by editing it (`enabled: false`) made the
+    file a CONFLICT no upgrade updated again, and one that deleted it got it back on the
+    next upgrade. The switch lives in the config, and the schedule's own first lines read
+    it. A switch nothing reads is the failure worth a check: the name is listed, the
+    report is green, and the routine runs anyway.
+    """
+
+    GUARD = ('**Stop first when this schedule is switched off:** if `schedules.off` in '
+             '`aiOS/aios.config.toml` lists `probe`, report it and stop.\n')
+
+    def check(self, off: list[str], body: str = '') -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            d = root / 'aiOS' / 'schedules'
+            d.mkdir(parents=True)
+            (d / 'probe.md').write_text(f'---\nname: probe\nrequires: []\n---\n\n{body}Prompt.\n')
+            config = {**DEFAULT_CONFIG, 'schedules': {'off': off}}
+            vault = Vault(config, repo_root=root, aios_dir=root / 'aiOS')
+            return vr.check_schedule_capabilities(vault)
+
+    def test_nothing_switched_off_reports_nothing(self):
+        self.assertEqual(self.check([]), [])
+
+    def test_a_schedule_that_reads_the_switch_may_be_switched_off(self):
+        self.assertEqual(self.check(['probe'], self.GUARD), [])
+
+    def test_switching_off_a_schedule_that_never_reads_the_switch_is_reported(self):
+        issues = self.check(['probe'])
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn('never reads `schedules.off`', issues[0])
+
+    def test_a_name_with_no_schedule_file_is_reported(self):
+        issues = self.check(['gone'])
+        self.assertEqual(len(issues), 1, issues)
+        self.assertIn("'gone'", issues[0])
+
+    def test_every_shipped_schedule_reads_the_switch(self):
+        shipped = sorted((pathlib.Path(__file__).resolve().parents[4] / 'schedules').glob('*.md'))
+        self.assertTrue(shipped, 'no schedules found — the path is wrong')
+        for path in shipped:
+            with self.subTest(schedule=path.name):
+                self.assertTrue(vr.reads_the_off_switch(path.read_text(encoding='utf-8'), path.stem))
+
+
 class TestEverySchedulesLockDiscipline(unittest.TestCase):
     """A schedule that writes a locked worktree must take and give back its lock.
 

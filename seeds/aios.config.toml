@@ -29,6 +29,10 @@ absences = []
 # Notes expected every working day; [] makes day notes scratch.
 cadence = ["days", "briefings"]
 
+[schedules]
+# Shipped schedules switched off here, by name: ["daily-briefing", "daily-day-note"].
+off = []
+
 [efforts]
 # Workdays a shipped effort stays whole before vault-lint asks for a stub.
 stubAfterWorkdays = 14
