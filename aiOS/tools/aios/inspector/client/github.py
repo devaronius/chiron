@@ -127,6 +127,23 @@ class GitHub:
                 'url': data['url'], 'labels': [label['name'] for label in data.get('labels') or []],
                 'body': data.get('body') or ''}
 
+    def parent_of(self, number: int) -> int | None:
+        """The issue in this repository that [number] is a sub-issue of, or None.
+
+        A parent in another repository counts as none: every other read here is of this
+        repository, and its number would name an unrelated issue.
+        """
+        try:
+            found = self._json(['api', f'repos/{{owner}}/{{repo}}/issues/{number}/parent']) or {}
+        except core.InspectorError as error:
+            if '(HTTP 404)' in str(error):          # GitHub's answer for "no parent"
+                return None
+            raise
+        here = '/repos/' + '/'.join(self.repo())
+        if not str(found.get('repository_url') or '').lower().endswith(here.lower()):
+            return None
+        return found.get('number')
+
     def diff(self, pr: int, name_only: bool = False) -> str:
         return self.run(['pr', 'diff', str(pr), *(['--name-only'] if name_only else [])])
 

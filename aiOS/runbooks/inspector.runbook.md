@@ -38,7 +38,7 @@ Everything else — how you judge, how you grade, what you refuse — is identic
 | Verb | Answers |
 |---|---|
 | `show` | the PR's metadata, and the work item it links to |
-| `story` | a work item's title, description and acceptance criteria, as plain text |
+| `story` | a work item's title, description and acceptance criteria, as plain text; for an item with none of its own, its parent's criteria, with the parent under `parent` |
 | `diff` | the changed files, and the diff itself |
 | `tree` | can this working tree serve as the test bed, or is a worktree needed |
 | `sync` | post the findings as threads — the only verb that writes |
@@ -89,7 +89,7 @@ Find what the change is supposed to do, in this order, and stop at the first tha
 3. The **PR description**.
 4. **Nothing.**
 
-**Where the client's `story` returns the item's parent, a child with no criteria of its own takes the parent's.** Verify against the parent's criteria and name both items in the basis line. Record the child as the ticket, with the fingerprint exactly as `story` returned it for the child. This is still case 1, so it earns no `missing-ac` finding: the criteria exist. Where they do not cover the child's own work, say so in the basis line and read the child's title and description, then the PR description, for the rest; that is not a finding either. Where `story` returns no parent, judge the child by cases 2–4 as it stands.
+**Where the client's `story` returns the item's parent (a `parent` key, the criteria numbered under it), a child with no criteria of its own takes the parent's.** Verify against the parent's criteria and name both items in the basis line. Record the child as the ticket, with the fingerprint exactly as `story` returned it for the child. This is still case 1, so it earns no `missing-ac` finding: the criteria exist. Where they do not cover the child's own work, say so in the basis line and read the child's title and description, then the PR description, for the rest; that is not a finding either. Where `story` returns no parent, judge the child by cases 2–4 as it stands.
 
 Then open your report with the basis, stated plainly — this is not decoration, it is how the reader knows what your verdict is worth:
 

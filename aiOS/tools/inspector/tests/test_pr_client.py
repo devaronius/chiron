@@ -694,6 +694,102 @@ class GivenShowAndStory(unittest.TestCase):
         self.assertEqual(json.loads(out)['acceptance_criteria'], {})
         self.assertIn('no acceptance criteria', json.loads(out)['reason'])
 
+    def with_parent(self, parent_body, parent='api repos/{owner}/{repo}/issues/5/parent',
+                    repo='devaronius/gcms'):
+        fake = cli_gh()
+        fake.answers['issue view 5'] = json.dumps({**TICKET5, 'body': 'prose only'})
+        fake.answers[parent] = json.dumps({
+            'number': 3, 'repository_url': f'https://api.github.com/repos/{repo}'})
+        fake.answers['issue view 3'] = json.dumps(
+            {**TICKET5, 'number': 3, 'title': 'The story', 'body': parent_body})
+        return fake
+
+    def test_WHEN_a_sub_issue_has_no_criteria_THEN_story_returns_its_parents(self):
+        fake = self.with_parent('## Acceptance criteria\n- one\n- two')
+        told = cli.story(GitHub(run=fake), 5)
+        self.assertEqual(told['acceptance_criteria'], {'#3 AC1': 'one', '#3 AC2': 'two'})
+        self.assertEqual((told['number'], told['parent']['number'], told['parent']['title']),
+                         (5, 3, 'The story'))
+        self.assertIn("its parent #3's", told['reason'])
+
+    def test_WHEN_the_parent_has_none_either_THEN_the_child_is_reported_as_before(self):
+        told = cli.story(GitHub(run=self.with_parent('prose only')), 5)
+        self.assertEqual(told['acceptance_criteria'], {})
+        self.assertNotIn('parent', told)
+        self.assertIn('review against the title and body', told['reason'])
+
+    def test_WHEN_show_lists_such_a_ticket_THEN_it_carries_the_parent_too(self):
+        fake = self.with_parent('## Acceptance criteria\n- one')
+        code, out, _ = run_cli(['show', '--pr', '7'], GitHub(run=fake))
+        self.assertEqual(code, 0)
+        ticket = json.loads(out)['tickets'][0]
+        self.assertEqual((ticket['number'], ticket['parent']['number']), (5, 3))
+        self.assertEqual(ticket['acceptance_criteria'], {'#3 AC1': 'one'})
+
+    def test_WHEN_the_parent_lives_in_another_repository_THEN_it_is_not_read_here(self):
+        # Its number would name an unrelated issue of this repository.
+        fake = self.with_parent('## Acceptance criteria\n- one', repo='devaronius/planning')
+        told = cli.story(GitHub(run=fake), 5)
+        self.assertEqual(told['acceptance_criteria'], {})
+        self.assertNotIn('parent', told)
+        self.assertNotIn('issue view 3', ' | '.join(' '.join(a) for a, _ in fake.calls))
+
+    def test_WHEN_the_heading_is_there_with_no_items_THEN_the_parent_is_still_asked(self):
+        fake = self.with_parent('## Acceptance criteria\n- one')
+        fake.answers['issue view 5'] = json.dumps({**TICKET5, 'body': '## Acceptance\n\nprose'})
+        self.assertEqual(cli.story(GitHub(run=fake), 5)['acceptance_criteria'], {'#3 AC1': 'one'})
+
+    def test_WHEN_the_parent_cannot_be_read_THEN_the_ticket_is_still_returned(self):
+        def refused(args, stdin):
+            raise core.InspectorError('gh api failed: HTTP 403: rate limit exceeded')
+        for failing, answer in (('api repos/{owner}/{repo}/issues/5/parent', refused),
+                                ('issue view 3', refused),
+                                ('issue view 3', '<html>not json</html>')):
+            fake = self.with_parent('## Acceptance criteria\n- one')
+            fake.answers[failing] = answer
+            with self.subTest(failing=failing, answer=str(answer)[:12]):
+                code, out, _ = run_cli(['show', '--pr', '7'], GitHub(run=fake))
+                self.assertEqual(code, 0)
+                ticket = json.loads(out)['tickets'][0]
+                self.assertEqual(ticket['acceptance_criteria'], {})
+                self.assertIn('review against the title and body', ticket['reason'])
+                self.assertIn('its parent could not be read', ticket['reason'])
+
+    def test_WHEN_an_item_names_itself_as_parent_THEN_it_is_not_read_twice(self):
+        fake = self.with_parent('unused')
+        fake.answers['api repos/{owner}/{repo}/issues/5/parent'] = json.dumps({
+            'number': 5, 'repository_url': 'https://api.github.com/repos/devaronius/gcms'})
+        told = cli.story(GitHub(run=fake), 5)
+        self.assertNotIn('parent', told)
+        self.assertEqual(sum(a[:3] == ['issue', 'view', '5'] for a, _ in fake.calls), 1)
+
+    def test_WHEN_github_answers_404_for_the_parent_THEN_there_is_none(self):
+        def no_parent(args, stdin):
+            raise core.InspectorError('gh api repos/{owner}/{repo}/issues/5/parent failed: '
+                                      'gh: No parent issue found (HTTP 404)')
+        fake = cli_gh()
+        fake.answers['api repos/{owner}/{repo}/issues/5/parent'] = no_parent
+        self.assertIsNone(GitHub(run=fake).parent_of(5))
+
+    def test_WHEN_the_parent_lookup_fails_otherwise_THEN_it_is_not_read_as_no_parent(self):
+        def refused(args, stdin):
+            raise core.InspectorError(f'gh {" ".join(args[:3])} failed: '
+                                      'gh: Bad credentials (HTTP 401), request 404A:1404')
+        for number in (5, 404, 1404):               # the number is in the message too
+            fake = cli_gh()
+            fake.answers[f'api repos/{{owner}}/{{repo}}/issues/{number}/parent'] = refused
+            with self.subTest(number=number), self.assertRaises(core.InspectorError):
+                GitHub(run=fake).parent_of(number)
+
+    def test_WHEN_the_parents_criteria_change_THEN_the_childs_basis_warns(self):
+        seen = cli.story(GitHub(run=self.with_parent('## Acceptance criteria\n- one')), 5)
+        now = cli.basis_warning(GitHub(run=self.with_parent('## Acceptance criteria\n- other')),
+                                {'ticket': '5', 'basis_fingerprint': seen['basis_fingerprint']})
+        self.assertIn('changed since this review was written', now)
+        same = cli.basis_warning(GitHub(run=self.with_parent('## Acceptance criteria\n- one')),
+                                 {'ticket': '5', 'basis_fingerprint': seen['basis_fingerprint']})
+        self.assertIsNone(same)
+
     def configured(self, body, argv, headings=('Done when',)):
         fake = cli_gh()
         fake.answers['issue view 5'] = json.dumps({**TICKET5, 'body': body})

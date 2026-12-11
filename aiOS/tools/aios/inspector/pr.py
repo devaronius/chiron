@@ -76,15 +76,42 @@ def adapter_from_config(config: dict):
     return ADAPTERS[tracker](config)
 
 
-def story(client, number: int, headings=core.AC_HEADINGS) -> dict:
-    """A ticket's statement of intent, with its ACs numbered so a finding can cite one."""
-    issue = client.ticket(number)
+def _criteria(issue: dict, headings) -> list[str] | None:
     # A tracker with a criteria field of its own hands them over; otherwise they are the
     # section of the ticket's body under one of `headings`.
-    criteria = (issue['criteria'] if 'criteria' in issue
-                else core.acceptance_criteria(issue['body'], headings))
+    return (issue['criteria'] if 'criteria' in issue
+            else core.acceptance_criteria(issue['body'], headings))
+
+
+def story(client, number: int, headings=core.AC_HEADINGS) -> dict:
+    """A ticket's statement of intent, with its ACs numbered so a finding can cite one.
+
+    A ticket with no criteria of its own takes its parent's, where the tracker knows one
+    and that parent has some: a task under a story is reviewed against the story. The
+    criteria are then numbered under the parent (`#44244 AC1`), `parent` names it, and
+    the fingerprint is the parent's criteria — so `basis_warning`, which runs this again
+    on the same ticket, notices when the parent's criteria change. One level up only.
+    A parent that cannot be read does not fail the ticket: it is reviewed as it stands,
+    and `reason` says the parent was not read.
+    """
+    issue = client.ticket(number)
+    criteria = _criteria(issue, headings)
     out = {k: v for k, v in issue.items() if k != 'criteria'}
-    out['acceptance_criteria'] = {f'#{number} AC{i}': text
+    cited = number
+    unread = None
+    if not criteria:
+        try:
+            above = client.parent_of(number)
+            parent = client.ticket(above) if above and above != number else None
+        except (core.InspectorError, ValueError, OSError, subprocess.CalledProcessError) as error:
+            parent, unread = None, error
+        inherited = _criteria(parent, headings) if parent else None
+        if inherited:
+            out['parent'] = {key: parent.get(key) for key in ('number', 'title', 'state', 'url')}
+            out['reason'] = (f'#{number} has no acceptance criteria of its own; these are '
+                             f'its parent #{above}\'s')
+            criteria, cited = inherited, above
+    out['acceptance_criteria'] = {f'#{cited} AC{i}': text
                                   for i, text in enumerate(criteria or [], 1)}
     if criteria is None:
         # Name what was looked for: a ticket whose criteria sit under another heading
@@ -93,6 +120,9 @@ def story(client, number: int, headings=core.AC_HEADINGS) -> dict:
                   else 'a heading named ' + ' or '.join(f'"{h}"' for h in headings)
                   + ' (agents.inspector.acHeadings)')
         out['reason'] = f'no acceptance criteria under {looked} — review against the title and body'
+    if unread:
+        out['reason'] = '; '.join(filter(None, [
+            out.get('reason'), f'its parent could not be read ({unread})']))
     out['basis_fingerprint'] = core.fingerprint(json.dumps(out['acceptance_criteria']))
     return out
 

@@ -249,6 +249,11 @@ class Ado:
             'criteria': criteria_items(fields.get('Microsoft.VSTS.Common.AcceptanceCriteria') or ''),
         }
 
+    def parent_of(self, number: int) -> int | None:
+        # Asked for by name: the plain work-item read leaves `System.Parent` out.
+        fields = self._get(f'{self.base}/wit/workitems/{number}?fields=System.Parent').get('fields')
+        return (fields or {}).get('System.Parent')
+
     def _fetch(self, pr: dict) -> tuple[str, str]:
         """Fetch both branches into `refs/inspector/*` — never moving `origin/*` or a
         branch a human is standing on — and return (merge base, source ref)."""

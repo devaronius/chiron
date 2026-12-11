@@ -9,6 +9,18 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Added
+
+- **`story` returns the parent's criteria for a work item that has none** (#115). A task
+  under a story, or a GitHub sub-issue, was reviewed against its title and earned
+  `missing-ac`, though its criteria sit on the parent. Both adapters gain `parent_of`
+  (`System.Parent` on Azure DevOps, the sub-issue parent on GitHub); `story` then numbers
+  the parent's criteria (`#44244 AC1`), names the parent under `parent`, and fingerprints
+  them, so the basis check notices when the parent's criteria change. One level up, and
+  only when the item has none of its own. A GitHub parent in another repository counts as
+  none, and a parent that cannot be read leaves the item as it stands, with the failure in
+  `reason`.
+
 ### Changed
 
 - **The inspector runbook leaves room for a project's coverage measurement, and says three
