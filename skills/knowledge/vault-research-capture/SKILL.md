@@ -5,6 +5,8 @@ description: Validate and place a new note before it enters the vault — frontm
 
 # Research Capture
 
+> **Project notes.** When `local/notes.md` exists beside this file, read it before acting. It holds this project's own names, examples and additions, and where it is more specific it wins.
+
 > **Paths.** `aiOS/` sits at the **repo root**, so a command below runs from there. The notes sit in the **vault** — that same root, or the directory named by `vaultDir` in `aiOS/aios.config.toml` (`docs/` by default); a path like `vault/…` is relative to it. The scripts resolve their own locations, so any working directory works.
 
 Get a new note into the vault correctly the first time: valid frontmatter, links that resolve, a unique basename, and the right folder.

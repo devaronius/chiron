@@ -6,6 +6,8 @@ metadata:
 ---
 # Wiki Sync
 
+> **Project notes.** When `local/notes.md` exists beside this file, read it before acting. It holds this project's own names, examples and additions, and where it is more specific it wins.
+
 > **Paths.** `aiOS/` sits at the **repo root**, so a command below runs from there. `vault/` and `wiki/` sit in the **vault** — that same root, or the directory named by `vaultDir` in `aiOS/aios.config.toml` (`docs/` by default).
 
 Keep the compiled concept wiki at `wiki/` in step with its raw sources under `vault/`. The drift detector is `aiOS/tools/wiki/wiki-sync.py`; **this skill is the reconcile loop around it** — the script finds what changed, you (re)compile the affected notes.

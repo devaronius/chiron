@@ -5,6 +5,8 @@ description: Find what the vault does not document — repo packages, API classe
 
 # Coverage Gap Analysis
 
+> **Project notes.** When `local/notes.md` exists beside this file, read it before acting. It holds this project's own names, examples and additions, and where it is more specific it wins.
+
 What the vault **doesn't** cover yet. Two independent gap classes, because they fail for different reasons and are fixed by different work.
 
 ## The script

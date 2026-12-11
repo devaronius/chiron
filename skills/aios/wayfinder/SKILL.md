@@ -3,6 +3,8 @@ name: wayfinder
 description: Wayfinding — record the fog between an effort and its destination as typed open items, and work them until the way is clear. Use when a design read, grilling or research surfaces decisions this session cannot answer; when work is too big for one session; or to refine a Feature into User Stories.
 ---
 
+> **Project notes.** When `local/notes.md` exists beside this file, read it before acting. It holds this project's own names, examples and additions, and where it is more specific it wins.
+
 > **Paths.** `aiOS/` sits at the **repo root**, so a command below runs from there. The notes sit in the **vault** — that same root, or the directory named by `vaultDir` in `aiOS/aios.config.toml` (`docs/` by default); a path like `vault/…` is relative to it.
 
 An effort has a **destination**, and between here and there lies **fog**: decisions you can tell are coming but cannot answer yet. Wayfinding finds the way rather than charging at the destination. Each open decision is a **fog question**, kept as an open item ([[open_item]], `vault/atlas/concepts/open_item.md`) in the effort's own note, and worked one at a time until nothing is left to decide before someone builds.

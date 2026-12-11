@@ -10,6 +10,8 @@ aliases: ["Librarian Runbook", "librarian", "vault librarian runbook"]
 
 # Librarian — Vault Maintenance Runbook
 
+> **Project notes.** When `local/librarian.md` exists in this folder, read it before acting. It holds this project's own names, sources and additions, and where it is more specific it wins.
+
 Instructions for maintaining the **vault** (`vault/`) and the compiled **wiki** (`wiki/`). This file is the **source of truth for the librarian's behaviour**.
 
 > **Audience: any LLM agent harness.** Nothing here is Claude-specific. Claude Code loads a thin adapter at `.claude/agents/librarian.md` that carries its wiring plus the non-negotiables; any other model can execute this file directly. Skills are named **and** given a path, so a harness without skill support just reads the markdown.

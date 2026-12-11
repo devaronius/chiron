@@ -10,6 +10,8 @@ aliases: ["API Note Runbook", "api-note"]
 
 # API Note — Capture Runbook
 
+> **Project notes.** When `local/api-note.md` exists in this folder, read it before acting. It holds this project's own names, sources and additions, and where it is more specific it wins.
+
 How to document a backend API in the vault. This is the **runbook**; the output skeletons it fills live in [[api-note.template]].
 
 An API note is **two paired artifacts** — keep the `<name>_api` / `<name>-api` naming so they pair up (and every basename is unique across the vault):

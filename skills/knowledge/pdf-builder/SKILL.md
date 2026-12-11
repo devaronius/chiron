@@ -7,6 +7,8 @@ metadata:
 
 # PDF Builder
 
+> **Project notes.** When `local/notes.md` exists beside this file, read it before acting. It holds this project's own names, examples and additions, and where it is more specific it wins.
+
 Renders a markdown note straight to PDF. **Obsidian is not involved** — the pipeline is markdown → HTML (python-markdown) → headless Chrome `--print-to-pdf`.
 
 ```bash

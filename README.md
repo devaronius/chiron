@@ -389,10 +389,15 @@ bug fixes, so project-specific scripts belong in `aiOS/tools/vault/local/`, whic
 never manages. A project with a tracker joins it to `research.py publish` there:
 `local/research_publish.py` defines `publish(**kwargs)`, and the entry script stays chiron's.
 
-Editing a framework **prose** file — an agent runbook, a template, a map — is a different
-matter, and it is fine. Nothing is lost: the file becomes a CONFLICT and is never overwritten.
-You give up automatic upstream updates to that one file, and you gain a home for knowledge
-that would otherwise be stranded somewhere less findable. That trade is usually worth it.
+A **skill** or a **runbook** has the same seam for prose. A skill reads `local/notes.md`
+beside its `SKILL.md` when the project has one, and a runbook reads `local/<name>.md` in
+the runbooks folder: the tracker's state names, which skill files a story, a worked example
+from the project's own history. The shipped file stays chiron's and keeps taking upgrades.
+
+Editing a framework **prose** file that has no such seam — a template, a map — is a
+different matter, and it is fine. Nothing is lost: the file becomes a CONFLICT and is never
+overwritten. You give up automatic upstream updates to that one file, and you gain a home
+for knowledge that would otherwise be stranded somewhere less findable.
 
 ## Repo layout
 

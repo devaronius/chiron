@@ -10,6 +10,8 @@ aliases: ["Researcher Runbook", "researcher"]
 
 # Researcher — Unattended Research Runbook
 
+> **Project notes.** When `local/researcher.md` exists in this folder, read it before acting. It holds this project's own names, sources and additions, and where it is more specific it wins.
+
 Instructions for answering **one** scoped research question end to end, unattended, and landing the answer in the vault as one note. This file is the **source of truth for the Researcher's behaviour**.
 
 > **Audience: any LLM agent harness.** Nothing here is Claude-specific. Claude Code loads a thin adapter at `.claude/agents/researcher.md` that carries its wiring plus the non-negotiables; any other model can execute this file directly.
