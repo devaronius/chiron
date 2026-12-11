@@ -1219,6 +1219,35 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
         self.assertIsNotNone(self.run_in('make', self.outside))
 
 
+class TestARevertIsRestoredFromGit(TempTree):
+    """Step 5b reverts a hunk in the review worktree and restores it. `checkout` and
+    `restore` are refused, so the runbook names `git show HEAD:<path> > <path>` (#117)."""
+
+    def setUp(self):
+        super().setUp()
+        self.wt = self.pad / 'wt'
+        (self.wt / 'pkg').mkdir(parents=True)
+        _git('init', '-q', str(self.wt))
+        (self.wt / 'pkg' / 'f').write_text('x')
+        _git('add', '-A', cwd=self.wt)
+        _git('commit', '-q', '-m', 'clean', cwd=self.wt)
+        patch = registered(self.wt)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_the_committed_file_is_written_back_in_the_review_worktree(self):
+        self.assertIsNone(scope.refuse_bash('git show HEAD:pkg/f > pkg/f', self.wt))
+        self.assertIsNone(
+            scope.refuse_bash(f'cd {self.wt} && git show HEAD:pkg/f > pkg/f', REPO_ROOT))
+
+    def test_the_same_command_writes_nothing_into_the_repository(self):
+        self.assertIsNotNone(scope.refuse_bash('git show HEAD:README.md > README.md', REPO_ROOT))
+
+    def test_the_verbs_that_would_restore_it_stay_refused(self):
+        for command in ('git checkout -- pkg/f', 'git restore pkg/f'):
+            self.assertIsNotNone(scope.refuse_bash(command, self.wt), command)
+
+
 class TestShellHeadsTakeListedOptionsOnly(ScopeCase):
     """Ported from MobileCarrier: an allowlist per risky head, on top of chiron's refused
     options — and `printf -v`, an assignment that never spells `NAME=`."""

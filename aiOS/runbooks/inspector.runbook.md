@@ -186,7 +186,9 @@ Accept one only when it:
 
 1. **Names the failure it saw** — either an assertion (`Expected:` / `Actual:`) whose text the test file contains, or an explicit *reachability only* red naming the thrown error. The two are not worth the same; see the grading below.
 2. **Names a commit that is on this branch** — `git cat-file -e <sha>` and `git merge-base --is-ancestor <sha> <pr-head>`.
-3. **Fails when you run it there, in the way recorded.** Add a worktree at that commit under your scratchpad, run the named test, and require the recorded failure — not merely *a* failure. A build failure there is not a red.
+3. **Fails when you run it there, in the way recorded.** Add a worktree at that commit under your scratchpad, run the named test, and require the recorded failure — not merely *a* failure. A build failure there is not a red. This second worktree is the one exception to reusing the worktree you made (Step 5): remove it as soon as the test has run.
+
+**Reverting the hunk at head discharges the same claim**, when the named test then fails on the recorded assertion: both show the test tells the right answer from the wrong one. Take that route when a second worktree's cold install costs more than the revert, and say in the guards line which of the two you ran. A red you reproduced by revert is reported as reproduced, not as left undone.
 
 **Grade the red before you spend it.**
 
@@ -203,7 +205,7 @@ Accept one only when it:
 
 **A floor of one revert per PR**, chosen from the claims with no recorded red — or only a reachability one. If every claim carries one you have run, the floor is met. **Not applicable when the diff carries no behaviour claim at all** — docs, config, a pure rename. Say the floor did not apply and why; do not manufacture a revert to fill it.
 
-**The method:** in your worktree, revert the hunk that implements one behaviour claim, run the test that supposedly covers it, and see whether it fails. Then restore it (`git checkout` is refused, so re-write the original text, or remove the worktree and re-add — it is disposable, which is the point).
+**The method:** in your worktree, revert the hunk that implements one behaviour claim, run the test that supposedly covers it, and see whether it fails. Then restore it from git, from the worktree's root: `git show HEAD:<path> > <path>` writes the committed file back exactly. `git checkout` and `git restore` are refused, and retyping a long file by hand is how a restore goes wrong. Removing the worktree and adding it again also works, at the price of another cold install.
 
 **Prove the restore.** `git status --porcelain` in the worktree must come back empty before you measure anything else. An imperfect hand-restore silently poisons every later run in that tree — including the tests you report as green.
 
