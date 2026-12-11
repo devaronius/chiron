@@ -11,6 +11,7 @@ nothing here depends on what the real `aiOS/schedules/` happens to contain.
 """
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import tempfile
@@ -137,7 +138,18 @@ class TestSchedulesSwitchedOff(unittest.TestCase):
         self.assertIn("'gone'", issues[0])
 
     def test_every_shipped_schedule_reads_the_switch(self):
-        shipped = sorted((pathlib.Path(__file__).resolve().parents[4] / 'schedules').glob('*.md'))
+        # In an installed vault the folder also holds the project's own schedules, which
+        # owe the switch nothing until `schedules.off` names one (the report's `[SCHED]`).
+        # The manifest says which files are chiron's; chiron's own tree has no manifest,
+        # and there every file in the folder is shipped.
+        aios = pathlib.Path(__file__).resolve().parents[4]
+        manifest = aios / '.chiron-install.json'
+        shipped = sorted(aios.glob('schedules/*.md'))
+        if manifest.is_file():
+            files = json.loads(manifest.read_text(encoding='utf-8'))['files']
+            managed = {rec.get('installedAs', rel) for rel, rec in files.items()
+                       if rec.get('cls') == 'managed'}
+            shipped = [p for p in shipped if f'aiOS/schedules/{p.name}' in managed]
         self.assertTrue(shipped, 'no schedules found — the path is wrong')
         for path in shipped:
             with self.subTest(schedule=path.name):

@@ -179,6 +179,12 @@ done
 out=$( cd "$T" && bash aiOS/tools/run-tests.sh 2>&1 )
 grep -qE "^all [0-9]+ suites pass" <<<"$out" && ok "every shipped suite passes where installed" \
                                       || { bad "every shipped suite passes where installed"; printf '%s\n' "$out" | tail -12; }
+# A project writes schedules of its own, and they owe chiron's off switch nothing (#107).
+printf -- '---\nname: nightly-own\nrequires: []\n---\n\nThe project wrote this one.\n' > "$T/aiOS/schedules/nightly-own.md"
+out=$( cd "$T" && bash aiOS/tools/run-tests.sh 2>&1 )
+grep -qE "^all [0-9]+ suites pass" <<<"$out" && ok "the suites pass beside a schedule the project wrote" \
+                                      || { bad "the suites pass beside a schedule the project wrote"; printf '%s\n' "$out" | tail -12; }
+rm "$T/aiOS/schedules/nightly-own.md"
 
 # ── 2. idempotence ────────────────────────────────────────────
 head1 "2. idempotence — apply twice writes nothing"

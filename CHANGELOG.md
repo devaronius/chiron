@@ -7,6 +7,15 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Fixed
+
+- **The schedule-switch test no longer fails on a project's own schedules** (#107). 4.6.0's
+  `test_every_shipped_schedule_reads_the_switch` read every file in `aiOS/schedules/`, so an
+  installed vault with schedules of its own failed `aiOS/tools/run-tests.sh`. In an installed
+  vault it now reads the manifest and holds only chiron's files to the guard line.
+
 ## [4.6.0] — 2026-12-11
 
 ### Added
