@@ -615,7 +615,10 @@ class TestNotesHoldingOpenItems(unittest.TestCase):
     def test_a_committed_note_with_an_open_item_is_refused(self):
         for line in (self.ITEM,
                      '- [x] Decided [status:: done] [completed:: 2026-01-01]',
-                     '> - [ ] Quoted in a callout [status:: blocked]'):
+                     '> - [ ] Quoted in a callout [status:: blocked]',
+                     '+ [ ] Another bullet [status:: open]',
+                     '1. [/] Numbered, half done [status:: open]',
+                     'A plain line the ledger counts [status:: open]'):
             with self.subTest(line=line):
                 self.assertIn('holds open items',
                               scope.refuse_write(self.note('effort.md', line, tracked=True)))
@@ -656,6 +659,23 @@ class TestNotesHoldingOpenItems(unittest.TestCase):
         self.assertIn('holds open items', scope.refuse_write(str(shouted)))
         folder = self.works.with_name('RESEARCH') / 'effort.md'
         self.assertIn('holds open items', scope.refuse_write(str(folder)))
+
+    def test_a_name_the_filesystem_folds_is_the_same_note(self):
+        # Git folds ASCII only; APFS folds and normalises Unicode. Identity sees both.
+        for tracked, other in (('café.md', 'CAFÉ.md'), ('straße.md', 'STRASSE.md'),
+                               ('élan.md', 'e\u0301lan.md')):
+            held = pathlib.Path(self.note(tracked, self.ITEM, tracked=True))
+            spelled = held.with_name(other)
+            with self.subTest(tracked=tracked, other=other):
+                if not spelled.exists():
+                    self.skipTest(f'this filesystem keeps {other} apart from {tracked}')
+                self.assertIn('holds open items', scope.refuse_write(str(spelled)))
+
+    def test_a_second_name_for_a_tracked_file_is_the_same_note(self):
+        held = pathlib.Path(self.note('effort.md', self.ITEM, tracked=True))
+        linked = held.with_name('other-name.md')
+        scope.os.link(held, linked)
+        self.assertIn('holds open items', scope.refuse_write(str(linked)))
 
     def test_a_name_with_glob_characters_is_taken_literally(self):
         self.note('a.md', self.ITEM, tracked=True)
@@ -700,7 +720,10 @@ class TestSessionScratchpad(unittest.TestCase):
     def test_another_sessions_or_a_folder_of_that_name_is_refused(self):
         for path in ('/private/tmp/claude-501/proj/other/scratchpad/a.md',
                      '/Users/x/other/scratchpad/a.md',
-                     '/private/tmp/abc/scratchpad/a.md'):
+                     '/private/tmp/abc/scratchpad/a.md',
+                     '/private/tmp/claude-501/proj/other/abc/scratchpad/a.md',
+                     '/private/tmp/claude-501/proj/other/Scratchpad/abc/scratchpad/a.md',
+                     '/private/tmp/claude-501/abc/scratchpad/a.md'):
             with self.subTest(path=path):
                 self.assertEqual(self.verdict(path, 'abc'), 2)
 

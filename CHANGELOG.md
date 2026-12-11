@@ -19,12 +19,11 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **The researcher could rewrite a note that holds open items** (#109). The runbook said it
   must not; only the `protectedPaths` prefix list stood behind it, and a prefix cannot name
   such a note in the researcher's own folder. A vault note that git tracks and that holds an
-  open item is refused; the researcher's own draft, untracked until it is published, stays
+  open item is refused, under any name that opens the same file; the researcher's own draft, untracked until it is published, stays
   writable with its **Open** section.
 - **The researcher's scratchpad is the session's** (#109). With a `session_id` in the
-  payload only a `scratchpad` folder under Claude Code's temp root whose parent is named
-  for the session counts, as in the inspector hook; without one, any `scratchpad` segment
-  outside the repo still does.
+  payload only `<temp root>/<project>/<session_id>/scratchpad` counts; without one, any
+  `scratchpad` segment outside the repo still does.
 - **`test_a_configured_script_is_allowed` no longer fails where `research.py` is
   configured** (#109), which is what the researcher runbook prescribes.
 

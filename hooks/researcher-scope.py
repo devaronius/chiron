@@ -818,10 +818,11 @@ def is_protected(rel: pathlib.Path) -> bool:
 
 # Claude Code's temp root. The session's scratchpad is `<root>/<project>/<session_id>/
 # scratchpad`; a folder of that name anywhere else is another session's, or just a folder.
+# Stricter than `inspector-scope.py`, which takes the folder at any depth under the root.
 TEMP_ROOT = re.compile(r'^/(?:private/)?tmp/claude-\d+/')
 #: The PreToolUse payload's `session_id`, set by `main` for one decision. Empty when the
 #: harness gave none — then any `scratchpad` segment outside the repo is taken, which is
-#: all the hook can know. The same rule as `inspector-scope.py`.
+#: all the hook can know.
 SESSION_ID = ''
 
 
@@ -831,12 +832,15 @@ def _scratchpad_spelling(path: pathlib.PurePath) -> bool:
         return False
     if not SESSION_ID:
         return True
-    index = parts.index('scratchpad')
-    return bool(TEMP_ROOT.match(str(path))) and index > 0 and parts[index - 1] == SESSION_ID
+    # Exactly `<root>/<project>/<session_id>/scratchpad/…`: a folder named for this
+    # session inside another session's is not this session's.
+    root = TEMP_ROOT.match(str(path))
+    return bool(root) and str(path)[root.end():].split('/')[1:3] == [SESSION_ID, 'scratchpad']
 
 
-# A task line carrying a `status::` field: an open item, done or not.
-ITEM_LINE = re.compile(r'^\s*(?:>\s*)*[-*]\s*\[[ xX]\].*\[status::', re.M)
+# What the ledger counts as an open item, done or not: a line carrying a `status::`
+# field, whatever its bullet or checkbox.
+ITEM_MARK = '[status::'
 
 
 def holds_items(target: pathlib.Path) -> bool:
@@ -849,7 +853,7 @@ def holds_items(target: pathlib.Path) -> bool:
     another session drives is tracked. A note that does not exist yet holds nothing.
     """
     try:
-        if not ITEM_LINE.search(target.read_text(errors='replace')):
+        if ITEM_MARK not in target.read_text(errors='replace'):
             return False
     except OSError:
         return False
@@ -857,23 +861,34 @@ def holds_items(target: pathlib.Path) -> bool:
 
 
 def _tracked(target: pathlib.Path) -> bool:
-    """Whether git tracks [target]. Anything but a clean "no" counts as yes: a hook that
-    cannot ask must refuse, not guess."""
-    # `icase`: on a case-insensitive filesystem `EFFORT.md` is the tracked `effort.md`, and
-    # git would answer "no" for the spelling the agent chose. On a case-sensitive one this
-    # refuses a twin that differs only in case, which is the safe side. `literal`: a `*` or
-    # `[` in the name is the name. The environment's `GIT_*` are dropped, so an inherited
-    # `GIT_INDEX_FILE` cannot answer for another index.
+    """Whether git tracks the file [target] names. Anything but a clean "no" counts as
+    yes: a hook that cannot ask must refuse, not guess.
+
+    Compared by identity, not spelling. On a case-insensitive filesystem `EFFORT.md`,
+    `CAFÉ.md` and `strasse.md` open the tracked `effort.md`, `café.md` and `straße.md`,
+    and no pathspec folds names the way every filesystem does; a hard link is a second
+    name too. So git lists what it tracks under the vault and the hook looks for the
+    target's own file among them. The environment's `GIT_*` are dropped, so an inherited
+    `GIT_INDEX_FILE` cannot answer for another index.
+    """
     env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
     try:
-        asked = subprocess.run(
-            ['git', '-C', str(REPO_ROOT), 'ls-files', '--error-unmatch', '--',
-             f':(icase,literal){target}'],
+        mine = target.stat()
+        listed = subprocess.run(
+            ['git', '-C', str(REPO_ROOT), 'ls-files', '-z', '--', VAULT.rstrip('/') or '.'],
             capture_output=True, timeout=10, check=False, env=env)
     except (OSError, subprocess.SubprocessError):
         return True
-    # 1 is git's "not in the index"; 128 (no repository, a path outside it) is no answer.
-    return asked.returncode != 1
+    if listed.returncode:
+        return True
+    for name in listed.stdout.split(b'\0'):
+        try:
+            theirs = os.stat(os.path.join(os.fsencode(REPO_ROOT), name))
+        except OSError:
+            continue                                # tracked, and gone from the checkout
+        if (theirs.st_dev, theirs.st_ino) == (mine.st_dev, mine.st_ino):
+            return True
+    return False
 
 
 def refuse_write(path: str) -> str | None:
