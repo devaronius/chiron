@@ -38,6 +38,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 from urllib.parse import unquote, urlsplit
 
@@ -839,17 +840,33 @@ ITEM_LINE = re.compile(r'^\s*(?:>\s*)*[-*]\s*\[[ xX]\].*\[status::', re.M)
 
 
 def holds_items(target: pathlib.Path) -> bool:
-    """Whether an existing note carries an open item.
+    """Whether [target] is a committed note that carries an open item.
 
     An item's id is the hash of its words, and `after::` edges point at it, so a
-    researcher that could rewrite the note could orphan them. Its own findings note has
-    no items, so it stays writable while it is drafted; a note that does not exist yet
-    holds nothing.
+    researcher that could rewrite the note could orphan them. Its own findings note
+    carries items too (the research template's **Open** section), so what tells the two
+    apart is git: the draft is untracked until `publish` commits it, and every note
+    another session drives is tracked. A note that does not exist yet holds nothing.
     """
     try:
-        return bool(ITEM_LINE.search(target.read_text(errors='replace')))
+        if not ITEM_LINE.search(target.read_text(errors='replace')):
+            return False
     except OSError:
         return False
+    return _tracked(target)
+
+
+def _tracked(target: pathlib.Path) -> bool:
+    """Whether git tracks [target]. Anything but a clean "no" counts as yes: a hook that
+    cannot ask must refuse, not guess."""
+    try:
+        asked = subprocess.run(
+            ['git', '-C', str(REPO_ROOT), 'ls-files', '--error-unmatch', '--', str(target)],
+            capture_output=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    # 1 is git's "not in the index"; 128 (no repository, a path outside it) is no answer.
+    return asked.returncode != 1
 
 
 def refuse_write(path: str) -> str | None:
@@ -878,7 +895,8 @@ def refuse_write(path: str) -> str | None:
                 '`agents.researcher.protectedPaths`). Write your findings in your own '
                 'note; handing them on is the dispatcher\'s step, not a write of yours.')
     if holds_items(target):
-        return (f'{rel} holds open items, so it belongs to the session driving it. An item '
+        return (f'{rel} is a committed note that holds open items, so it belongs to the '
+                'session driving it. An item '
                 'changes only through the publish script, which makes its edits itself; '
                 'write your findings in your own note.')
     return None

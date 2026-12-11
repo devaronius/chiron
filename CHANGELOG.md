@@ -13,14 +13,18 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 - **The inspector could write git config** (#109). `git config <key> <value> --get` writes,
   and the hook passed any `git config` with a read flag anywhere in it. Only the word right
-  after `config` decides now; `git config get` and `git config list` are read as reads.
+  after `config` that is no valueless modifier (`--global`, `--show-origin`, …) decides
+  now; `git config get` and `git config list` are read as reads. A read whose first word
+  is an option with a value (`--default x --get`, `--file f --list`) is refused.
 - **The researcher could rewrite a note that holds open items** (#109). The runbook said it
   must not; only the `protectedPaths` prefix list stood behind it, and a prefix cannot name
-  such a note in the researcher's own folder. An existing vault note with an open item is
-  refused.
+  such a note in the researcher's own folder. A vault note that git tracks and that holds an
+  open item is refused; the researcher's own draft, untracked until it is published, stays
+  writable with its **Open** section.
 - **The researcher's scratchpad is the session's** (#109). With a `session_id` in the
-  payload only `<temp root>/<project>/<session_id>/scratchpad` counts, as in the inspector
-  hook; without one, any `scratchpad` segment outside the repo still does.
+  payload only a `scratchpad` folder under Claude Code's temp root whose parent is named
+  for the session counts, as in the inspector hook; without one, any `scratchpad` segment
+  outside the repo still does.
 - **`test_a_configured_script_is_allowed` no longer fails where `research.py` is
   configured** (#109), which is what the researcher runbook prescribes.
 

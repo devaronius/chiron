@@ -15,6 +15,7 @@ import json
 import io
 import pathlib
 import re
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr
@@ -585,43 +586,75 @@ class TestProtectedPaths(unittest.TestCase):
 
 
 class TestNotesHoldingOpenItems(unittest.TestCase):
-    """An existing note with an open item belongs to the session driving it, wherever it
-    lies — the researcher's own folder included, so no prefix list can say it."""
+    """A committed note with an open item belongs to the session driving it, wherever it
+    lies — the researcher's own folder included, so no prefix list can say it. The
+    researcher's own draft holds items too (the template's Open section) and is untracked
+    until `publish`, which is what tells them apart."""
+
+    ITEM = '- [ ] Decide it [status:: open] [raised:: 2026-01-01]'
 
     def setUp(self):
         self._dir = tempfile.TemporaryDirectory()
         self.addCleanup(self._dir.cleanup)
-        root = pathlib.Path(self._dir.name).resolve()
-        self.works = root / VAULT / 'calendar' / 'research'
+        self.root = pathlib.Path(self._dir.name).resolve()
+        self.works = self.root / VAULT / 'calendar' / 'research'
         self.works.mkdir(parents=True)
-        for attr, value in (('REPO_ROOT', root), ('PROTECTED', ())):
+        subprocess.run(['git', 'init', '-q', str(self.root)], check=True)
+        for attr, value in (('REPO_ROOT', self.root), ('PROTECTED', ())):
             patch = mock.patch.object(scope, attr, value)
             patch.start()
             self.addCleanup(patch.stop)
 
-    def note(self, name: str) -> str:
+    def note(self, name: str, line: str = '', tracked: bool = False) -> str:
         target = self.works / name
-        target.write_text('---\ntags: []\n---\n\n# n\n')
-        return str(target)
-
-    def holding(self, line: str) -> str:
-        target = self.works / 'effort.md'
         target.write_text(f'---\ntags: []\n---\n\n# n\n\n{line}\n')
+        if tracked:
+            subprocess.run(['git', '-C', str(self.root), 'add', str(target)], check=True)
         return str(target)
 
-    def test_a_note_with_an_open_item_is_refused(self):
-        for line in ('- [ ] Decide it [status:: open]',
+    def test_a_committed_note_with_an_open_item_is_refused(self):
+        for line in (self.ITEM,
                      '- [x] Decided [status:: done] [completed:: 2026-01-01]',
                      '> - [ ] Quoted in a callout [status:: blocked]'):
             with self.subTest(line=line):
-                self.assertIn('holds open items', scope.refuse_write(self.holding(line)))
+                self.assertIn('holds open items',
+                              scope.refuse_write(self.note('effort.md', line, tracked=True)))
+
+    def test_the_researchers_own_draft_stays_writable_with_its_open_section(self):
+        self.assertIsNone(scope.refuse_write(self.note('draft.md', self.ITEM)))
 
     def test_a_plain_checkbox_is_not_an_open_item(self):
-        self.assertIsNone(scope.refuse_write(self.holding('- [ ] buy milk')))
+        self.assertIsNone(scope.refuse_write(self.note('effort.md', '- [ ] buy milk', tracked=True)))
 
-    def test_a_note_without_items_and_a_new_note_stay_writable(self):
-        self.assertIsNone(scope.refuse_write(self.note('finding.md')))
+    def test_a_committed_note_without_items_and_a_new_note_stay_writable(self):
+        self.assertIsNone(scope.refuse_write(self.note('finding.md', tracked=True)))
         self.assertIsNone(scope.refuse_write(str(self.works / 'not-written-yet.md')))
+
+    def test_every_write_route_gets_the_rule(self):
+        held = self.note('effort.md', self.ITEM, tracked=True)
+        for tool in ('Write', 'Edit'):
+            payload = json.dumps({'agent_type': 'researcher', 'tool_name': tool,
+                                  'tool_input': {'file_path': held}})
+            with self.subTest(tool=tool), \
+                    mock.patch.object(scope.sys, 'stdin', io.StringIO(payload)), \
+                    redirect_stderr(io.StringIO()):
+                self.assertEqual(scope.main(), 2)
+        for command in (f'ls > {held}', f'ls >> {held}',
+                        f'curl https://example.com/ -o {held}'):
+            with self.subTest(command=command):
+                self.assertIsNotNone(scope.refuse_bash(command, self.root))
+
+    def test_where_git_cannot_answer_the_note_is_refused(self):
+        held = self.note('effort.md', self.ITEM)
+        with mock.patch.object(scope.subprocess, 'run', side_effect=OSError('no git')):
+            self.assertIn('holds open items', scope.refuse_write(held))
+        with tempfile.TemporaryDirectory() as raw:           # no repository at all
+            root = pathlib.Path(raw).resolve()
+            note = root / VAULT / 'n.md'
+            note.parent.mkdir(parents=True)
+            note.write_text(self.ITEM + '\n')
+            with mock.patch.object(scope, 'REPO_ROOT', root):
+                self.assertIn('holds open items', scope.refuse_write(str(note)))
 
 
 class TestSessionScratchpad(unittest.TestCase):
@@ -649,6 +682,11 @@ class TestSessionScratchpad(unittest.TestCase):
 
     def test_without_a_session_id_any_scratchpad_segment_counts(self):
         self.assertEqual(self.verdict('/Users/x/other/scratchpad/a.md', None), 0)
+
+    def test_a_redirect_gets_the_session_rule(self):
+        with mock.patch.object(scope, 'SESSION_ID', 'abc'):
+            self.assertIsNone(scope.refuse_bash('ls > /tmp/claude-501/proj/abc/scratchpad/a.txt'))
+            self.assertIsNotNone(scope.refuse_bash('ls > /tmp/claude-501/proj/other/scratchpad/a.txt'))
 
     def test_the_session_does_not_outlive_its_decision(self):
         self.verdict('/tmp/claude-501/proj/abc/scratchpad/a.md', 'abc')

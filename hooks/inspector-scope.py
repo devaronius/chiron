@@ -202,6 +202,11 @@ GIT_GLOBAL_FLAGS = {'--no-pager', '-P', '--version', '--help'}
 # `core.fsmonitor` is run by the very next `git status`.
 GIT_CONFIG_READ = {'--get', '--get-all', '--get-regexp', '--list', '-l'}
 GIT_CONFIG_READ_VERBS = {'get', 'list'}          # the subcommand syntax of newer git
+# Options that take no value and only say where to read or how to print. They may come
+# before the read word; one that takes a value (`--file f`, `--default x`) may not, since
+# the hook would have to know which word is its value.
+GIT_CONFIG_MODIFIERS = {'--global', '--local', '--system', '--worktree', '--show-origin',
+                        '--show-scope', '--name-only', '--null', '-z'}
 # The options fetch, ls-remote and remote show may be given, spelled in full. git also
 # takes a shortened long option (`--refm`) and a cluster of short ones (`-qo`), and either
 # can turn the word the hook reads as the remote into an option's value, leaving git a
@@ -787,11 +792,14 @@ def refuse_git(words: list[str], cwd: pathlib.Path) -> str | None:
                         'else is the author\'s or another agent\'s, and `--force` deletes it '
                         'with whatever is uncommitted in it.')
         return None
-    # Only the word right after `config` decides: git takes a later `--get` or `list` as a
-    # value or a file name and writes anyway (`git config core.fsmonitor x --get` writes).
+    # Only the first word after `config` that is no modifier decides: git takes a later
+    # `--get` or `list` as a value or a file name and writes anyway
+    # (`git config core.fsmonitor x --get` writes).
     after = words[words.index('config') + 1:] if sub == 'config' else []
-    if sub == 'config' and (after[0] if after else '') not in GIT_CONFIG_READ | GIT_CONFIG_READ_VERBS:
-        return ('Read config with `git config --get <key>` or `--list`; writing it is '
+    first = next((word for word in after if word not in GIT_CONFIG_MODIFIERS), '')
+    if sub == 'config' and first not in GIT_CONFIG_READ | GIT_CONFIG_READ_VERBS:
+        return ('Read config with `git config --get <key>` or `--list`, the read word '
+                'first (after `--global`, `--show-origin` and the like); writing it is '
                 'refused, since a written `core.fsmonitor` runs on the next `git status`.')
     if sub == 'fetch' and any(':' in w or w.startswith('+') for w in subs[1:]):
         return ('git fetch takes a remote and branch names, no refspec — `+src:dst` '
