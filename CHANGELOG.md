@@ -24,6 +24,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **The researcher's scratchpad is the session's** (#109). With a `session_id` in the
   payload only `<temp root>/<project>/<session_id>/scratchpad` counts; without one, any
   `scratchpad` segment outside the repo still does.
+- **The researcher's named scripts take a value that spans lines** (#111). Every newline
+  was refused, quoted or not, so a publish with a multi-line description failed. A newline
+  inside `'…'` is now read as the shell reads it, and only an argument of a configured
+  script may hold one; for every other command, and in the inspector hook, it stays
+  refused. A backslash before a newline is refused everywhere outside `'…'`. The
+  researcher runbook's one-command note says so.
 - **`test_a_configured_script_is_allowed` no longer fails where `research.py` is
   configured** (#109), which is what the researcher runbook prescribes.
 

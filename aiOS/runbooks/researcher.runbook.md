@@ -3,7 +3,7 @@ up: []
 tags: ["runbook", "agent", "researcher"]
 related: ["[[research.template]]", "[[vault-map]]", "[[skill-map]]"]
 created: 2026-10-08
-updated: 2026-12-08
+updated: 2026-12-11
 sources: []
 aliases: ["Researcher Runbook", "researcher"]
 ---
@@ -68,7 +68,7 @@ These bind every run. If a step below seems to require breaking one, stop and re
 >
 > The practical consequence: **`python3` may only launch the scripts named in `agents.researcher.scripts`, plus `research-capture.py`** — this repository's own copies, no `-c`, no heredocs, no modules. Compute with `jq`, `wc`, `shasum`, `sort`, `uniq`. A probe with `curl` reaches only the hosts in `agents.researcher.curlHosts`, and is refused outright when none is configured. If something you genuinely need is refused, **stop and report it**; do not route around it.
 >
-> **One plain command per call.** The hook reads a command as the shell will and accepts plain words joined by `&&` or `|`: no `;`, `||`, a lone `&`, newlines, `$…` or backticks (inside double quotes too), unquoted globs, brackets or braces, and no leading `NAME=value`. Quote a pattern that carries `*` or `[`, and a URL that carries `?` or `&`. A `>` redirect, and the file `curl -o` or `-D` writes, must land in your note or a scratchpad. `find`, `sort`, `uniq`, `grep` and `rg` take only options that read, and `gzip` only writes to stdout (`gzip -c <file> | wc -c`).
+> **One plain command per call.** The hook reads a command as the shell will and accepts plain words joined by `&&` or `|`: no `;`, `||`, a lone `&`, newlines (a value passed to a named script may span lines inside `'…'`), `$…` or backticks (inside double quotes too), unquoted globs, brackets or braces, and no leading `NAME=value`. Quote a pattern that carries `*` or `[`, and a URL that carries `?` or `&`. A `>` redirect, and the file `curl -o` or `-D` writes, must land in your note or a scratchpad. `find`, `sort`, `uniq`, `grep` and `rg` take only options that read, and `gzip` only writes to stdout (`gzip -c <file> | wc -c`).
 >
 > On a harness with no such mechanism, these two rules are back to being promises — worth knowing before you delegate to one.
 5. **Quotes and paths, never précis.** The session that reads your note cannot come back to you for detail. Every claim carries the file path and line, the quoted response body, the actual header — not your summary of it. A brief that says "the endpoint returns compressed content" is worthless; one that says `content-encoding: gzip` on `GET /v1/all-by-language/2`, 47 KB → 9 KB, is the finding.
