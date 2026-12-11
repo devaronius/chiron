@@ -639,10 +639,34 @@ class TestNotesHoldingOpenItems(unittest.TestCase):
                     mock.patch.object(scope.sys, 'stdin', io.StringIO(payload)), \
                     redirect_stderr(io.StringIO()):
                 self.assertEqual(scope.main(), 2)
-        for command in (f'ls > {held}', f'ls >> {held}',
-                        f'curl https://example.com/ -o {held}'):
+        for command in (f'ls > {held}', f'ls >> {held}'):
             with self.subTest(command=command):
-                self.assertIsNotNone(scope.refuse_bash(command, self.root))
+                self.assertIn('holds open items', scope.refuse_bash(command, self.root))
+        with mock.patch.object(scope, 'CURL_HOSTS', ('https://example.com/',)):
+            for flag in ('-o', '-D'):
+                with self.subTest(curl=flag):
+                    self.assertIn('holds open items', scope.refuse_bash(
+                        f'curl https://example.com/ {flag} {held}', self.root))
+
+    def test_another_spelling_of_the_same_file_is_the_same_note(self):
+        held = pathlib.Path(self.note('effort.md', self.ITEM, tracked=True))
+        shouted = held.with_name('EFFORT.md')
+        if not shouted.exists():
+            self.skipTest('case-sensitive filesystem: EFFORT.md is another file')
+        self.assertIn('holds open items', scope.refuse_write(str(shouted)))
+        folder = self.works.with_name('RESEARCH') / 'effort.md'
+        self.assertIn('holds open items', scope.refuse_write(str(folder)))
+
+    def test_a_name_with_glob_characters_is_taken_literally(self):
+        self.note('a.md', self.ITEM, tracked=True)
+        self.assertIsNone(scope.refuse_write(self.note('[a]*.md', self.ITEM)))
+        self.assertIn('holds open items',
+                      scope.refuse_write(self.note('[b]*.md', self.ITEM, tracked=True)))
+
+    def test_an_inherited_index_cannot_answer_for_the_repository(self):
+        held = self.note('effort.md', self.ITEM, tracked=True)
+        with mock.patch.dict(scope.os.environ, {'GIT_INDEX_FILE': str(self.root / 'empty-index')}):
+            self.assertIn('holds open items', scope.refuse_write(held))
 
     def test_where_git_cannot_answer_the_note_is_refused(self):
         held = self.note('effort.md', self.ITEM)

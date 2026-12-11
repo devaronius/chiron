@@ -14,7 +14,7 @@ Two rules:
           only read. Arbitrary interpreters are refused, because `python3 -c "import
           subprocess..."` reopens everything the list closes.
   Write — paths under the vault or the session's scratchpad only, and never a protected
-          note or an existing note that holds open items. A `>`
+          note or a committed note that holds open items. A `>`
           redirect, and a file `curl -o` or `-D` writes, get the same rule.
           `publish` refuses to *commit* the same set; this stops it being written at all.
 
@@ -859,10 +859,17 @@ def holds_items(target: pathlib.Path) -> bool:
 def _tracked(target: pathlib.Path) -> bool:
     """Whether git tracks [target]. Anything but a clean "no" counts as yes: a hook that
     cannot ask must refuse, not guess."""
+    # `icase`: on a case-insensitive filesystem `EFFORT.md` is the tracked `effort.md`, and
+    # git would answer "no" for the spelling the agent chose. On a case-sensitive one this
+    # refuses a twin that differs only in case, which is the safe side. `literal`: a `*` or
+    # `[` in the name is the name. The environment's `GIT_*` are dropped, so an inherited
+    # `GIT_INDEX_FILE` cannot answer for another index.
+    env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
     try:
         asked = subprocess.run(
-            ['git', '-C', str(REPO_ROOT), 'ls-files', '--error-unmatch', '--', str(target)],
-            capture_output=True, timeout=10, check=False)
+            ['git', '-C', str(REPO_ROOT), 'ls-files', '--error-unmatch', '--',
+             f':(icase,literal){target}'],
+            capture_output=True, timeout=10, check=False, env=env)
     except (OSError, subprocess.SubprocessError):
         return True
     # 1 is git's "not in the index"; 128 (no repository, a path outside it) is no answer.
