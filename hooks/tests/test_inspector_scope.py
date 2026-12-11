@@ -105,6 +105,25 @@ class TestReviewingWithoutChanging(ScopeCase):
     def test_git_config_may_be_read_but_not_written(self):
         self.assertAllowed('git config --get remote.origin.url')
         self.assertAllowed('git config --list')
+        self.assertAllowed('git config get remote.origin.url')
+        self.assertAllowed('git config list')
+        self.assertRefused('git config core.editor get')
+        # A modifier that takes no value may come before the read word.
+        for command in ('git config --global --get user.name', 'git config --local --list',
+                        'git config --show-origin --list', 'git config -z --list',
+                        'git config --show-origin --name-only list'):
+            self.assertAllowed(command)
+        for command in ('git config --global core.fsmonitor /tmp/x',
+                        'git config --show-origin core.fsmonitor /tmp/x --get',
+                        'git config --default x --get user.name',
+                        'git config --file list core.fsmonitor /tmp/x'):
+            self.assertRefused(command)
+        # Git writes in each of these: only the word right after `config` decides.
+        for command in ('git config core.fsmonitor /tmp/x --get',
+                        'git config core.fsmonitor /tmp/x --list',
+                        'git config --comment list core.fsmonitor /tmp/x',
+                        'git config -f list core.fsmonitor /tmp/x'):
+            self.assertRefused(command)
         self.assertRefused('git config core.fsmonitor /tmp/x')
         self.assertRefused('git config --global diff.external /tmp/x')
 
