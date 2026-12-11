@@ -7,6 +7,20 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Changed
+
+- **The inspector runbook settles how a recorded red is run, and how a revert is restored**
+  (#117). Running a red at its commit takes a second worktree, which Step 5 told the
+  reviewer not to make; the runbook now names it as an exception, removed straight
+  after, and says a revert at head that fails on its assertion discharges the same
+  claim; non-negotiable 4 says the same in the runbook and in the inspector's agent seed.
+  A reverted file is restored with `git cat-file --filters HEAD:<path> > <path>`, which
+  writes it as a checkout would, where the runbook used to say to retype it. Tests hold the
+  hook to that, and run the command on a file with converted line endings: the restore is
+  allowed in a worktree under the scratchpad and refused in the repository.
+
 ## [4.7.0] — 2026-12-11
 
 ### Added
