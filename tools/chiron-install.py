@@ -1171,7 +1171,12 @@ def build_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
         recorded = (files.get(dest_rel) or files.get(item.dest)
                     or files.get(key_of(item.dest)) or {})
         if recorded.get("installedAs"):
-            dest_rel = recorded["installedAs"]
+            # ...unless the consumer has since moved it to where this run would put it:
+            # nothing at the recorded name and the file at the other. Judged by the disk,
+            # as a move is, so a rename back to chiron's own name needs no flag.
+            was = recorded["installedAs"]
+            if (target / was).exists() or not (target / dest_rel).is_file():
+                dest_rel = was
 
         dest = target / dest_rel
         if not dest.exists():
@@ -1741,6 +1746,9 @@ def apply_plan(target: Path, vault_prefix: str, tokens: dict, briefing: str,
     # history, where an edit matches nothing and stays a CONFLICT.
     for item in payload(vault_prefix, seed_dests, modules_of(tokens)):
         rec = files.get(item.dest)
+        if (rec and rec.get("installedAs") and not (target / rec["installedAs"]).exists()
+                and (target / item.dest).is_file()):
+            del rec["installedAs"]          # moved back to the name chiron ships
         d = target / (rec.get("installedAs") if rec and rec.get("installedAs") else item.dest)
         if rec is not None:
             # Where the file came from is chiron's fact, not the consumer's, so refresh it
@@ -2259,11 +2267,13 @@ def main() -> int:
     actions, migrations = build_plan(target, vault_prefix, tokens, briefing,
                                      manifest, hashes, mapping)
 
-    # On verify a missing file the manifest recorded is the user's deletion, and stays a
-    # report. One it never recorded is new upstream and is added: verify still writes
-    # UPDATEs, and a checkout between releases can ship an updated file that needs a new
-    # one, as the aios shims need aiOS/tools/aios/. Withholding only the ADD broke them.
-    if mode == "verify":
+    # A missing file the manifest recorded is the user's deletion, and stays a report:
+    # on verify, and across an upgrade too, or a file a project declined comes back with
+    # every release. One it never recorded is new upstream and is added: verify still
+    # writes UPDATEs, and a checkout between releases can ship an updated file that needs
+    # a new one, as the aios shims need aiOS/tools/aios/. Withholding only the ADD broke
+    # them. To take a deleted file again, remove its record from the manifest.
+    if mode in ("verify", "upgrade"):
         files = manifest.get("files", {})
         recorded = set(files) | {r["installedAs"] for r in files.values() if r.get("installedAs")}
         actions = [a if a["action"] != "add" or a["dest"] not in recorded else

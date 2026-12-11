@@ -18,6 +18,17 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   prompt opens by reading it. `vault-report` reports `[SCHED]` for a listed name with no
   schedule file, and for a listed schedule whose prompt never reads the switch.
 
+### Fixed
+
+- **A file installed under a mapped name can move back to the name chiron ships** (#98).
+  The manifest's `installedAs` won over everything, so after such a rename the plan kept
+  adding the file under the old name and no flag changed it. Nothing at the recorded name
+  and the file at the other now reads as a move, and the record follows.
+- **An upgrade no longer re-adds a shipped file the project deleted** (#99). A recorded
+  file that is missing was left out on verify and written back on an upgrade, so a declined
+  file returned with every release. It is reported as a CONFLICT in both; removing its
+  record from the manifest takes it again.
+
 ## [4.5.0] — 2026-12-11
 
 ### Added
