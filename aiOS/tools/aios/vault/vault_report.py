@@ -370,7 +370,24 @@ def check_schedule_capabilities(vault: Vault) -> list[str]:
                 issues.append(f"[SCHED] {rel}: unknown capability '{cap}'")
             elif not re.search(rf"^## Without {re.escape(cap)}\s*$", body, re.M):
                 issues.append(f"[SCHED] {rel}: requires '{cap}' but has no `## Without {cap}` section")
+
+    # `schedules.off` switches a schedule off without editing its file. A name with no
+    # file, or a file that never reads the switch, is a routine that runs anyway.
+    for name in (vault.config.get("schedules") or {}).get("off") or []:
+        md = SCHEDULES_DIR / f"{name}.md"
+        if not md.is_file():
+            issues.append(f"[SCHED] schedules.off names '{name}' but no "
+                          f"{md.relative_to(vault.repo_root).as_posix()} exists")
+        elif not reads_the_off_switch(md.read_text(encoding="utf-8"), name):
+            issues.append(f"[SCHED] {md.relative_to(vault.repo_root).as_posix()}: switched off in "
+                          f"`schedules.off`, but its prompt never reads `schedules.off` — it runs anyway")
     return issues
+
+
+def reads_the_off_switch(text: str, name: str) -> bool:
+    """Whether a schedule's prompt stops when `schedules.off` lists it by name."""
+    _, body = parse_frontmatter(text)
+    return any("`schedules.off`" in line and f"`{name}`" in line for line in body.splitlines())
 
 
 def render_invariants(vault: Vault) -> tuple[list[str], int]:

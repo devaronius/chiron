@@ -58,7 +58,22 @@ either sets the job's working directory to its checkout or exports
 - <What to do when a source is unavailable: report it, never silently skip. A quiet
   omission reads as "nothing was wrong".>
 
+## Switching a schedule off
+
+A schedule chiron ships is switched off in `aiOS/aios.config.toml`, never by editing its
+file, which an upgrade owns: add its name to `schedules.off`. Every prompt opens with the
+line that reads it, and a schedule of your own carries the same line:
+
+```markdown
+**Stop first when this schedule is switched off:** if `schedules.off` in `aiOS/aios.config.toml` lists `<schedule-slug>`, report "<schedule-slug> is off in aiOS/aios.config.toml" and stop before any step.
+```
+
+`vault-report` reports `[SCHED]` for a name with no schedule file, and for a schedule that
+is listed but never reads the switch. Also disable the job in the scheduler that fires it.
+
 ## Retiring a schedule
+
+For a schedule of your own that will not come back:
 
 Set `enabled: false`, add `superseded_by: <other-schedule>`, and leave the file as
 history with a note saying when and why:

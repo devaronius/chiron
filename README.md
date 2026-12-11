@@ -320,6 +320,7 @@ And the vault tools':
 | `assignees.self`, `assignees.people` | your handle, and git email → handle for a team: who an open item's lane is | `""`, `{}` |
 | `calendar.cadence` | calendar notes expected every working day; `[]` makes day notes scratch and turns on `[DAY-CITE]` | `["days", "briefings"]` |
 | `calendar.absences` | declared days off, skipped by the cadence checks | `[]` |
+| `schedules.off` | shipped schedules switched off, by name; each schedule's prompt reads it first | `[]` |
 | `code.*` | the repo's layout for coverage-gap (`packageDir`, `appDir`, `featureDir`, `sourceExt`, `testSuffix`, `apiClassMarker`, `apiClassExclude`, `packagePattern`) and `testCommand` for verify-claims | unset: each check off |
 | `pathRoots` | folders whose bare paths in an open item count as deliverables | `[]` |
 | `clientOnlyMarkers` | phrases marking an API field client-side only, for contradiction-check | `[]` |
