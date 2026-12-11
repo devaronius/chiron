@@ -187,6 +187,11 @@ EXPANSION_CHARS = set('{}*?[')
 #: expands `ê=~/x` (QA of #40) — and a refusal too many is the safe side.
 ASSIGNMENT_NAME = re.compile(r'(?:[A-Za-z_]|[^\x00-\x7f])(?:[A-Za-z0-9_]|[^\x00-\x7f])*\+?')
 
+#: The heads whose arguments may hold a quoted newline (`commands_joins_and_writes`).
+#: Each hook names its own: a multi-line value is safe only where the hook knows the
+#: program takes it as one value.
+MULTILINE_HEADS = ('python', 'python3')
+
 
 class _Reject(Exception):
     pass
@@ -216,11 +221,13 @@ def _lex(command: str) -> list[tuple[str, str]]:
     `a="x":~/x`, `a+=~/x`: bash expands them), and a word whose first character, empty
     quotes aside, is an unquoted `=` (zsh's `=git`, `''=git`, is git's own path).
     """
-    # Anywhere, quoted or not: a backslash before a newline is a line continuation the
-    # shell deletes (`--upload-pa\\<newline>ck=` runs as `--upload-pack=`), and a
-    # newline inside quotes is a word the shell keeps whole. One command per call.
-    if '\n' in command or '\r' in command:
-        raise _Reject('one command per call — no newlines, quoted or escaped')
+    # A newline is read only inside '…', where the shell keeps every character as it is.
+    # Anywhere else it ends a command, or a backslash before it is a line continuation
+    # the shell deletes (`--upload-pa\\<newline>ck=` runs as `--upload-pack=`), inside
+    # "…" too. One command per call; `commands_joins_and_writes` says which command may
+    # carry a quoted one.
+    if '\r' in command:
+        raise _Reject('one command per call — no carriage returns, quoted or escaped')
     tokens: list[tuple[str, str]] = []
     word, plain_digits, started, quote = '', True, False, None
     # The word began with an unquoted `~`; where its first quoted or escaped character
@@ -246,6 +253,8 @@ def _lex(command: str) -> list[tuple[str, str]]:
 
     while i < n:
         char = command[i]
+        if char == '\n' and quote != "'":
+            raise _Reject("one command per call — a newline only inside '…'")
         if quote == "'":
             if char == "'":
                 quote = None
@@ -382,7 +391,8 @@ def commands_joins_and_writes(command: str):
 
     **Strict on purpose.** Plain words joined by `&&` or `|`, with only the
     redirections `[n]>&m`, `[n]>/dev/null`, `&>/dev/null` and a write to a named file
-    (`>`, `>>`, `>|`, `&>`), which `refuse_bash` gives the Write rule. No newlines, no
+    (`>`, `>>`, `>|`, `&>`), which `refuse_bash` gives the Write rule. No newlines outside
+    '…', no
     comments, no `;`, `||`, lone `&`, subshells, heredocs or input redirections, no
     unquoted `$`, backtick, brace or glob, no leading `NAME=value`.
     """
@@ -416,6 +426,14 @@ def commands_joins_and_writes(command: str):
         i += 1
     if any(not words for words in out):
         return None, 'an operator with no command on one side', [], []
+    for words, targets in zip(out, writes):
+        # A quoted newline is one word to the shell and several lines to the program that
+        # gets it: a second `sed` command, a second pattern, a header of its own. Only an
+        # argument of a head in MULTILINE_HEADS may hold one, never its first two words.
+        if any('\n' in word for word in (*words[:2], *targets)) or (
+                words[0] not in MULTILINE_HEADS and any('\n' in word for word in words)):
+            return None, ('a newline inside quotes — only an argument of a named script '
+                          'may span lines'), [], []
     for words in out:
         if ENV_ASSIGN.match(words[0]):
             return None, (f'`{words[0]}` — a leading NAME=value can turn a read into a '

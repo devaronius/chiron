@@ -671,7 +671,7 @@ class TestRoundTwoOfReview(ScopeCase):
         for command in ("git ls-remote --upload-pa\\\nck='touch x' .",
                         'git fetch origin "--ref\\\nmap=+refs/heads/x:refs/heads/main" x',
                         'git -C /tmp/claude/scratch\\\npad/x status',
-                        "echo 'a\nb'"):
+                        "echo 'a\nb'", 'echo "a\nb"', "git log --grep 'a\nb'"):
             self.assertRefused(command)
 
     def test_unittest_and_the_runner_run_only_from_a_review_tree(self):

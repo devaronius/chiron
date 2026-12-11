@@ -160,10 +160,24 @@ class TestRoundTwoOfReview(ScopeCase):
                          [('word', 'echo'), ('word', 'a b>&1 ')])
 
     def test_a_line_continuation_cannot_rebuild_a_word(self):
-        # The shell deletes a backslash-newline pair, quoted or not.
-        for command in ("gr\\\nep x f", 'cu\\\nrl https://example.com/', "echo 'a\nb'"):
+        # The shell deletes a backslash-newline pair, outside '…' and inside "…".
+        for command in ("gr\\\nep x f", 'cu\\\nrl https://example.com/', "echo 'a\nb'",
+                        'echo "a\nb"', 'echo "a\\\nb"', 'ls\nls', "grep -e 'a\nb' f",
+                        "sed -n '1p\nw /tmp/x' f", "ls > '/tmp/s/scratchpad/a\nb'"):
             with self.subTest(command=command):
                 self.assertRefused(command)
+
+    def test_a_named_script_takes_a_value_that_spans_lines(self):
+        script = 'aiOS/tools/vault/research.py'
+        with mock.patch.object(scope, 'SCRIPTS', (script,)):
+            self.assertAllowed(f"python3 {script} publish --description 'one\ntwo\\\nthree'")
+            self.assertEqual(scope._lex("x 'a\\\nb'"), [('word', 'x'), ('word', 'a\\\nb')])
+            # Not in the interpreter or the script path, not in "…", not for another head.
+            for command in (f"python3 '{script}\n' show", f"'python3\n' {script} show",
+                            f'python3 {script} publish --description "one\ntwo"',
+                            f"python3 {script} show | grep 'a\nb'"):
+                with self.subTest(command=command):
+                    self.assertRefused(command)
 
 
 class TestPipefail(ScopeCase):
