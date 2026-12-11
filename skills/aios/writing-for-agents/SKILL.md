@@ -8,6 +8,8 @@ metadata:
 ---
 # Writing for agents
 
+> **Project notes.** When `local/notes.md` exists beside this file, read it before acting. It holds this project's own names, examples and additions, and where it is more specific it wins.
+
 Reference for writing any document an agent consumes in this repo: a steering file, a map, a skill, a runbook and its adapter, a schedule, a template, the prose a hook emits. The packaging differs; the writing does not: the same levers make each one predictable, since the agent takes the same _process_ every run rather than producing the same output.
 
 **Out of scope: vault notes.** Their shape is owned by the [vault-map](/aiOS/maps/vault-map.md) and enforced by `vault-lint`; nothing here restates it.
@@ -24,9 +26,9 @@ One row per thing you might be holding. The vault-map's *Which atlas folder* is 
 |---|---|---|
 | A rule every session needs before its first word | **Steering file** | The project instruction file (`CLAUDE.md`, `AGENTS.md`) and the briefing note it points at; the prose a `SessionStart` hook emits. The most expensive text in the repo per character — a line here earns its place or goes behind a pointer. |
 | A route from an intent to the thing that owns it | **Map** | `aiOS/maps/*.md`. A map *routes; it never explains* — a summary that drifts is worse than a pointer. |
-| What to do, and in what order, for one kind of task | **Skill** | `.claude/skills/<name>/SKILL.md`. Scripts and sibling files live beside it. |
+| What to do, and in what order, for one kind of task | **Skill** | `.claude/skills/<name>/SKILL.md`. Scripts and sibling files live beside it. A fact of this project's about a skill chiron ships goes in `local/notes.md` beside it, never in the shipped file. |
 | A recipe only a human ever triggers | **User-only skill** | Same place, `disable-model-invocation: true`. Never `.claude/commands/`. |
-| How an **agent** behaves, harness-neutral | **Runbook** | `aiOS/runbooks/<name>.runbook.md`. The **adapter** at `.claude/agents/<name>.md` carries wiring and guardrails only, never behaviour. A guardrail is restated there on purpose (an instruction you might not read is not a constraint), and the two copies drift unless something holds them together: the inspector's adapter tags each guardrail with an `nn:` slug that `test_adapter_parity.py` checks against its runbook. Give a new agent's guardrails the same, or keep its adapter short enough to diff by eye; anything else in an adapter is behaviour and belongs in the runbook. |
+| How an **agent** behaves, harness-neutral | **Runbook** | `aiOS/runbooks/<name>.runbook.md`. The **adapter** at `.claude/agents/<name>.md` carries wiring and guardrails only, never behaviour. A fact of this project's about a runbook chiron ships goes in `local/<name>.md` in the runbooks folder. A guardrail is restated there on purpose (an instruction you might not read is not a constraint), and the two copies drift unless something holds them together: the inspector's adapter tags each guardrail with an `nn:` slug that `test_adapter_parity.py` checks against its runbook. Give a new agent's guardrails the same, or keep its adapter short enough to diff by eye; anything else in an adapter is behaviour and belongs in the runbook. |
 | A routine that runs unattended on a cadence | **Schedule** | `aiOS/schedules/*.md`, one per file, declaring `requires:` and a `## Without <cap>` section per capability. |
 | The frontmatter and skeleton a note starts from | **Template** | `aiOS/templates/*.md`. |
 | Why something is the way it is | **Vault note** | `vault/` — not this standard. |

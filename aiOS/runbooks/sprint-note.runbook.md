@@ -10,6 +10,8 @@ aliases: ["Sprint Note Runbook"]
 
 # Sprint Note — Assembly Runbook
 
+> **Project notes.** When `local/sprint-note.md` exists in this folder, read it before acting. It holds this project's own names, sources and additions, and where it is more specific it wins.
+
 Instructions for merging a closed sprint's week/day/briefing notes into one **sprint note**. This is the **runbook**: it says how to build it. The output skeleton it fills lives in [[sprint-note.template]].
 
 > **Audience:** the team *and* stakeholders (POs, business). Unlike the day note and the daily briefing, this note is read by non-engineers too — see the "For stakeholders" rule below.

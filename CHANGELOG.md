@@ -7,6 +7,17 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **A project's own notes on a shipped skill or runbook have a place** (#94). One
+  project fact added to a shipped skill made it a CONFLICT that no upgrade updated again.
+  Every shipped skill now reads `local/notes.md` beside its `SKILL.md` when it exists, and
+  every runbook `local/<name>.md` in the runbooks folder; where the project's note is more
+  specific it wins. `local/` is the project's own, as it is for the vault tools and the
+  hooks. `writing-for-agents` says where such a fact goes.
+
 ## [4.4.0] — 2026-12-11
 
 ### Changed

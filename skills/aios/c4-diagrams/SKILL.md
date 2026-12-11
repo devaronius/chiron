@@ -7,6 +7,8 @@ metadata:
 
 # C4 diagrams
 
+> **Project notes.** When `local/notes.md` exists beside this file, read it before acting. It holds this project's own names, examples and additions, and where it is more specific it wins.
+
 Three levels, drawn by hand as inline SVG, each checked against one Structurizr DSL model. Worked example: [`example_shop.py`](example_shop.py), an invented web shop adding parcel tracking. The rules below follow c4model.com; the two places this house departs from it are marked **departure**, with the reason beside them.
 
 ## Steps

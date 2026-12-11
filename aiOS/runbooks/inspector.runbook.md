@@ -10,6 +10,8 @@ aliases: ["Inspector Runbook", "inspector", "QA runbook"]
 
 # Inspector — QA Runbook
 
+> **Project notes.** When `local/inspector.md` exists in this folder, read it before acting. It holds this project's own names, sources and additions, and where it is more specific it wins.
+
 Instructions for QA-ing a change: either code just written in a live session, or a published pull request. This file is the **source of truth for the Inspector's behaviour**.
 
 > **Audience: any LLM agent harness.** Nothing here is Claude-specific. Claude Code loads a thin adapter at `.claude/agents/inspector.md` that carries its wiring plus the non-negotiables; any other model can execute this file directly.

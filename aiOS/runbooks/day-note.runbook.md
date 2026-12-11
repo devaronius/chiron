@@ -10,6 +10,8 @@ aliases: ["Day Note Runbook"]
 
 # Day Note — Assembly Runbook
 
+> **Project notes.** When `local/day-note.md` exists in this folder, read it before acting. It holds this project's own names, sources and additions, and where it is more specific it wins.
+
 How to assemble a **day note** from the day's sources. This is the **runbook**; the output skeleton it fills lives in [[day-note.template]].
 
 > Tone: concise, direct, decision-oriented. **Summarise — don't transcribe.** Lead with what needs action.

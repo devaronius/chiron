@@ -10,6 +10,8 @@ aliases: ["Daily Briefing Runbook", "daily-briefing"]
 
 # Daily Briefing — Assembly Runbook
 
+> **Project notes.** When `local/daily-briefing.md` exists in this folder, read it before acting. It holds this project's own names, sources and additions, and where it is more specific it wins.
+
 How to produce the morning briefing: what needs attention today, drawn from what the vault already knows. This is the **runbook**; the skeleton it fills lives in [[daily-briefing.template]].
 
 > **Audience:** whoever runs the project. Tone: concise, direct, decision-oriented. No filler. Lead with what needs attention.
