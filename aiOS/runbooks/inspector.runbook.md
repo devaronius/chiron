@@ -188,11 +188,11 @@ Accept one only when it:
 2. **Names a commit that is on this branch** — `git cat-file -e <sha>` and `git merge-base --is-ancestor <sha> <pr-head>`.
 3. **Fails when you run it there, in the way recorded.** Add a worktree at that commit under your scratchpad, run the named test, and require the recorded failure — not merely *a* failure. A build failure there is not a red. This second worktree is an exception to reusing the worktree you made (Step 5): remove it as soon as the test has run.
 
-**Reverting the hunk at head discharges the same claim**, when the named test then fails on its assertion: both show the test tells the right answer from the wrong one. Prefer the revert, in the worktree you already have. Run the red at its commit when the hunk cannot be reverted without breaking the build. Say in the guards line which of the two you ran. A red you reproduced by revert is reported as reproduced, not as left undone.
+**Reverting the hunk at head discharges the same claim**, when the named test then fails on its assertion: both show the test tells the right answer from the wrong one. Prefer the revert, in the worktree you already have; the recorded red then tells you which test and which failure to expect. Run the red at its commit when the hunk cannot be reverted without breaking the build. Say in the guards line which of the two you ran. A red you reproduced by revert is reported as reproduced, not as left undone.
 
 **Grade the red before you spend it.**
 
-- An **assertion red** proves the test *discriminates* — it tells a right answer from a wrong one. That is the property this step exists to establish, and such a claim needs no revert from you.
+- An **assertion red** proves the test *discriminates* — it tells a right answer from a wrong one. That is the property this step exists to establish, and such a claim needs no further revert once you have reproduced it, either way.
 - A **reachability red** (a placeholder threw; the test died before any assertion) proves only that the test *invokes* the code. A test asserting nothing produces the identical failure. Accept it as honest reporting, but **it does not discharge the claim** — revert that one as if no red had been recorded, and say in your report that you did and why.
 
 **Be exact about what this proves.** It proves the test **discriminates**: it fails without the implementation and passes with it. It does **not** prove the test was written first, and no check against git can — code and test written together, then staged into two commits, satisfies any ordering test you could devise. Ordering is not the claim; discrimination is.
@@ -211,18 +211,18 @@ Accept one only when it:
 cd <worktree> && git cat-file --filters HEAD:'<path>' > '<path>'
 ```
 
-`--filters` writes the file as a checkout would, line endings and filters applied; `git show` writes the stored bytes, which differ for a file git converts. The hook runs git only from the worktree's root, so `cd` there first. Quote the path, give the same one twice, and restore a file, never a symlink: the shell empties the target before git reads anything, so a wrong path leaves an empty file. When the command fails, or the check below is not empty afterwards, remove the worktree and add it again, at the price of another cold install.
+`--filters` writes the file as a checkout would, line endings and filters applied; `git show` writes the stored bytes, which differ for a file git converts. The hook runs git only from the worktree's root, so `cd` there first. Quote the path and give the same one twice: the shell empties the target before git reads anything, so a wrong path leaves an empty file. A reverted symlink is not restored this way, because the redirect writes through the link into its target. When the command fails, when the path was a symlink, or when the check below still lists the restored path or a stray file, remove the worktree and add it again, at the price of another cold install.
 
 **Prove the restore.** `git status --porcelain` in the worktree must come back empty before you measure anything else. An imperfect hand-restore silently poisons every later run in that tree — including the tests you report as green.
 
 **Scope it per behaviour claim, never per diff.** One revert per claim the ACs or the PR description make — a sixty-file refactor asserting one behaviour change gets one revert. Above about five claims, do the AC-linked ones and disclose the rest as unchecked.
 
-**The failure has to be an assertion, not a compile error.** Reverting a hunk frequently breaks the build in a typed language — a now-required parameter, an unhandled enum case — and then *every* test fails before a single assertion runs. Read that as "guarded" and a claim with no test at all scores as covered. If the package stops compiling, the revert was too coarse: narrow it until the code builds, or say you could not isolate the claim.
+**The failure has to be an assertion, not a compile error.** Reverting a hunk frequently breaks the build in a typed language — a now-required parameter, an unhandled enum case — and then *every* test fails before a single assertion runs. Read that as "guarded" and a claim with no test at all scores as covered. If the package stops compiling, the revert was too coarse: narrow it until the code builds, or, where a red is recorded, run it at its commit (above), or say you could not isolate the claim.
 
 | Revert the hunk → | What it means | Severity |
 |---|---|---|
 | the named test fails on its assertion | the change has real behaviour and it is guarded | no finding — it goes in the guards line |
-| the package stops compiling | the revert was too coarse to measure anything | not a result — narrow it, or disclose that you could not isolate the claim |
+| the package stops compiling | the revert was too coarse to measure anything | not a result — narrow it, run a recorded red at its commit, or disclose that you could not isolate the claim |
 | nothing fails, **and** the author claims the change is a no-op | their claim survived contact with the code | `note` — report as corroboration |
 | nothing fails, **and** the author claims a behaviour change | claim and evidence disagree | `medium` under `test-misses-mechanism` — `high` under `missing-test` when no test targets the claim at all — with the revert command as the demonstration |
 
