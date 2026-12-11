@@ -48,7 +48,7 @@ class TestStripFrontmatter(unittest.TestCase):
         html = m.references_html(['https://example.com/p (fetched 2026-09-30)'])
         self.assertIn('<a href="https://example.com/p">', html)
         self.assertIn('fetched 2026-09-30', html)
-        self.assertIn('<h2 id="references">References</h2>', html)
+        self.assertIn('<h2 id="references">Reference</h2>', html)
 
     def test_a_reference_that_is_not_a_url_still_renders(self):
         self.assertIn('<span class="ref-label">analytics</span>',
@@ -305,6 +305,23 @@ class TestStripFrontmatter(unittest.TestCase):
         # and the contents lists References once, not twice
         nav = html.split('</nav>')[0]
         self.assertEqual(nav.count('href="#references"'), 1)
+
+    def test_the_generated_references_come_before_an_appendix(self):
+        """APA puts the reference list before any appendix. Appending it at the very
+        end left a note's diagram-source appendix sitting between the body and its
+        citations."""
+        import tempfile
+        note = ('---\nsources: ["https://example.com/x"]\n---\n# T\n\n'
+                + ''.join(f'## S{i}\n\ntext\n\n' for i in range(m.TOC_MIN_HEADINGS))
+                + '## Appendix: source\n\ncode\n')
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / 'n.md'
+            path.write_text(note, encoding='utf-8')
+            html, _, _ = m.build_html(path, with_mermaid=False)
+        body = html.split('</nav>', 1)[1]
+        self.assertLess(body.index('id="references"'), body.index('Appendix: source'))
+        nav = html.split('</nav>')[0]
+        self.assertLess(nav.index('#references'), nav.index('Appendix: source'))
 
     def test_the_generated_references_appear_in_the_contents(self):
         """The appendix is appended after the contents is built, so it is invisible to
@@ -581,6 +598,275 @@ class TestBuildHtml(unittest.TestCase):
     def test_title_falls_back_to_the_filename(self):
         html, _ = self._build(with_mermaid=False)
         self.assertIn("<title>note</title>", html)
+
+
+
+def _css_block(selector: str) -> str:
+    """The declarations of the first rule in pdf.css whose selector is exactly `selector`."""
+    import re
+    css = (pathlib.Path(m.__file__).parent / 'pdf.css').read_text(encoding='utf-8')
+    found = re.search(r'(?:^|\})\s*' + re.escape(selector) + r'\s*\{(.*?)\}', css, re.S | re.M)
+    return found.group(1) if found else ''
+
+
+def _text(html: str) -> str:
+    import re
+    return re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', html)).strip()
+
+
+class TestApaReferenceList(unittest.TestCase):
+    """The References appendix follows APA 7's reference-list rules where they fit a
+    hand-out: alphabetized, unnumbered, one paragraph per entry with a hanging indent,
+    the title before the date before the link, and a singular label for one entry.
+    Double spacing and splitting an entry across pages are manuscript rules, not ours."""
+
+    def test_wikilinks_in_sources_are_flattened_like_the_body(self):
+        html = m.references_html(['[[entry_flows_ui]]', '[[a-note|An alias]]'])
+        self.assertNotIn('[[', html)
+        self.assertIn('entry_flows_ui', html)
+        self.assertIn('An alias', html)
+
+    def test_entries_are_alphabetized_by_their_first_word(self):
+        html = _text(m.references_html([
+            'zeta note',
+            '[[alpha]]',
+            'https://example.com/b (Beta page — fetched 2026-09-30)',
+            'modules/x.dart',
+        ]))
+        order = [html.index(w) for w in ('alpha', 'Beta page', 'modules/x.dart', 'zeta note')]
+        self.assertEqual(order, sorted(order))
+
+    def test_the_list_is_unnumbered(self):
+        html = m.references_html(['one', 'two'])
+        self.assertNotIn('<ol', html)
+        self.assertIn('<ul class="references">', html)
+
+    def test_an_entry_reads_title_then_date_then_link(self):
+        html = m.references_html(
+            ['https://example.com/p (Pricing page — fetched 2026-09-30)'])
+        item = html.split('<li>')[1].split('</li>')[0]
+        self.assertEqual(_text(item),
+                         'Pricing page. (fetched 2026-09-30). https://example.com/p')
+
+    def test_a_title_ending_in_punctuation_gets_no_second_full_stop(self):
+        item = m.references_html(['Is it built?']).split('<li>')[1]
+        self.assertIn('Is it built?', _text(item))
+        self.assertNotIn('?.', _text(item))
+
+    def test_one_source_is_headed_reference_and_several_references(self):
+        self.assertIn('<h2 id="references">Reference</h2>', m.references_html(['one']))
+        self.assertIn('<h2 id="references">References</h2>',
+                      m.references_html(['one', 'two']))
+
+    @unittest.skipUnless(HAS_MARKDOWN, 'python-markdown missing')
+    def test_the_contents_names_a_single_source_reference(self):
+        note = ('---\nsources: ["only-one"]\n---\n# T\n\n'
+                + ''.join(f'## S{i}\n\ntext\n\n' for i in range(m.TOC_MIN_HEADINGS)))
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / 'n.md'
+            path.write_text(note, encoding='utf-8')
+            html, _, _ = m.build_html(path, with_mermaid=False)
+        nav = html.split('</nav>')[0]
+        self.assertIn('<a href="#references">Reference</a>', nav)
+
+    def test_the_heading_is_centred_and_entries_hang(self):
+        self.assertIn('text-align: center', _css_block('h2#references'))
+        item = _css_block('ul.references li')
+        self.assertIn('text-indent: -0.5in', item)
+        self.assertIn('padding-left: 0.5in', item)
+
+
+class TestPageNumbers(unittest.TestCase):
+    """Every page carries its number top right, as APA asks, except the title page
+    and the contents. Numbers are the physical page, so they match the viewer's."""
+
+    def test_pages_are_numbered_top_right(self):
+        import re
+        css = (pathlib.Path(m.__file__).parent / 'pdf.css').read_text(encoding='utf-8')
+        self.assertRegex(css, re.compile(r'@top-right\s*\{[^}]*counter\(page\)', re.S))
+
+    def test_the_title_page_and_the_contents_carry_no_number(self):
+        import re
+        css = (pathlib.Path(m.__file__).parent / 'pdf.css').read_text(encoding='utf-8')
+        self.assertIn('page: cover', _css_block('header.cover'))
+        self.assertIn('page: contents', _css_block('nav.toc'))
+        for name in ('cover', 'contents'):
+            self.assertRegex(css, re.compile(
+                r'@page ' + name + r'\s*\{\s*@top-right\s*\{\s*content:\s*none', re.S))
+
+
+
+class TestSourceSplitting(unittest.TestCase):
+    """Text after a URL that is not a description belongs to the locator."""
+
+    def test_text_continuing_a_url_stays_with_the_link(self):
+        label, loc, prov = m.split_reference(
+            'https://opencode.ai/docs/permissions/ and /docs/plugins/, fetched 2026-10-01')
+        self.assertEqual(label, '')
+        self.assertEqual(loc, 'https://opencode.ai/docs/permissions/ and /docs/plugins/')
+        self.assertEqual(prov, 'fetched 2026-10-01')
+
+    def test_a_continued_url_links_only_the_url_and_takes_the_title_position(self):
+        html = m.references_html(
+            ['https://opencode.ai/docs/permissions/ and /docs/plugins/, fetched 2026-10-01'])
+        self.assertIn('<a href="https://opencode.ai/docs/permissions/">', html)
+        self.assertEqual(_text(html.split('<li>')[1].split('</li>')[0]),
+                         'https://opencode.ai/docs/permissions/ and /docs/plugins/. '
+                         '(fetched 2026-10-01).')
+
+    def test_read_and_called_dates_are_provenance_too(self):
+        label, _, prov = m.split_reference(
+            'https://x.example — /releases page (read 2026-10-23)')
+        self.assertEqual((label, prov), ('/releases page', 'read 2026-10-23'))
+        label, _, prov = m.split_reference(
+            'https://x.example/mcp — tools/list, called 2026-10-23')
+        self.assertEqual((label, prov), ('tools/list', 'called 2026-10-23'))
+
+
+class TestNotesAsBooks(unittest.TestCase):
+    """A cited vault note is a book in APA's terms: Author. (Year). *Title*. Vault.
+    The author comes from the note's `author:` field, else from its git history; the
+    year from `updated:`; the title from its heading."""
+
+    @staticmethod
+    def _notes(**known):
+        return lambda name: known.get(name)
+
+    def test_names_are_written_surname_first_with_initials(self):
+        self.assertEqual(m.apa_authors(['Renée Jansen']), 'Jansen, R.')
+        self.assertEqual(m.apa_authors(['Renée Jansen', 'Bram den Ouden']),
+                         'Jansen, R., & den Ouden, B.')
+        self.assertEqual(m.apa_authors(['Ann Bee', 'Cy Dee', 'Ed Eff']),
+                         'Bee, A., Dee, C., & Eff, E.')
+        self.assertEqual(m.apa_authors(['Jean-Paul van der Berg']), 'van der Berg, J.-P.')
+
+    def test_the_author_field_yields_people_not_tools(self):
+        self.assertEqual(
+            m.parse_author_field('Renée Jansen (renee@example.com), with Claude'),
+            ['Renée Jansen'])
+        self.assertEqual(m.parse_author_field('Ann Bee and Cy Dee'), ['Ann Bee', 'Cy Dee'])
+        self.assertEqual(m.parse_author_field(''), [])
+
+    def test_a_cited_note_reads_as_a_book(self):
+        meta = m.NoteMeta(title='The central auth state machine',
+                          authors=['Renée Jansen'], year='2026')
+        html = m.references_html(['[[auth_state_machine]]'],
+                                 notes=self._notes(auth_state_machine=meta))
+        item = html.split('<li>')[1].split('</li>')[0]
+        self.assertEqual(_text(item),
+                         'Jansen, R. (2026). The central auth state machine. Vault.')
+        self.assertIn('<em>The central auth state machine</em>', item)
+
+    def test_text_beside_a_cited_note_becomes_its_bracketed_description(self):
+        meta = m.NoteMeta(title='Guest driver', authors=['Renée Jansen'], year='2026')
+        html = m.references_html(['[[guest-driver]] (persona note, read 2026-10-06)'],
+                                 notes=self._notes(**{'guest-driver': meta}))
+        self.assertEqual(_text(html.split('<li>')[1].split('</li>')[0]),
+                         'Jansen, R. (2026). Guest driver [persona note, read 2026-10-06]. '
+                         'Vault.')
+
+    def test_a_note_with_no_author_puts_its_title_first(self):
+        meta = m.NoteMeta(title='Orphan', authors=[], year='n.d.')
+        html = m.references_html(['[[orphan]]'], notes=self._notes(orphan=meta))
+        self.assertEqual(_text(html.split('<li>')[1].split('</li>')[0]),
+                         'Orphan. (n.d.). Vault.')
+
+    def test_a_note_that_cannot_be_found_keeps_the_plain_form(self):
+        html = m.references_html(['[[missing]]'], notes=self._notes())
+        self.assertEqual(_text(html.split('<li>')[1].split('</li>')[0]), 'missing.')
+
+    def test_a_book_is_alphabetized_by_its_author(self):
+        meta = m.NoteMeta(title='Zzz', authors=['Renée Jansen'], year='2026')
+        html = _text(m.references_html(['modules/x.dart', '[[n]]', 'apps/y.dart'],
+                                       notes=self._notes(n=meta)))
+        self.assertIn('Jansen', html)
+        order = [html.index(w) for w in ('apps/y.dart', 'Jansen', 'modules/x.dart')]
+        self.assertEqual(order, sorted(order))
+
+    def test_note_meta_prefers_the_author_field_then_git(self):
+        with tempfile.TemporaryDirectory() as d:
+            with_field = pathlib.Path(d) / 'a.md'
+            with_field.write_text('---\nauthor: "Ann Bee (a@x.com)"\ncreated: 2025-01-02\n'
+                                  'updated: 2026-03-04\n---\n# Title A\n\nx\n', encoding='utf-8')
+            without = pathlib.Path(d) / 'b.md'
+            without.write_text('---\ncreated: 2025-01-02\n---\n# Title B\n', encoding='utf-8')
+            git = mock.Mock(return_value=['Cy Dee'])
+            a = m.note_meta(with_field, git_authors=git)
+            b = m.note_meta(without, git_authors=git)
+        self.assertEqual(a, m.NoteMeta(title='Title A', authors=['Ann Bee'], year='2026'))
+        self.assertEqual(b, m.NoteMeta(title='Title B', authors=['Cy Dee'], year='2025'))
+        git.assert_called_once_with(without)
+
+    def test_git_authors_are_deduplicated_across_spellings(self):
+        log = 'Renee Jansen\nRenee Jansen\nrenée jansen\nBram den Ouden\n'
+        run = mock.Mock(return_value=mock.Mock(returncode=0, stdout=log))
+        self.assertEqual(m.git_authors(pathlib.Path('/repo/n.md'), run=run),
+                         ['Renee Jansen', 'Bram den Ouden'])
+
+    def test_git_authors_is_empty_outside_a_repository(self):
+        run = mock.Mock(side_effect=FileNotFoundError())
+        self.assertEqual(m.git_authors(pathlib.Path('/tmp/n.md'), run=run), [])
+        run = mock.Mock(return_value=mock.Mock(returncode=128, stdout=''))
+        self.assertEqual(m.git_authors(pathlib.Path('/tmp/n.md'), run=run), [])
+
+    @unittest.skipUnless(HAS_MARKDOWN, 'python-markdown missing')
+    def test_a_rendered_note_cites_its_vault_notes_as_books(self):
+        with tempfile.TemporaryDirectory() as d:
+            vault = pathlib.Path(d) / 'vault'
+            (vault / 'sub').mkdir(parents=True)
+            (vault / 'sub' / 'cited.md').write_text(
+                '---\nauthor: "Jo Doe (j@x.com)"\nupdated: 2025-05-05\n---\n# The cited one\n',
+                encoding='utf-8')
+            note = vault / 'n.md'
+            note.write_text('---\nsources: ["[[cited]]"]\n---\n# T\n\n## S\n\nx\n',
+                            encoding='utf-8')
+            html, _, _ = m.build_html(note, with_mermaid=False)
+        self.assertIn('Doe, J. (2025). <em>The cited one</em>. Vault.', html)
+
+
+
+class TestSameAuthorSameYear(unittest.TestCase):
+    """APA: works by the same author in the same year are ordered by title, ignoring a
+    leading "A", "An" or "The", and told apart by letters after the year."""
+
+    def test_letters_follow_the_year_in_title_order(self):
+        notes = {'z': m.NoteMeta('The central auth state machine', ['Renée Jansen'], '2026'),
+                 'a': m.NoteMeta('Entry flows UI', ['Renée Jansen'], '2026'),
+                 'o': m.NoteMeta('Older note', ['Renée Jansen'], '2025')}
+        text = _text(m.references_html(['[[z]]', '[[a]]', '[[o]]'], notes=notes.get))
+        self.assertIn('Jansen, R. (2025). Older note.', text)
+        self.assertIn('Jansen, R. (2026a). The central auth state machine.', text)
+        self.assertIn('Jansen, R. (2026b). Entry flows UI.', text)
+        self.assertLess(text.index('2026a'), text.index('2026b'))
+
+    def test_undated_works_take_a_hyphen_before_the_letter(self):
+        notes = {'x': m.NoteMeta('Alpha', ['Ann Bee'], 'n.d.'),
+                 'y': m.NoteMeta('Beta', ['Ann Bee'], 'n.d.')}
+        text = _text(m.references_html(['[[x]]', '[[y]]'], notes=notes.get))
+        self.assertIn('Bee, A. (n.d.-a). Alpha.', text)
+        self.assertIn('Bee, A. (n.d.-b). Beta.', text)
+
+
+
+class TestCodeBlocks(unittest.TestCase):
+    """A code block wraps rather than losing its right-hand side, and one longer than a
+    page may break across pages: kept whole, Chromium pushes it to a fresh page first,
+    stranding the text that introduced it."""
+
+    def test_long_lines_wrap_instead_of_being_clipped(self):
+        self.assertIn('white-space: pre-wrap', _css_block('pre'))
+
+    @unittest.skipUnless(HAS_MARKDOWN, 'python-markdown missing')
+    def test_only_a_page_long_block_may_break(self):
+        long_block = '\n'.join(f'line {i}' for i in range(m.LONG_CODE_LINES + 5))
+        note = f'# T\n\n```\nshort\n```\n\n```\n{long_block}\n```\n'
+        with tempfile.TemporaryDirectory() as d:
+            path = pathlib.Path(d) / 'n.md'
+            path.write_text(note, encoding='utf-8')
+            html, _, _ = m.build_html(path, with_mermaid=False)
+        self.assertEqual(html.count('<pre class="long-code">'), 1)
+        self.assertIn('<pre><code>short', html)
+        self.assertIn('break-inside: auto', _css_block('pre.long-code'))
 
 
 if __name__ == "__main__":

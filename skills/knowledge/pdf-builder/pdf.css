@@ -7,7 +7,19 @@
    that is easy to get wrong.
    ============================================================================ */
 
-@page { size: A4; margin: 18mm 16mm; }
+/* APA: every page numbered top right. The physical page, so it matches the viewer's —
+   but not shown on the title page or the contents, which are named pages below. */
+@page {
+  size: A4;
+  margin: 18mm 16mm;
+  @top-right {
+    content: counter(page);
+    font: 9pt -apple-system, "Helvetica Neue", Arial, sans-serif;
+    color: #64748b;
+  }
+}
+@page cover { @top-right { content: none; } }
+@page contents { @top-right { content: none; } }
 
 body {
   font-family: -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
@@ -28,7 +40,9 @@ a { color: #1a4d8f; text-decoration: none; }
 code { font-family: "SF Mono", Menlo, Consolas, monospace; font-size: .88em;
        background: #f2f2f4; padding: .1em .3em; border-radius: 3px; }
 pre { background: #f6f6f8; border: 1px solid #e2e2e6; border-radius: 4px;
-      padding: 9px 11px; font-size: 8.8pt; line-height: 1.4; overflow: hidden; }
+      padding: 9px 11px; font-size: 8.8pt; line-height: 1.4; overflow: hidden;
+      /* Wrap, never clip: a long line used to lose its right-hand side at the margin. */
+      white-space: pre-wrap; overflow-wrap: anywhere; }
 pre code { background: none; padding: 0; }
 blockquote { border-left: 3px solid #ccc; margin: .6em 0; padding: .1em 0 .1em 12px;
              color: #444; }
@@ -117,6 +131,12 @@ pre, figure, img, svg, .callout, .mermaid {
   break-inside: avoid;
   page-break-inside: avoid;
 }
+/* Except a code block longer than a page (md2pdf's LONG_CODE_LINES): kept whole, it is
+   pushed to a fresh page and split anyway, stranding its introduction. */
+pre.long-code {
+  break-inside: auto;
+  page-break-inside: auto;
+}
 
 /* --- 5. Author-placed hard breaks -----------------------------------------
    Both syntaxes found in the vault, so older notes keep working.             */
@@ -135,6 +155,7 @@ div[style*="break-after: page"],
 h2#references {
   break-before: page;
   page-break-before: always;
+  text-align: center;
 }
 h2#references::after { content: none; }
 div[style*="page-break-before: always"] { break-before: page; page-break-before: always; }
@@ -144,6 +165,7 @@ div[style*="page-break-before: always"] { break-before: page; page-break-before:
    list sharing a page with the title or with section 1 reads as decoration rather
    than navigation. */
 nav.toc {
+  page: contents;
   break-before: page;  page-break-before: always;
   break-after: page;   page-break-after: always;
   break-inside: avoid;
@@ -179,39 +201,29 @@ nav.toc ul.toc-sub li {
 }
 nav.toc ul.toc-sub a { color: #475569; }
 
-/* References appendix, built from the note's `sources:` frontmatter. One entry per
-   row, three parts stacked: what it is, where it is, how it was read. A single run
-   per line put the URL — the least interesting part — in the most prominent place. */
-ol.references { padding-left: 1.9em; }
-ol.references li {
-  margin: 0 0 0.85em;
-  padding-left: 0.3em;
+/* References appendix, built from the note's `sources:` frontmatter, after APA 7's
+   reference list: alphabetized, unnumbered, one paragraph per entry with a 0.5in
+   hanging indent. Not APA's double spacing, and an entry is kept whole on a page:
+   both are manuscript rules, and a hand-out reads better without them. */
+ul.references { list-style: none; padding-left: 0; margin: 0; }
+ul.references li {
+  margin: 0 0 0.55em;
+  padding-left: 0.5in;
+  text-indent: -0.5in;
   break-inside: avoid;
   page-break-inside: avoid;
   line-height: 1.45;
 }
-ol.references li::marker { color: #64748b; font-variant-numeric: tabular-nums; }
-.ref-label {
-  display: block;
-  font-size: 0.95em;
-  color: #1a202c;
-}
+.ref-label { color: #1a202c; }
 .ref-loc {
-  display: block;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.78em;
+  font-size: 0.82em;
   /* URLs are long and must not run off the page. */
   overflow-wrap: anywhere;
   word-break: break-word;
 }
 .ref-loc a { color: #2563eb; text-decoration: none; }
-.ref-prov {
-  display: block;
-  font-size: 0.75em;
-  color: #64748b;
-  font-variant: small-caps;
-  letter-spacing: 0.03em;
-}
+.ref-prov { color: #64748b; }
 
 /* ── Cover ──────────────────────────────────────────────────────────────────
    Page one is a title page: the document's `# title` plus the metadata already
@@ -220,6 +232,7 @@ ol.references li::marker { color: #64748b; font-variant-numeric: tabular-nums; }
    before the table of contents, and a cover holding only one line reads as a
    mistake rather than a cover. */
 header.cover {
+  page: cover;
   break-after: page;
   page-break-after: always;
   break-inside: avoid;

@@ -9,8 +9,6 @@ produced by this suite.
 """
 from __future__ import annotations
 
-import json
-import tomllib
 import pathlib
 import sys
 
@@ -31,22 +29,10 @@ def vault_dir() -> pathlib.Path | None:
     """The installed vault's `vault/`, or None outside an installed tree.
 
     The suite ships with the skill, so it runs in repos whose vault is not where this
-    one's is: `aiOS/aios.config.toml` is the only thing that knows (`aios.config.json`
-    in a vault an upgrade has not yet converted). Hardcoding `<repo>/docs/vault` made the
-    vault-wide citation test pass in the vault it was written in and fail everywhere else.
+    one's is. Hardcoding `<repo>/docs/vault` made the vault-wide citation test pass in
+    the vault it was written in and fail everywhere else.
     """
-    for repo in pathlib.Path(__file__).resolve().parents:
-        toml, legacy = repo / "aiOS" / "aios.config.toml", repo / "aiOS" / "aios.config.json"
-        if not (toml.is_file() or legacy.is_file()):
-            continue
-        try:
-            cfg = (tomllib.loads(toml.read_text(encoding="utf-8")) if toml.is_file()
-                   else json.loads(legacy.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            return None
-        root = repo if cfg.get("vaultAtRepoRoot") else repo / cfg.get("vaultDir", "docs")
-        return root / "vault"
-    return None
+    return m.repo_vault()
 
 
 def pdf_bytes(pages: int) -> bytes:

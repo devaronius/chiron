@@ -31,7 +31,15 @@ The vault's Obsidian dialect, all of which would otherwise leak into the PDF as 
 - **YAML frontmatter** — stripped. It would otherwise print as a wall of metadata on page 1. A `title:` field, if present, becomes the document title.
 - **`[[wikilinks]]`** — flattened to their text (`[[a|b]]` → `b`). A PDF reader cannot follow them, so brackets are just noise.
 - **`> [!warning]` callouts** — converted to styled boxes, colour-coded by kind, kept whole across page breaks.
-- **References** — the note's `sources:` frontmatter, rendered as a numbered appendix with URLs linked. **This exists because frontmatter is stripped**, so before it a note ending `**Sources:** see frontmatter` pointed the reader at something the renderer had removed, and a document handed outside the team carried no citations at all. Both YAML shapes are read: inline `sources: ["a", "b"]` and the block list. An entry that is not a URL still renders.
+- **References** — the note's `sources:` frontmatter, rendered before the first `## Appendix…` heading (else at the end) after [APA 7's reference-list rules](https://apastyle.apa.org/style-grammar-guidelines/paper-format/reference-list) where they fit a hand-out. Frontmatter is stripped, so without this a document handed outside the team carries no citations. Both YAML shapes are read: inline `sources: ["a", "b"]` and the block list.
+  - **Alphabetized and unnumbered.** Nothing in a note cites by number, so a number only implied an order that meant nothing.
+  - **One paragraph per entry, with a 0.5 in hanging indent.** APA's no-author order: what it is, then when it was read, then the link — `Pricing page. (fetched 2026-09-30). https://…`. An entry that is not a URL still renders, and a `[[wikilink]]` is flattened as in the body.
+  - **A cited vault note is a book.** `[[note]]` as the first thing in an entry renders as APA's book reference: `Jansen, R. (2026). *Checkout flow*. Vault.` The author is the note's `author:` field (emails and a "with Claude" collaborator dropped, since APA lists no tool as an author), else everyone who committed to it, one entry per person across spellings. The year is from `updated:`, the title is the note's `# heading`, and the publisher is vault. Text beside the link becomes a bracketed description. A note the vault doesn't hold keeps the plain form. Several notes by the same author in the same year are ordered by title, ignoring a leading "A", "An" or "The", and lettered (2026a, 2026b; n.d.-a).
+  - **Text straight after a URL that opens no description** (no bracket, dash or colon) continues the link, and the link takes the title's place: `https://…/permissions/ and /docs/plugins/. (fetched 2026-10-01).` A date written as "read …" or "called …" counts as when it was read, like "fetched …".
+  - **Headed "Reference" for a single entry**, centred, on a page of its own.
+  - **Not adopted:** APA's double spacing, and letting one entry break across pages. Both are manuscript rules; a hand-out reads better without them.
+- **Code blocks wrap** rather than clip at the margin, and one of `LONG_CODE_LINES` (40) or more lines may break across pages. Kept whole, Chromium pushes a page-long block to a fresh page and splits it anyway, leaving its introduction alone on the page before.
+- **Page numbers** — top right on every page, as APA asks, except the title page and the contents. They are the physical page number, so page 3 in the PDF reads 3 in the viewer. `pdf.css` names those two pages (`page: cover`, `page: contents`) and blanks their `@top-right` box; Chromium has supported page-margin boxes since 131.
 - **Contents** — a list of `##` headings, inserted after the `<h1>` for notes past `TOC_MIN_HEADINGS` (6). Below that it is noise. Only level 2; deeper nesting makes a 20-page note unreadable.
 
   > **`toc_tokens` is a tree, not a list.** With an `# H1` present — which every vault note has — the `##` headings arrive as its *children*, so a flat scan for level 2 finds nothing and the contents list silently renders as empty. `flatten_toc` walks it depth-first; a regression test builds the nested shape explicitly. The References appendix worked while this was broken, so eyeballing one output would have passed it.
@@ -84,12 +92,12 @@ Alongside them: `orphans: 3 / widows: 3`, and `break-inside: avoid` on code bloc
 ## Requirements
 
 - **Chrome, Chromium or Edge** — found automatically; edit `CHROME_CANDIDATES` in `md2pdf.py` for an unusual location.
-- **python-markdown** — `pip3 install --user markdown`.
+- **python-markdown** — `pip3 install --user markdown`. Homebrew's Python refuses that as *externally managed* (PEP 668); add `--break-system-packages`, which with `--user` writes only to `~/Library/Python/<version>`. `brew install python-markdown` does not help: it installs the `markdown_py` command in its own virtualenv, which `python3` cannot import.
 - **mermaid** — fetched once from jsdelivr and cached at `.claude/skills/pdf-builder/.mermaid.min.js` (gitignored, 3.3 MB). Offline with no cache, diagrams degrade to boxed source and the script says so rather than silently dropping them.
 
 ## Tests
 
-37 tests in `tests/`, stdlib `unittest`, **no network, no Chrome, no PDF written** — they cover the text pipeline, which is where the failures are invisible until someone opens the file.
+The tests in `tests/` are stdlib `unittest`, **no network, no Chrome, no PDF written** — they cover the text pipeline, which is where the failures are invisible until someone opens the file.
 
 ```bash
 python3 -m unittest discover -s .claude/skills/pdf-builder/tests

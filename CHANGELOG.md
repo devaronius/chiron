@@ -7,6 +7,19 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Changed
+
+- **`pdf-builder` renders references after APA 7, numbers pages and wraps code** (#84).
+  The reference list is alphabetized and unnumbered, one paragraph per entry with a
+  hanging indent, and sits before the first `## Appendix` heading. A `[[note]]` cited
+  first in an entry renders as a book: author from the note's `author:` field, else its
+  git authors, one per person across spellings. Pages are numbered top right, except
+  the title page and the contents. A code block wraps where it clipped at the margin,
+  and one of 40 lines or more may break across pages. The vault a cited note is looked
+  up in comes from `aios.config.toml`, as the test harness already read it.
+
 ## [4.3.0] — 2026-12-10
 
 ### Added
