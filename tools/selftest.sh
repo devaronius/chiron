@@ -246,8 +246,11 @@ inst --target "$T3" --apply --project-name "Up" >/dev/null
 printf '\n# MY LOCAL EDIT\n' >> "$T3/aiOS/tools/vault/vault-lint.py"
 mine=$(shasum < "$T3/aiOS/tools/vault/vault-lint.py")
 
+rm "$T3/aiOS/templates/concept.template.md"      # a shipped file this vault declined
 out=$(UP --target "$T3" --plan 2>&1)
 grep -q "mode: upgrade" <<<"$out" && ok "detected upgrade mode" || bad "detected upgrade mode"
+check "a recorded file deleted here is reported, not re-added" \
+  "$(sect "$out" CONFLICT 'concept.template.md')/$(sect "$out" ADD 'concept.template.md')" "1/0"
 check "new file → ADD"         "$(sect "$out" ADD      'new-thing.template.md')" "1"
 check "changed file → UPDATE"  "$(sect "$out" UPDATE   'note-review.py')"        "1"
 check "edited file → CONFLICT" "$(sect "$out" CONFLICT 'vault-lint.py')"         "1"
@@ -256,6 +259,8 @@ grep -q "$NEXT: 1 rename(s), 1 retire(s)" <<<"$out" && ok "migrations listed in 
 
 UP --target "$T3" --apply >/dev/null 2>&1
 [ -f "$T3/aiOS/templates/new-thing.template.md" ] && ok "added file written" || bad "added file written"
+if [ -e "$T3/aiOS/templates/concept.template.md" ]
+  then bad "an upgrade leaves a deleted file deleted"; else ok "an upgrade leaves a deleted file deleted"; fi
 grep -q "changed in $NEXT" "$T3/aiOS/tools/vault/note-review.py" \
   && ok "changed file updated" || bad "changed file updated"
 [ -f "$T3/aiOS/templates/routine.template.md" ] && ok "rename landed at new path" \
@@ -315,6 +320,20 @@ check "conflicted rename → CONFLICT, not ADD" "$(sect "$out" CONFLICT 'cca-wik
 check "no duplicate under the upstream name"  "$(sect "$out" ADD '.claude/skills/vault-wiki-sync')" "0"
 if [ -e "$T4/.claude/skills/vault-wiki-sync" ]
   then bad "upstream name still not created"; else ok "upstream name still not created"; fi
+
+# Renamed back to the name chiron ships: the disk says so, and the record follows.
+T4B=$(new_repo remap-back)
+inst --target "$T4B" --apply --project-name "Back" \
+     --map skills/knowledge/vault-wiki-sync=.claude/skills/cca-wiki-sync >/dev/null
+mv "$T4B/.claude/skills/cca-wiki-sync" "$T4B/.claude/skills/vault-wiki-sync"
+out=$(inst --target "$T4B" --plan 2>&1)
+check "a file moved back to its shipped name is not re-added under the old one" \
+  "$(sect "$out" ADD 'cca-wiki-sync')" "0"
+inst --target "$T4B" --apply >/dev/null 2>&1
+if [ -e "$T4B/.claude/skills/cca-wiki-sync" ]
+  then bad "the old name stays gone"; else ok "the old name stays gone"; fi
+check "the manifest forgets the old name" \
+  "$(grep -c 'cca-wiki-sync' "$T4B/aiOS/.chiron-install.json")" "0"
 
 # ── 7. the 2.0.0 move ────────────────────────────────────────
 head1 "7. 2.0.0 — a 1.x tree is moved, not re-added"
@@ -1213,10 +1232,14 @@ for edit in 'd["vaultRoot"] = "aiOS/aios.config.toml"' "d[\"vaultRoot\"] = \"$lo
   m48 "$edit"
   out=$(inst --target "$T48" --apply 2>&1); rc=$?
   check "a manifest with ${label}…: --apply ends without a traceback" "$(grep -c Traceback <<<"$out")" "0"
-  check "and exits 1, a human needed" "$rc" "1"
-  case "$edit" in        # a recorded file at a bad name is planned as missing, not written
-    *vaultRoot*) check "and lists what was not written" "$(grep -c '^NOT WRITTEN' <<<"$out")" "1" ;;
-    *)           check "and lists it as a CONFLICT" "$(grep -c '^CONFLICT' <<<"$out")" "1" ;;
+  case "$edit" in
+    *vaultRoot*) check "and exits 1, a human needed" "$rc" "1"
+                 check "and lists what was not written" "$(grep -c '^NOT WRITTEN' <<<"$out")" "1" ;;
+    # Nothing is at the bad name and the file is at the name chiron ships, so the record
+    # is read as a file moved back: nothing to write, and the bad name is forgotten.
+    *)           check "and finds the file at its shipped name, nothing to do" "$rc" "0"
+                 check "and forgets the bad name" \
+                   "$(grep -c 'installedAs' "$T48/aiOS/.chiron-install.json")" "0" ;;
   esac
   check "and writes a manifest that reads back" \
     "$(python3 -c 'import json,sys;json.load(open(sys.argv[1]));print(1)' "$T48/aiOS/.chiron-install.json" 2>/dev/null)" "1"
