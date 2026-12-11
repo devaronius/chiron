@@ -21,7 +21,8 @@ Steps:
 
    ```bash
    REPO="${REPO:-${VAULT_REPO:-$(git rev-parse --show-toplevel)}}" || exit 1
-   BASE="$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("baseBranch", "main"))' "$REPO/aiOS/aios.config.toml")" || exit 1
+   BASE="$(sed -n 's/^baseBranch *= *"\([^"]*\)".*/\1/p' "$REPO/aiOS/aios.config.toml" 2>/dev/null | head -n 1)"
+   BASE="${BASE:-main}"
    g() { git -C "$REPO" "$@"; }
    [ -n "$(g status --porcelain)" ] && { echo paused; exit 0; }
    g fetch --quiet origin "$BASE" || exit 1
