@@ -9,6 +9,17 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Changed
+
+- **The inspector runbook leaves room for a project's coverage measurement, and says three
+  things it only implied** (#112). "Never add coverage instrumentation" now excepts a bounded
+  way the project's note names, and the inspector's agent seed says the same. A check
+  is attributed to the pull request template only when the template carries it. Where the
+  client returns a child item's parent, the child takes the parent's criteria, the basis
+  line names both, and no `missing-ac` finding follows. The guards line has an example.
+- **The hook tests' README names where a project's own hook code, tests and notes go**
+  (#112): `local/` beside the hooks.
+
 ### Fixed
 
 - **The inspector could write git config** (#109). `git config <key> <value> --get` writes,

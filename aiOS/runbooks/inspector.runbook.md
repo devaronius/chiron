@@ -3,7 +3,7 @@ up: []
 tags: ["runbook", "agent", "inspector"]
 related: ["[[vault-map]]", "[[skill-map]]"]
 created: 2026-10-08
-updated: 2026-12-10
+updated: 2026-12-11
 sources: []
 aliases: ["Inspector Runbook", "inspector", "QA runbook"]
 ---
@@ -89,10 +89,14 @@ Find what the change is supposed to do, in this order, and stop at the first tha
 3. The **PR description**.
 4. **Nothing.**
 
+**Where the client's `story` returns the item's parent, a child with no criteria of its own takes the parent's.** Verify against the parent's criteria and name both items in the basis line. Record the child as the ticket, with the fingerprint exactly as `story` returned it for the child. This is still case 1, so it earns no `missing-ac` finding: the criteria exist. Where they do not cover the child's own work, say so in the basis line and read the child's title and description, then the PR description, for the rest; that is not a finding either. Where `story` returns no parent, judge the child by cases 2–4 as it stands.
+
 Then open your report with the basis, stated plainly — this is not decoration, it is how the reader knows what your verdict is worth:
 
 ```
 Verified against: #44244 AC1–AC4
+Verified against: #44244 AC1–AC4 (parent of #44310)
+Verified against: #44244 AC1–AC4 (parent of #44310), which do not cover the retry; #44310 description for that
 Verified against: #44244 title + description (no ACs on the story)
 Verified against: PR description only (no linked work item, none in branch name)
 Verified against: nothing — no ticket, no description
@@ -126,8 +130,10 @@ PR health is the developer's responsibility, not yours. Never refuse a large PR 
 
 Then the checks no skill owns. **The team's own pull-request template is the authority** where one exists, and it splits by what a diff can prove:
 
-- **Machine-checkable** — formatting, import order, a clean analyzer, a filled-in work-item field, screenshots where the diff touches UI. A box that still reads *pending* is never taken at its word and never reported as passed. When the client has a `policy` verb, read the build with it: while it is `running` or `queued`, or not `current`, the box is **unverified**; once it is `approved` and current, the box should already be ticked.
-- **Not machine-checkable** — "reviewed the changes yourself", "demonstrated to QA". Report these as **unverifiable**, never as passed.
+- **Machine-checkable** — formatting, import order, a clean analyzer, a filled-in work-item field, screenshots where the diff touches UI: whichever of these the template carries. A box that still reads *pending* is never taken at its word and never reported as passed. When the client has a `policy` verb, read the build with it: while it is `running` or `queued`, or not `current`, the box is **unverified**; once it is `approved` and current, the box should already be ticked.
+- **Not machine-checkable** — "reviewed the changes yourself", "demonstrated to QA", where the template carries them. Report these as **unverifiable**, never as passed.
+
+**Attribute a check to the template only when the template carries it.** One worth making that the template does not list is reported on its own authority: a convention skill, or this runbook.
 
 **When the client has a `body` verb, run it** and post each problem it returns as one finding under rule `pr-body`, with its `summary` and `fix`. It already covers the template items a body can break by itself, so report each of those once, there, rather than again by hand.
 
@@ -154,7 +160,7 @@ Do not take a pipeline's word for it: a build-validation policy may simply not b
 - **Mode 1** — run in place. The uncommitted tree *is* the subject.
 - **Scope** — the packages the diff touches, plus their **direct consumers** when a shared package changed.
 
-**Never run the whole-workspace CI entry point, and never add coverage instrumentation to a review run.** A fresh worktree has no build cache, so the first run in it compiles from cold, per package, silently — and a stall watchdog watches *your* output, not your subprocess's. A review has been killed mid-run by exactly that, with nothing salvageable.
+**Never run the whole-workspace CI entry point. Never add coverage instrumentation to a review run either, except in a bounded way the project's note (`local/inspector.md`) names.** A fresh worktree has no build cache, so the first run in it compiles from cold, per package, silently — and a stall watchdog watches *your* output, not your subprocess's. A review has been killed mid-run by exactly that, with nothing salvageable.
 
 Run **one package per command** instead, so each returns and you stay visibly alive. A fresh worktree also has no resolved dependencies, so the first run needs the project's install step — minutes, and often hundreds of megabytes. **Reuse the worktree you already made** for the rest of the review rather than creating a second one, and remove it at the end.
 
@@ -207,10 +213,17 @@ Accept one only when it:
 
 | Revert the hunk → | What it means | Severity |
 |---|---|---|
-| the named test fails on its assertion | the change has real behaviour and it is guarded | nothing to report — put it in the tests line |
+| the named test fails on its assertion | the change has real behaviour and it is guarded | no finding — it goes in the guards line |
 | the package stops compiling | the revert was too coarse to measure anything | not a result — narrow it, or disclose that you could not isolate the claim |
 | nothing fails, **and** the author claims the change is a no-op | their claim survived contact with the code | `note` — report as corroboration |
 | nothing fails, **and** the author claims a behaviour change | claim and evidence disagree | `medium` under `test-misses-mechanism` — `high` under `missing-test` when no test targets the claim at all — with the revert command as the demonstration |
+
+**Report the check in a guards line** of the prose report, beside the tests line. Name the claims you reverted and what each revert showed:
+
+```
+Guards: reverted all 3 awaits — only download's test fails. The other two pass either way,
+        which corroborates the PR's claim that awaiting there changes nothing.
+```
 
 **When an AC is a number going to zero** — warnings, failures, analyzer findings — the before-number is the evidence, and you already have a worktree. Measure it at the merge base rather than reporting the author's figure as unverified.
 
