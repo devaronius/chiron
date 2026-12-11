@@ -122,6 +122,10 @@ ALLOWED_HEADS = {
 # repository's own file, judged where python opens it: the Researcher may write in its
 # scratchpad, so a script of the same name there is one it could have written.
 SCRIPTS = ('aiOS/tools/vault/research-capture.py', *_names(_AGENTS.get('scripts')))
+#: The heads whose arguments may hold a quoted newline (`commands_joins_and_writes`).
+#: Each hook names its own: a multi-line value is safe only where the hook knows the
+#: program takes it as one value.
+MULTILINE_HEADS = ('python', 'python3')
 
 #: Where a read-only `curl` may reach, from `agents.researcher.curlHosts`: URL prefixes
 #: (`https://dev.example.test/`) or bare host names. Empty by default, which refuses
@@ -186,11 +190,6 @@ EXPANSION_CHARS = set('{}*?[')
 #: macOS bash reads a UTF-8 name a byte at a time and takes some bytes for letters, so it
 #: expands `ê=~/x` (QA of #40) — and a refusal too many is the safe side.
 ASSIGNMENT_NAME = re.compile(r'(?:[A-Za-z_]|[^\x00-\x7f])(?:[A-Za-z0-9_]|[^\x00-\x7f])*\+?')
-
-#: The heads whose arguments may hold a quoted newline (`commands_joins_and_writes`).
-#: Each hook names its own: a multi-line value is safe only where the hook knows the
-#: program takes it as one value.
-MULTILINE_HEADS = ('python', 'python3')
 
 
 class _Reject(Exception):
@@ -270,6 +269,8 @@ def _lex(command: str) -> list[tuple[str, str]]:
                 raise _Reject(f'`{char}` inside double quotes expands; spell the value out')
             elif char == '\\' and i + 1 < n:
                 following = command[i + 1]
+                if following == '\n':
+                    raise _Reject('a backslash before a newline — the shell deletes both')
                 mark_quoted()
                 word += following if following in '$`"\\' else '\\' + following
                 i += 1
@@ -283,6 +284,8 @@ def _lex(command: str) -> list[tuple[str, str]]:
         elif char == '\\':
             if i + 1 >= n:
                 raise _Reject('a trailing backslash')
+            if command[i + 1] == '\n':
+                raise _Reject('a backslash before a newline — the shell deletes both')
             mark_quoted()
             word += command[i + 1]
             started, plain_digits = True, False
@@ -391,8 +394,7 @@ def commands_joins_and_writes(command: str):
 
     **Strict on purpose.** Plain words joined by `&&` or `|`, with only the
     redirections `[n]>&m`, `[n]>/dev/null`, `&>/dev/null` and a write to a named file
-    (`>`, `>>`, `>|`, `&>`), which `refuse_bash` gives the Write rule. No newlines outside
-    '…', no
+    (`>`, `>>`, `>|`, `&>`), which `refuse_bash` gives the Write rule. No newlines outside '…', no
     comments, no `;`, `||`, lone `&`, subshells, heredocs or input redirections, no
     unquoted `$`, backtick, brace or glob, no leading `NAME=value`.
     """
@@ -432,8 +434,9 @@ def commands_joins_and_writes(command: str):
         # argument of a head in MULTILINE_HEADS may hold one, never its first two words.
         if any('\n' in word for word in (*words[:2], *targets)) or (
                 words[0] not in MULTILINE_HEADS and any('\n' in word for word in words)):
-            return None, ('a newline inside quotes — only an argument of a named script '
-                          'may span lines'), [], []
+            return None, ('a newline inside quotes — ' + (
+                'only an argument of a named script may span lines' if MULTILINE_HEADS
+                else 'one line per command')), [], []
     for words in out:
         if ENV_ASSIGN.match(words[0]):
             return None, (f'`{words[0]}` — a leading NAME=value can turn a read into a '

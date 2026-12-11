@@ -673,6 +673,11 @@ class TestRoundTwoOfReview(ScopeCase):
                         'git -C /tmp/claude/scratch\\\npad/x status',
                         "echo 'a\nb'", 'echo "a\nb"', "git log --grep 'a\nb'"):
             self.assertRefused(command)
+        # The reader itself refuses these, before any rule about which command it is.
+        for command in ('git log\nls', 'git log "a\nb"', 'git log a\\\nb', 'git log "a\\\nb"'):
+            with self.subTest(command=command), self.assertRaises(scope._Reject):
+                scope._lex(command)
+        self.assertIn('one line per command', scope.refuse_bash("git log --grep 'a\nb'"))
 
     def test_unittest_and_the_runner_run_only_from_a_review_tree(self):
         # `-m` puts the working directory first on sys.path: a `unittest` package

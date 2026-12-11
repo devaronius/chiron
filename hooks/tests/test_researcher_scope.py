@@ -172,6 +172,24 @@ class TestRoundTwoOfReview(ScopeCase):
         with mock.patch.object(scope, 'SCRIPTS', (script,)):
             self.assertAllowed(f"python3 {script} publish --description 'one\ntwo\\\nthree'")
             self.assertEqual(scope._lex("x 'a\\\nb'"), [('word', 'x'), ('word', 'a\\\nb')])
+            # What the shell would read differently stays refused under the script too:
+            # a continuation (deleted, in "…" as well), a newline outside '…' (a second
+            # command), and a `#` after one (the rest never runs).
+            for command in (f'python3 {script} publish "a\\\nb"',
+                            f'python3 {script} publish a\\\nb',
+                            f"python3 {script} publish 'a'\\\n'b'",
+                            f"python3 {script} publish 'a'\n'b'",
+                            f'python3 {script} publish x\nls',
+                            f'python3 {script} publish \\\n#x | cat',
+                            f'python3 {script} publish \\\n# && ls /'):
+                with self.subTest(command=command):
+                    self.assertRefused(command)
+            # The first two words never hold one, whatever the head's own rule would say.
+            for command in ("python3 'a\nb' show", "'python3\n' x show"):
+                with self.subTest(command=command):
+                    parsed, reason, _, _ = scope.commands_joins_and_writes(command)
+                    self.assertIsNone(parsed)
+                    self.assertIn('newline', reason)
             # Not in the interpreter or the script path, not in "…", not for another head.
             for command in (f"python3 '{script}\n' show", f"'python3\n' {script} show",
                             f'python3 {script} publish --description "one\ntwo"',

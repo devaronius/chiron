@@ -28,7 +28,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   was refused, quoted or not, so a publish with a multi-line description failed. A newline
   inside `'…'` is now read as the shell reads it, and only an argument of a configured
   script may hold one; for every other command, and in the inspector hook, it stays
-  refused.
+  refused. A backslash before a newline is refused everywhere outside `'…'`. The
+  researcher runbook's one-command note says so.
 - **`test_a_configured_script_is_allowed` no longer fails where `research.py` is
   configured** (#109), which is what the researcher runbook prescribes.
 
