@@ -4,6 +4,7 @@
 aiOS/tools/run-tests.sh                                       # every shipped suite
 aiOS/tools/run-tests.sh --coverage                            # the same, with line coverage
 python3 -m unittest discover -s .claude/hooks/tests           # this suite only
+python3 -m unittest discover -s .claude/hooks/local/tests     # the project's own hook tests
 ```
 
 Stdlib `unittest`, no dependencies. Each hook is loaded by path — their filenames are
