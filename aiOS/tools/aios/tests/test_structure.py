@@ -14,6 +14,10 @@ chiron ships no agent queue, and `run-tests.sh` discovers every `tests/` folder 
 
 A consumer's own scripts under `<group>/local/` are theirs, not the package's, and are
 left out of every scan.
+
+A project's own structure tests sit in a file beside this one and import it. `TOOLS`,
+`REPO`, `rel` and `private_reaches` are public for that: a project that reached for a
+`_name` here would break the rule `private_reaches` enforces.
 """
 from __future__ import annotations
 
@@ -41,7 +45,7 @@ def _is_test(path: pathlib.Path) -> bool:
     return 'tests' in path.relative_to(TOOLS).parts
 
 
-def _rel(path: pathlib.Path) -> str:
+def rel(path: pathlib.Path) -> str:
     return path.relative_to(REPO).as_posix()
 
 
@@ -85,7 +89,7 @@ def _sys_path_lines(path: pathlib.Path) -> list[str]:
 
 class GivenThePackageModules(unittest.TestCase):
     def test_when_scanned_then_none_touches_sys_path(self):
-        offenders = [_rel(p) for p in PACKAGE_MODULES if _sys_path_lines(p)]
+        offenders = [rel(p) for p in PACKAGE_MODULES if _sys_path_lines(p)]
         self.assertEqual(offenders, [], 'a package module is imported, never run — it must not '
                                         'edit sys.path; the entry script that runs it does')
 
@@ -93,7 +97,7 @@ class GivenThePackageModules(unittest.TestCase):
 class GivenTheEntryScripts(unittest.TestCase):
     def test_when_scanned_then_each_carries_only_the_one_bootstrap_line(self):
         self.assertTrue(ENTRY_SCRIPTS)
-        offenders = [_rel(p) for p in ENTRY_SCRIPTS
+        offenders = [rel(p) for p in ENTRY_SCRIPTS
                      if _sys_path_lines(p) not in ([], [BOOTSTRAP])]
         self.assertEqual(offenders, [],
                          f'an entry script may touch sys.path only with:\n  {BOOTSTRAP}')
@@ -101,7 +105,7 @@ class GivenTheEntryScripts(unittest.TestCase):
 
 # ── private names ───────────────────────────────────────────────
 
-def _private_reaches(path: pathlib.Path) -> set[str]:
+def private_reaches(path: pathlib.Path) -> set[str]:
     """Each way `path` reaches a `_name` of another module of ours."""
     tree = _tree(path)
     modules: set[str] = set()       # local names bound to one of our modules
@@ -128,12 +132,12 @@ def _private_reaches(path: pathlib.Path) -> set[str]:
                 and node.value.id in modules and node.attr.startswith('_')
                 and not node.attr.startswith('__')):
             found.add(f'{node.value.id}.{node.attr}')
-    return {f'{_rel(path)}: {reach}' for reach in found}
+    return {f'{rel(path)}: {reach}' for reach in found}
 
 
 class GivenEveryModuleOfOurs(unittest.TestCase):
     def test_when_scanned_then_none_reaches_into_another_modules_private_names(self):
-        found = set().union(*(_private_reaches(p) for p in PACKAGE_MODULES + ENTRY_SCRIPTS))
+        found = set().union(*(private_reaches(p) for p in PACKAGE_MODULES + ENTRY_SCRIPTS))
         self.assertEqual(sorted(found), [],
                          'a `_name` is private to its module: make it public or keep the '
                          'caller out')
@@ -145,7 +149,7 @@ class GivenTheSubpackages(unittest.TestCase):
     def test_when_scanned_then_none_imports_relatively(self):
         # Every scan in this file reads absolute `aios.*` names. A relative import would
         # pass all of them unseen.
-        offenders = [f'{_rel(p)}:{node.lineno}' for p in PACKAGE_MODULES
+        offenders = [f'{rel(p)}:{node.lineno}' for p in PACKAGE_MODULES
                      for node in ast.walk(_tree(p))
                      if isinstance(node, ast.ImportFrom) and node.level]
         self.assertEqual(offenders, [], 'import aios modules by their absolute name')
@@ -163,9 +167,9 @@ class GivenTheSubpackages(unittest.TestCase):
                 for name in names:
                     top = name.split('.')
                     if top[0] == 'aios' and len(top) > 1 and top[1] not in allowed:
-                        offenders.append(f'{_rel(path)}: {name}')
+                        offenders.append(f'{rel(path)}: {name}')
                     elif top[0] in OURS - {'aios'}:
-                        offenders.append(f'{_rel(path)}: {name} (an entry script)')
+                        offenders.append(f'{rel(path)}: {name} (an entry script)')
         self.assertEqual(offenders, [], 'aios subpackages depend on core only — share through '
                                         'core, never sideways')
 
@@ -188,7 +192,7 @@ class GivenTheTests(unittest.TestCase):
 
     def test_when_each_entry_script_is_loaded_then_it_imports_cleanly(self):
         for path in ENTRY_SCRIPTS:
-            with self.subTest(script=_rel(path)):
+            with self.subTest(script=rel(path)):
                 proc = subprocess.run(
                     [sys.executable, '-c',
                      # as `python3 <script>` would: the script's folder first on sys.path
