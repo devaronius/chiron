@@ -31,12 +31,13 @@ suites="$(find "$here/aiOS/tools" "$here/.claude" -type d -name tests -not -path
 
 # `--list` is the same discovery with nothing run, so a project's own structure test can
 # ask which `tests/` folders are covered instead of copying the `find` above.
+case " $* " in *" --list "*) mode="--list" ;; esac          # wherever it stands
 if [ "$mode" = "--list" ]; then
   if [ -z "$suites" ]; then
     echo "No test suites found under aiOS/tools/**/tests or .claude/**/tests." >&2
     exit 1
   fi
-  for suite in $suites; do printf '%s\n' "${suite#"$here"/}"; done
+  while IFS= read -r suite; do printf '%s\n' "${suite#"$here"/}"; done <<<"$suites"
   exit 0
 fi
 
@@ -65,11 +66,13 @@ if [ "$mode" = "--coverage" ]; then
   fi
 fi
 
-for suite in $suites; do
+# Read by line, never split on spaces: a path with a space in it is still one suite.
+while IFS= read -r suite; do
+  [ -n "$suite" ] || continue
   found=$((found + 1))
   run_suite "$suite" "${suite#"$here"/}"
   [ $? -eq 0 ] || failed+=("${suite#"$here"/}")
-done
+done <<<"$suites"
 
 echo
 # An unmatched glob would otherwise exit 0 having run nothing — a green result that

@@ -16,6 +16,11 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   test can now assert that every tooling `tests/` folder is covered without keeping a
   second runner or a copy of the discovery. The inspector may run it.
 
+### Fixed
+
+- **`run-tests.sh` keeps a suite path with a space in it whole** (#124). The run split
+  it into fragments and failed on each.
+
 ## [4.7.3] — 2026-12-12
 
 ### Changed

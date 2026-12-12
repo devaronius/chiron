@@ -191,6 +191,20 @@ check "--list prints only suite folders, relative to the repo" \
 check "--list leaves out a tests/ folder with no test file" "$(grep -c retired <<<"$listed")" "0"
 check "--list runs nothing" "$(grep -cE '^(Ran|OK|all [0-9]+ suites)' <<<"$listed")" "0"
 rmdir "$T/aiOS/tools/retired/tests" "$T/aiOS/tools/retired"
+check "--list is honoured after another option" \
+  "$( cd "$T" && bash aiOS/tools/run-tests.sh -v --list 2>&1 )" "$listed"
+# A path with a space in it is one suite, for the list and for the run alike.
+SP="$WORK/sp ace"; mkdir -p "$SP/aiOS/tools/my tool/tests"
+cp "$T/aiOS/tools/run-tests.sh" "$SP/aiOS/tools/run-tests.sh"
+printf 'import unittest\nclass T(unittest.TestCase):\n    def test_it(self): pass\n' \
+  > "$SP/aiOS/tools/my tool/tests/test_it.py"
+check "--list keeps a path with a space whole" \
+  "$( cd "$SP" && bash aiOS/tools/run-tests.sh --list 2>&1 )" "aiOS/tools/my tool/tests"
+check "and a run there runs that one suite" \
+  "$( cd "$SP" && bash aiOS/tools/run-tests.sh 2>&1 | tail -1 )" "all 1 suites pass"
+rm "$SP/aiOS/tools/my tool/tests/test_it.py"
+listed=$( cd "$SP" && bash aiOS/tools/run-tests.sh --list 2>/dev/null ); rc=$?
+check "--list with no suites exits 1 and prints none" "$rc|$listed" "1|"
 # A project writes schedules of its own, and they owe chiron's off switch nothing (#107).
 printf -- '---\nname: nightly-own\nrequires: []\n---\n\nThe project wrote this one.\n' > "$T/aiOS/schedules/nightly-own.md"
 out=$( cd "$T" && bash aiOS/tools/run-tests.sh 2>&1 )
