@@ -7,6 +7,17 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Changed
+
+- **`test_structure.py` gives a project's own structure tests public names** (#121).
+  `private_reaches` and `rel` lose their underscore. A project keeps its own structural
+  rules in a test file beside chiron's and imports these helpers; with private names it
+  reached into another module's `_name`, and a rename here broke it unseen. A test now
+  pins the public names (`TOOLS`, `REPO`, `OURS`, `rel`, `private_reaches`). A project
+  that imported `_private_reaches` or `_rel` switches to the new names.
+
 ## [4.7.2] — 2026-12-12
 
 ### Fixed
