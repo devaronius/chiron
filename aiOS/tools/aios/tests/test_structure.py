@@ -16,8 +16,9 @@ A consumer's own scripts under `<group>/local/` are theirs, not the package's, a
 left out of every scan.
 
 A project's own structure tests sit in a file beside this one and import it. `TOOLS`,
-`REPO`, `rel` and `private_reaches` are public for that: a project that reached for a
-`_name` here would break the rule `private_reaches` enforces.
+`REPO`, `OURS`, `rel` and `private_reaches` are public for that, and a test below pins
+them. A `_name` here is this file's own: no scan covers a test file, so nothing flags a
+project that reaches for one.
 """
 from __future__ import annotations
 
@@ -141,6 +142,12 @@ class GivenEveryModuleOfOurs(unittest.TestCase):
         self.assertEqual(sorted(found), [],
                          'a `_name` is private to its module: make it public or keep the '
                          'caller out')
+
+    def test_when_a_project_imports_this_file_then_the_names_it_reuses_are_there(self):
+        for name in ('TOOLS', 'REPO', 'OURS', 'rel', 'private_reaches'):
+            self.assertIn(name, globals(),
+                          f'{name} is imported by projects\' own structure tests: '
+                          'renaming it breaks them where this suite cannot see')
 
 
 # ── layering ────────────────────────────────────────────────────
