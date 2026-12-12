@@ -4,6 +4,7 @@
 #   aiOS/tools/run-tests.sh              all suites
 #   aiOS/tools/run-tests.sh -v           unittest's per-test output
 #   aiOS/tools/run-tests.sh --coverage   line coverage over aiOS/tools and .claude
+#   aiOS/tools/run-tests.sh --list       the suites a run would run, and run none
 #
 # No network, no fixtures outside a temp directory, nothing that needs a PAT: the tools
 # under test are pure, and the ones that are not are stubbed by their own suites.
@@ -27,6 +28,17 @@ found=0
 # nothing.
 suites="$(find "$here/aiOS/tools" "$here/.claude" -type d -name tests -not -path '*/__pycache__/*' 2>/dev/null \
           | while read -r d; do ls "$d"/test_*.py >/dev/null 2>&1 && printf '%s\n' "$d"; done | sort)"
+
+# `--list` is the same discovery with nothing run, so a project's own structure test can
+# ask which `tests/` folders are covered instead of copying the `find` above.
+if [ "$mode" = "--list" ]; then
+  if [ -z "$suites" ]; then
+    echo "No test suites found under aiOS/tools/**/tests or .claude/**/tests." >&2
+    exit 1
+  fi
+  for suite in $suites; do printf '%s\n' "${suite#"$here"/}"; done
+  exit 0
+fi
 
 run_suite () {                                   # $1 = suite dir, $2 = label
   if [ "$mode" = "-v" ]; then

@@ -7,6 +7,15 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **`run-tests.sh --list` prints the suites a run would run** (#124), one folder per
+  line, relative to the repo, in run order, and runs none. A project's own structure
+  test can now assert that every tooling `tests/` folder is covered without keeping a
+  second runner or a copy of the discovery. The inspector may run it.
+
 ## [4.7.3] — 2026-12-12
 
 ### Changed

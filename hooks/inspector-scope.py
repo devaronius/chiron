@@ -318,7 +318,7 @@ UNITTEST_RE = re.compile(
 # `2>&1` and `2>/dev/null` are allowed: a failing run is unreadable without them and
 # neither names a file. A `>` to a path is taken off by the reader and given the Write rule.
 RUNNER_RE = re.compile(
-    r'^(?:\./)?\S*aiOS/tools/run-tests\.sh(?:\s+-v|\s+--coverage)?'
+    r'^(?:\./)?\S*aiOS/tools/run-tests\.sh(?:\s+-v|\s+--coverage|\s+--list)?'
     r'(?:\s+2>(?:&1|/dev/null))?\s*$')
 REPORTER_RE = re.compile(
     r'^python3?\s+(\S*(?:' +

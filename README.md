@@ -179,7 +179,7 @@ layering rules. Every path a tool had before still works — `vault/vault_lib.py
 ### Tests ship with the tooling
 
 `aiOS/tools/run-tests.sh` discovers every Python suite under `aiOS/tools/**/tests` and
-`.claude/**/tests` and runs them; `--coverage` adds line coverage when `coverage.py` is
+`.claude/**/tests` and runs them; `--list` prints them without running any; `--coverage` adds line coverage when `coverage.py` is
 installed, and says so plainly when it is not. The suites ship **into the consumer repo**
 rather than staying upstream, so a vault can verify its own copy after an upgrade instead of
 trusting that a change landed cleanly. They touch no network and no tracker.

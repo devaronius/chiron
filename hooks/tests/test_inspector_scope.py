@@ -357,6 +357,7 @@ class TestToolchain(ScopeCase):
         for command in ('./aiOS/tools/run-tests.sh', 'aiOS/tools/run-tests.sh',
                         './aiOS/tools/run-tests.sh -v',
                         './aiOS/tools/run-tests.sh --coverage',
+                        './aiOS/tools/run-tests.sh --list',
                         '/Users/x/wt/aiOS/tools/run-tests.sh'):
             self.assertAllowed(command)
 
