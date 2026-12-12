@@ -41,13 +41,15 @@ if [ "$mode" = "--list" ]; then
   exit 0
 fi
 
+# A suite gets an empty stdin: one that read the real one would eat the list of suites
+# still to run, or wait on a terminal for ever.
 run_suite () {                                   # $1 = suite dir, $2 = label
   if [ "$mode" = "-v" ]; then
     printf '%s\n' "--- $2"
-    $PY -m unittest discover -s "$1" -v
+    $PY -m unittest discover -s "$1" -v </dev/null
   else
     local output status
-    output="$($PY -m unittest discover -s "$1" 2>&1)"; status=$?
+    output="$($PY -m unittest discover -s "$1" 2>&1 </dev/null)"; status=$?
     printf '%-44s %s\n' "$2" "$(printf '%s' "$output" | grep -E '^(OK|FAILED|Ran)' | tr '\n' ' ')"
     [ $status -eq 0 ] || printf '%s\n' "$output"
     return $status

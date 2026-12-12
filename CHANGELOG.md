@@ -14,7 +14,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **`run-tests.sh --list` prints the suites a run would run** (#124), one folder per
   line, relative to the repo, in run order, and runs none. A project's own structure
   test can now assert that every tooling `tests/` folder is covered without keeping a
-  second runner or a copy of the discovery. The inspector may run it.
+  second runner or a copy of the discovery. It is honoured wherever it stands among
+  the options. The inspector may run it.
 
 ### Fixed
 
