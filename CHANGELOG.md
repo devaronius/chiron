@@ -7,6 +7,27 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **`run-tests.sh --list` prints the suites a run would run** (#124), one folder per
+  line, relative to the repo, in run order, and runs none. A project's own structure
+  test can now assert that every tooling `tests/` folder is covered without keeping a
+  second runner or a copy of the discovery. It is honoured wherever it stands among
+  the options. The inspector may run it.
+
+### Fixed
+
+- **`run-tests.sh` keeps a suite path with a space in it whole** (#124). The run split
+  it into fragments and failed on each.
+
+### Changed
+
+- **`run-tests.sh` gives each suite an empty stdin** (#124). A suite that read the
+  runner's stdin could eat the list of suites still to run. A suite that was fed through
+  `data | run-tests.sh` now reads nothing.
+
 ## [4.7.3] — 2026-12-12
 
 ### Changed

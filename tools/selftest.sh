@@ -179,6 +179,42 @@ done
 out=$( cd "$T" && bash aiOS/tools/run-tests.sh 2>&1 )
 grep -qE "^all [0-9]+ suites pass" <<<"$out" && ok "every shipped suite passes where installed" \
                                       || { bad "every shipped suite passes where installed"; printf '%s\n' "$out" | tail -12; }
+# `--list` names the suites a run would run and runs none (#124). A project's own structure
+# test asks it which `tests/` folders are covered, so it has to agree with a real run.
+count=$(sed -nE 's/^all ([0-9]+) suites pass.*/\1/p' <<<"$out")
+mkdir -p "$T/aiOS/tools/retired/tests"
+listed=$( cd "$T" && bash aiOS/tools/run-tests.sh --list 2>&1 ); rc=$?
+check "--list exits 0" "$rc" "0"
+check "--list names as many suites as a run runs" "$(grep -c . <<<"$listed")" "$count"
+check "--list prints only suite folders, relative to the repo" \
+  "$(grep -cvE '^(aiOS/tools|\.claude)/.*tests$' <<<"$listed")" "0"
+check "--list leaves out a tests/ folder with no test file" "$(grep -c retired <<<"$listed")" "0"
+check "--list runs nothing" "$(grep -cE '^(Ran|OK|all [0-9]+ suites)' <<<"$listed")" "0"
+rmdir "$T/aiOS/tools/retired/tests" "$T/aiOS/tools/retired"
+check "--list is honoured after another option" \
+  "$( cd "$T" && bash aiOS/tools/run-tests.sh -v --list 2>&1 )" "$listed"
+# A path with a space in it is one suite, for the list and for the run alike.
+SP="$WORK/sp ace"; mkdir -p "$SP/aiOS/tools/my tool/tests"
+cp "$T/aiOS/tools/run-tests.sh" "$SP/aiOS/tools/run-tests.sh"
+printf 'import unittest\nclass T(unittest.TestCase):\n    def test_it(self): pass\n' \
+  > "$SP/aiOS/tools/my tool/tests/test_it.py"
+check "--list keeps a path with a space whole" \
+  "$( cd "$SP" && bash aiOS/tools/run-tests.sh --list 2>&1 )" "aiOS/tools/my tool/tests"
+check "and a run there runs that one suite" \
+  "$( cd "$SP" && bash aiOS/tools/run-tests.sh 2>&1 | tail -1 )" "all 1 suites pass"
+# A suite that reads stdin must not eat the list of suites still to run.
+mkdir -p "$SP/aiOS/tools/zz/tests"
+printf 'import sys, unittest\nclass T(unittest.TestCase):\n    def test_it(self): sys.stdin.read()\n' \
+  > "$SP/aiOS/tools/my tool/tests/test_it.py"
+cp "$SP/aiOS/tools/my tool/tests/test_it.py" "$SP/aiOS/tools/zz/tests/test_zz.py"
+check "a suite that reads stdin leaves the later suites to run" \
+  "$( cd "$SP" && bash aiOS/tools/run-tests.sh 2>&1 | tail -1 )" "all 2 suites pass"
+check "and with -v too" \
+  "$( cd "$SP" && bash aiOS/tools/run-tests.sh -v 2>&1 | tail -1 )" "all 2 suites pass"
+rm -r "$SP/aiOS/tools/zz"
+rm "$SP/aiOS/tools/my tool/tests/test_it.py"
+listed=$( cd "$SP" && bash aiOS/tools/run-tests.sh --list 2>/dev/null ); rc=$?
+check "--list with no suites exits 1 and prints none" "$rc|$listed" "1|"
 # A project writes schedules of its own, and they owe chiron's off switch nothing (#107).
 printf -- '---\nname: nightly-own\nrequires: []\n---\n\nThe project wrote this one.\n' > "$T/aiOS/schedules/nightly-own.md"
 out=$( cd "$T" && bash aiOS/tools/run-tests.sh 2>&1 )
