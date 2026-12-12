@@ -295,9 +295,10 @@ REQUIRED_FLAGS = {'aiOS/tools/vault/vault-report.py': '--stdout'}
 # without waiting on all of them. `-I` isolates the interpreter from the cwd and is
 # harmless; `-t` would move the import root and is refused by not being matched. The
 # package's suites nest (`aiOS/tools/aios/core/tests`), so a tools path may be deep.
+# A project's own hook tests sit in `.claude/hooks/local/tests`, which the runner runs too.
 UNITTEST_RE = re.compile(
     r'^python3?\s+(?:-I\s+)?-m\s+unittest\s+discover\s+-s\s+'
-    r'(\S*(?:\.claude/hooks/tests|\.claude/skills/[\w-]+/tests|aiOS/tools/(?:[\w-]+/)+tests))/?'
+    r'(\S*(?:\.claude/hooks/(?:local/)?tests|\.claude/skills/[\w-]+/tests|aiOS/tools/(?:[\w-]+/)+tests))/?'
     r'(?:\s+-p\s+[\w*.]+)?(?:\s+-v)?(?:\s+2>(?:&1|/dev/null))?\s*$')
 
 # The repo's own test runner. A PR body's test counts are among the most-quoted and

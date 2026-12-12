@@ -317,6 +317,8 @@ class TestReportersAndSuites(ScopeCase):
             # the aios package's suites nest a level deeper
             'python3 -m unittest discover -s aiOS/tools/aios/core/tests',
             'python3 -m unittest discover -s aiOS/tools/aios/tests',
+            # a project's own hook tests, beside the framework's
+            'python3 -m unittest discover -s .claude/hooks/local/tests',
         ):
             self.assertAllowed(command)
 
@@ -338,6 +340,8 @@ class TestReportersAndSuites(ScopeCase):
             'python3 -m unittest discover -s aiOS/tools/vault/tests -t /',
             'python3 -m unittest discover -s aiOS/tools/vault/tests > /tmp/out',
             'python3 -X dev -m unittest discover -s .claude/hooks/tests',
+            'python3 -m unittest discover -s .claude/hooks/local',
+            'python3 -m unittest discover -s .claude/hooks/other/tests',
         ):
             self.assertRefused(command)
 

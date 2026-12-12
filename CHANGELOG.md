@@ -7,6 +7,15 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Fixed
+
+- **The inspector may run a project's own hook suite alone** (#119). `python3 -m unittest
+  discover -s .claude/hooks/local/tests` was refused, though `hooks/tests/README.md` puts a
+  project's hook tests there; a reviewer could reach that suite only by running every
+  suite.
+
 ## [4.7.1] — 2026-12-11
 
 ### Changed
