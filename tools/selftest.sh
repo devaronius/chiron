@@ -209,6 +209,8 @@ printf 'import sys, unittest\nclass T(unittest.TestCase):\n    def test_it(self)
 cp "$SP/aiOS/tools/my tool/tests/test_it.py" "$SP/aiOS/tools/zz/tests/test_zz.py"
 check "a suite that reads stdin leaves the later suites to run" \
   "$( cd "$SP" && bash aiOS/tools/run-tests.sh 2>&1 | tail -1 )" "all 2 suites pass"
+check "and with -v too" \
+  "$( cd "$SP" && bash aiOS/tools/run-tests.sh -v 2>&1 | tail -1 )" "all 2 suites pass"
 rm -r "$SP/aiOS/tools/zz"
 rm "$SP/aiOS/tools/my tool/tests/test_it.py"
 listed=$( cd "$SP" && bash aiOS/tools/run-tests.sh --list 2>/dev/null ); rc=$?
