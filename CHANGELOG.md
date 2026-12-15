@@ -7,6 +7,17 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Fixed
+
+- **A ticket branch cut from a fresh effort branch reads its own copy of the effort note**
+  (#135). With a base, `builds_on` answered yes only when the ticket branch and the effort
+  shared a commit the base lacked, so a branch cut from an effort with no commit of its
+  own yet, which is how every effort starts, read the note from the effort tip: its own
+  closed items read open and the ledger's redraw skipped the note. A ref that carries the
+  whole effort now builds on it, with or without a base.
+
 ## [4.9.0] — 2026-12-15
 
 ### Added
