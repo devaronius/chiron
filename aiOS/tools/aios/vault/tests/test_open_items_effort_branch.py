@@ -125,6 +125,16 @@ class ReadFromTheEffortBranch(EffortRepo):
         (self.repo.source / NOTE).write_text(conn(False), encoding='utf-8')
         self.assertEqual(self.build(self.repo.items()).read_from, '')
 
+    def test_a_ticket_branch_cut_from_a_fresh_effort_reads_its_own_copy(self):
+        # Every effort starts with no commit of its own, so a ticket branch cut from it
+        # shares only base commits with it (#135). It still builds on the whole effort.
+        self.repo.git('branch', '-q', '-f', BRANCH, 'main')
+        self.repo.git('checkout', '-q', '-b', 'feat/banner', BRANCH)
+        self.repo.commit(**{NOTE: conn(True)})
+        self.repo.git('checkout', '-q', 'main')
+        build = self.build(self.repo.items(ref='feat/banner'))
+        self.assertEqual((build.status, build.read_from, build.away), ('done', '', False))
+
     def test_the_remote_branch_wins_over_a_stale_local_one(self):
         self.repo.git('update-ref', f'refs/remotes/origin/{BRANCH}', BRANCH)
         self.repo.git('branch', '-q', '-f', BRANCH, 'main')   # local behind: build open
