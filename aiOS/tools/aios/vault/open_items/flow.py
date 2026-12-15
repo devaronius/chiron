@@ -12,7 +12,7 @@ from pathlib import Path
 from aios.vault.open_items import graph
 from aios.vault.open_items.claims import claims_dir, read_claims
 from aios.vault.open_items.items import (Item, blockers_done, efforts_done, item_id, scan,
-                                        sort_key, ticket_of)
+                                        seen_by, sort_key, ticket_of)
 
 
 def carriers(items) -> dict[str, list[Item]]:
@@ -33,10 +33,11 @@ def tickets_done(it: Item, items) -> bool:
 
     A ticket no vault item carries is not done: offline there is no board to ask, and
     reading it as merged would offer a story whose blocker may still be open. Nor is one
-    whose carriers disagree, whichever of them the scan meets last.
+    whose carriers disagree, whichever of them the scan meets last. A carrier on an effort
+    branch is read as the waiter's branch sees it (`seen_by`).
     """
     by_ticket = carriers(items)
-    return all(by_ticket.get(t) and all(c.status == "done" for c in by_ticket[t])
+    return all(by_ticket.get(t) and all(seen_by(it, c) == "done" for c in by_ticket[t])
                for t in it.blocked_by)
 
 
@@ -486,6 +487,10 @@ def render_flow(items, effort: str, write: bool, source: Path) -> tuple[int, str
     block = graph.render(flow_model(items, effort, {}))
     if not write:
         return 0, block
+    branch = next((i.branch for i in items if i.owner == effort and i.away), "")
+    if branch:
+        return 1, (f"{note.relative_to(source).as_posix()}: nothing written — it belongs "
+                   f"to {branch} while the effort runs; redraw it there")
     try:
         done = graph.write(note, block)
     except graph.GraphError as exc:
@@ -500,13 +505,16 @@ def redraw_graphs(items, source: Path, today: dt.date) -> list[str]:
     Run by the ledger, the command everyone runs after a status change, so a change lands
     in the same PR as every graph it moves — the other map of an effort blocker included.
     Only a note that already carries the graph markers is touched: drawing a first graph
-    is charting's call (`--flow --write`). Claims are left out, as in `render_flow`.
+    is charting's call (`--flow --write`). Nor one marked with an effort branch this
+    checkout does not build on: its task flow is redrawn there, even when the branch
+    could not be read here. Claims are left out, as in `render_flow`.
     A rewritten note's frontmatter `updated:` becomes [today], or a check
     that every changed note carries today's date would fail the change that merely ran
     the ledger.
     """
     written = []
-    for rel in sorted({i.src for i in items if i.src.startswith("efforts/")}):
+    for rel in sorted({i.src for i in items if i.src.startswith("efforts/")
+                       and not i.away}):
         note = source / rel
         try:
             text = note.read_text(encoding="utf-8")
