@@ -7,3 +7,11 @@ updates:
       interval: weekly
     commit-message:
       prefix: "build(deps)"
+
+  # The Release workflow's actions, pinned to commit SHAs (#133).
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "build(deps)"
