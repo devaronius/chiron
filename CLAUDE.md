@@ -28,9 +28,12 @@ deleting them.
 
 - **`VERSION` covers `aiOS/`, `seeds/` and `skills/` as one unit.** Repo meta — `README.md`,
   `.github/`, `tools/` — is not payload and needs no CHANGELOG entry.
-- **Bumping `VERSION` and tagging is the release step, not a PR step.** See README
-  § *Contributing / releasing*; `chiron-release.py` also re-pins the marketplace plugin
-  entries, and a stale one strands installed users on whatever version they first got.
+- **Each PR adds its CHANGELOG entries under `## [Unreleased]`** (create the heading if the
+  last release cut it). A PR never touches `VERSION`, the hash files or the marketplace pins.
+- **A release is the Release workflow** (`.github/workflows/release.yml`), never a PR and
+  never a hand push to `main`. It cuts `[Unreleased]` into the new version, bumps `VERSION`,
+  re-pins the marketplace plugin entries (a stale one strands installed users on whatever
+  version they first got), tags and pushes, and only after the selftest passes.
 - **The installer overwrites files in a vault holding months of someone's notes.**
   `tools/selftest.sh` must be green before anything else — especially its CONFLICT and
   IDEMPOTENCE scenarios, which are the two whose failure destroys work silently.

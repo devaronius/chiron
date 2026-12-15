@@ -25,6 +25,10 @@ is how an upgrade tells a rule new to a vault, which it adds, from one the vault
 which it must not add back. Versions before it was kept (3.0.0–3.1.0) were filled in once
 from their tags.
 
+A release's CHANGELOG entries are written under `## [Unreleased]` as the work merges;
+`--bump`/`--set` renames that heading to `## [X.Y.Z] — <today>`, and refuses when it is
+missing or empty. A `## [X.Y.Z]` section written by hand is kept as written.
+
 Usage:
   chiron-release.py --bump patch|minor|major
   chiron-release.py --set 1.2.0
@@ -38,6 +42,7 @@ adopted rather than reported as one giant conflict.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hashlib
 import json
 import re
@@ -162,6 +167,28 @@ def check(v: str) -> int:
     return 0
 
 
+UNRELEASED_RE = re.compile(r"^## \[Unreleased\][^\n]*$", re.M)
+
+
+def cut_changelog(text: str, new: str, today: dt.date) -> tuple[str | None, str]:
+    """(the CHANGELOG with `## [Unreleased]` renamed to `## [new] — today`, or None; why not).
+
+    A `## [new]` section already written is kept as written. Otherwise `[Unreleased]` must
+    hold an entry, a line that is neither blank nor a `###` heading: a release that cut an
+    empty section would ship with nothing said about it.
+    """
+    if re.search(rf"^## \[{re.escape(new)}\]", text, re.M):
+        return text, ""
+    m = UNRELEASED_RE.search(text)
+    if not m:
+        return None, f"CHANGELOG.md has no `## [Unreleased]` or `## [{new}]` section"
+    nxt = re.search(r"^## ", text[m.end():], re.M)
+    body = text[m.end():m.end() + nxt.start()] if nxt else text[m.end():]
+    if not any(line.strip() and not line.startswith("#") for line in body.splitlines()):
+        return None, "CHANGELOG.md's `## [Unreleased]` section holds no entry"
+    return text[:m.start()] + f"## [{new}] — {today.isoformat()}" + text[m.end():], ""
+
+
 def bump(v: str, part: str) -> str:
     major, minor, patch = (list(map(int, re.findall(r"\d+", v))) + [0, 0, 0])[:3]
     if part == "major":
@@ -199,11 +226,14 @@ def main() -> int:
         return 2
 
     changelog = CHANGELOG_PATH.read_text(encoding="utf-8") if CHANGELOG_PATH.exists() else ""
-    if f"## [{new}]" not in changelog:
-        print(f"✗ CHANGELOG.md has no `## [{new}]` section — write it before releasing.",
+    cut, why = cut_changelog(changelog, new, dt.date.today())
+    if cut is None:
+        print(f"✗ {why} — write the release's entries under `## [Unreleased]` first.",
               file=sys.stderr)
         return 1
 
+    if cut != changelog:
+        CHANGELOG_PATH.write_text(cut, encoding="utf-8")
     VERSION_PATH.write_text(new + "\n", encoding="utf-8")
     pinned = marketplace_versions(new)
     added, _ = record(new, CHIRON_ROOT)
@@ -211,7 +241,8 @@ def main() -> int:
     print(f"✓ VERSION → {new}; recorded {added} payload file(s) in .chiron-hashes.json")
     if pinned:
         print(f"  pinned marketplace plugin(s) to {new}: {', '.join(pinned)}")
-    print(f"  next: git commit -am 'chore: release {new}' && git tag v{new}")
+    print(f"  next: chiron-release.py --check; then commit, tag v{new} and push. The Release "
+          "workflow does all of it: run by hand only to try a release out.")
     return 0
 
 
