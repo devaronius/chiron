@@ -6,10 +6,16 @@
 #
 # Where a failed run leaves things:
 #   - before "Open the release PR": nothing changed. Fix the cause, start a new run.
-#   - the PR is open but not merged: close it and delete its release/vX.Y.Z branch before a
-#     new run; the "Refuse a leftover" step stops one that would collide with it.
-#   - merged but not tagged: tag the merge commit by hand, `git tag vX.Y.Z <commit>` and
-#     `git push origin vX.Y.Z`, after checking it is the release commit.
+#   - release/vX.Y.Z is pushed, with or without its PR, but not merged: close the PR if
+#     there is one and delete the branch before a new run; "Refuse a leftover" stops a run
+#     that would collide with it.
+#   - merged but not tagged, the merge commit being the release tree: tag it by hand,
+#     `git tag vX.Y.Z <commit>` and `git push origin vX.Y.Z`, and delete release/vX.Y.Z.
+#   - merged but not tagged because main moved under the run: the merge commit is not the
+#     release tree. Check out the merge commit and run `chiron-release.py --check`; tag it
+#     only if that passes, otherwise cut a patch release.
+#   - tagged, but deleting release/vX.Y.Z failed: the release is complete; delete the
+#     branch by hand.
 # A re-run of an old run keeps its old commit: start a new run instead.
 name: Release
 
@@ -63,7 +69,7 @@ jobs:
         run: |
           v=$(cat VERSION)
           if git ls-remote --exit-code origin "refs/heads/release/v$v" "refs/tags/v$v" >/dev/null; then
-            echo "::error::release/v$v or v$v already exists on origin: an earlier run stopped part-way. Close its PR and delete the branch, then start a new run."
+            echo "::error::release/v$v or v$v already exists on origin: an earlier run stopped part-way. Close its PR if there is one and delete the branch, then start a new run (see this workflow's header)."
             exit 1
           fi
 
@@ -109,7 +115,7 @@ jobs:
           # The squash must hold exactly the release commit's tree, or main moved under it
           # and the tag would name files the hash history never recorded.
           if [ "$(git rev-parse "$merge^{tree}")" != "$(git rev-parse "$SHA^{tree}")" ]; then
-            echo "::error::$merge is not the release tree (main moved during the run): v$VERSION is not tagged. Check it, then tag by hand."
+            echo "::error::$merge is not the release tree (main moved during the run): v$VERSION is not tagged. Run chiron-release.py --check at that commit and tag it only if it passes; otherwise cut a patch release."
             exit 1
           fi
           git tag "v$VERSION" "$merge"

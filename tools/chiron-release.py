@@ -241,8 +241,8 @@ def main() -> int:
     print(f"✓ VERSION → {new}; recorded {added} payload file(s) in .chiron-hashes.json")
     if pinned:
         print(f"  pinned marketplace plugin(s) to {new}: {', '.join(pinned)}")
-    print(f"  next: chiron-release.py --check; then commit, tag v{new} and push. The Release "
-          "workflow does all of it: run by hand only to try a release out.")
+    print(f"  next: chiron-release.py --check. A release is the Release workflow, which "
+          f"merges this through a PR and tags it v{new}: run this by hand only to try one out.")
     return 0
 
 
