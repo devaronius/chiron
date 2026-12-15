@@ -487,10 +487,10 @@ def render_flow(items, effort: str, write: bool, source: Path) -> tuple[int, str
     block = graph.render(flow_model(items, effort, {}))
     if not write:
         return 0, block
-    branch = next((i.read_from for i in items if i.owner == effort and i.read_from), "")
+    branch = next((i.branch for i in items if i.owner == effort and i.away), "")
     if branch:
-        return 1, (f"{note.relative_to(source).as_posix()}: nothing written — its items "
-                   f"were read from {branch}; redraw it there")
+        return 1, (f"{note.relative_to(source).as_posix()}: nothing written — it belongs "
+                   f"to {branch} while the effort runs; redraw it there")
     try:
         done = graph.write(note, block)
     except graph.GraphError as exc:
@@ -505,15 +505,16 @@ def redraw_graphs(items, source: Path, today: dt.date) -> list[str]:
     Run by the ledger, the command everyone runs after a status change, so a change lands
     in the same PR as every graph it moves — the other map of an effort blocker included.
     Only a note that already carries the graph markers is touched: drawing a first graph
-    is charting's call (`--flow --write`). Nor one read from its effort branch: its task
-    flow is redrawn there, and this copy is not this checkout's to write. Claims are left out, as in `render_flow`.
+    is charting's call (`--flow --write`). Nor one marked with an effort branch this
+    checkout does not build on: its task flow is redrawn there, even when the branch
+    could not be read here. Claims are left out, as in `render_flow`.
     A rewritten note's frontmatter `updated:` becomes [today], or a check
     that every changed note carries today's date would fail the change that merely ran
     the ledger.
     """
     written = []
     for rel in sorted({i.src for i in items if i.src.startswith("efforts/")
-                       and not i.read_from}):
+                       and not i.away}):
         note = source / rel
         try:
             text = note.read_text(encoding="utf-8")

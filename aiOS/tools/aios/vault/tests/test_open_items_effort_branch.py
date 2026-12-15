@@ -127,11 +127,15 @@ class ReadFromTheEffortBranch(EffortRepo):
 
     def test_the_remote_branch_wins_over_a_stale_local_one(self):
         self.repo.git('update-ref', f'refs/remotes/origin/{BRANCH}', BRANCH)
-        self.repo.git('checkout', '-q', BRANCH)
-        self.repo.commit(**{NOTE: conn(False)})      # local branch now disagrees
-        self.repo.git('checkout', '-q', 'main')
+        self.repo.git('branch', '-q', '-f', BRANCH, 'main')   # local behind: build open
         build = self.build(self.repo.items())
         self.assertEqual((build.status, build.read_from), ('done', f'origin/{BRANCH}'))
+
+    def test_a_local_branch_ahead_of_the_remote_wins(self):
+        # Commits not pushed yet are the newest copy there is.
+        self.repo.git('update-ref', f'refs/remotes/origin/{BRANCH}', 'main')
+        build = self.build(self.repo.items())
+        self.assertEqual((build.status, build.read_from), ('done', BRANCH))
 
     def test_a_branch_git_does_not_know_keeps_the_checkout_and_says_so(self):
         self.repo.git('branch', '-q', '-D', BRANCH)
@@ -179,6 +183,14 @@ class BlockersReleaseWhereReachable(EffortRepo):
         waiter = next(i for i in items if i.desc.startswith('Ship'))
         self.assertFalse(is_ready(waiter, TODAY, items))
 
+    def test_a_same_effort_waiter_is_released_when_the_branch_copy_lost_the_marker(self):
+        # The marker is the checkout's: the branch copy may not carry it (yet, or any more).
+        self.repo.git('checkout', '-q', BRANCH)
+        self.repo.commit(**{NOTE: conn(True, NEXT.format(after=BUILD_ID), marker='')})
+        self.repo.git('checkout', '-q', 'main')
+        on = frontier(self.repo.items(), 'conn', {}, TODAY, self_handle=SELF)
+        self.assertEqual([i.desc for i in on], ['Ship the retry banner'])
+
     def test_an_item_only_on_the_branch_never_releases_a_base_waiter(self):
         self.repo.git('checkout', '-q', BRANCH)
         self.repo.commit(**{NOTE: conn(True, '- [x] Spike it [status:: done]')})
@@ -201,6 +213,24 @@ class WritersLeaveAMarkedNoteAlone(EffortRepo):
     def test_the_ledger_redraw_leaves_the_note_unchanged(self):
         # 50718-AC3.
         self.assertEqual(redraw_graphs(self.repo.items(), self.repo.source, TODAY), [])
+        self.assertEqual((self.repo.source / NOTE).read_text(), self.before)
+
+    def redraw_quietly(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            return redraw_graphs(self.repo.items(), self.repo.source, TODAY)
+
+    def test_a_branch_git_does_not_know_still_leaves_the_note_unchanged(self):
+        # A schedule that fetches only the base never sees the effort branch.
+        self.repo.git('branch', '-q', '-D', BRANCH)
+        self.assertEqual(self.redraw_quietly(), [])
+        self.assertEqual((self.repo.source / NOTE).read_text(), self.before)
+
+    def test_a_note_missing_on_the_branch_is_still_left_unchanged(self):
+        self.repo.git('checkout', '-q', BRANCH)
+        self.repo.git('mv', f'docs/vault/{NOTE}', 'docs/vault/efforts/works/connectivity.md')
+        self.repo.git('commit', '-q', '-m', 'rename')
+        self.repo.git('checkout', '-q', 'main')
+        self.assertEqual(self.redraw_quietly(), [])
         self.assertEqual((self.repo.source / NOTE).read_text(), self.before)
 
     def test_a_flow_write_is_refused(self):

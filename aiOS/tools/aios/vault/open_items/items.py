@@ -35,11 +35,11 @@ NO_DUE = "9999-12-31"
 class Item:
     __slots__ = ("desc", "status", "due", "raised", "owner", "assignee", "src",
                  "needs", "after", "step", "title", "blocked_by", "completed", "efforts",
-                 "branch", "read_from", "home")
+                 "branch", "read_from", "away", "home")
 
     def __init__(self, desc, status, due, raised, owner, src, assignee="",
                  needs="", after=(), step="", title="", blocked_by=(), completed="",
-                 efforts=(), branch="", read_from="", home=None):
+                 efforts=(), branch="", read_from="", away=False, home=None):
         self.desc, self.status, self.due = desc, status, due
         self.raised, self.owner, self.src = raised, owner, src
         self.assignee = assignee
@@ -57,12 +57,14 @@ class Item:
         # `status:` of that effort's note, or None when no note under efforts/ has the
         # name). Resolved at scan time, so every predicate stays a function of the items.
         self.efforts = list(efforts)
-        # The effort branch the owning note is marked with (`[branch:: …]`), the ref its
-        # text was read from when that was not the checkout ("" when it was), and its
-        # status as the checkout's copy reads (None when that copy lacks the item). A
-        # waiter outside the effort sees `home`: the work it waits on is reachable from
-        # its branch only once that copy reads done (`seen_by`).
-        self.branch, self.read_from = branch, read_from
+        # The effort branch the owning note is marked with (`[branch:: …]`) in the
+        # checkout's copy, the ref its text was read from when that was not the checkout
+        # ("" when it was), whether the note belongs to a branch the checkout does not
+        # build on (so it is not this checkout's to write, even when the branch could not
+        # be read), and its status as the checkout's copy reads (None when that copy lacks
+        # the item). A waiter outside the effort sees `home`: the work it waits on is
+        # reachable from its branch only once that copy reads done (`seen_by`).
+        self.branch, self.read_from, self.away = branch, read_from, away
         self.home = status if home is None and not read_from else home
 
     def age(self, today: dt.date):
@@ -491,30 +493,44 @@ def _is_ancestor(git: Git, older: str, newer: str) -> bool:
     return True
 
 
-def from_branches(notes: list[tuple[str, str]], source: Path, at: str,
-                  base: str | None) -> tuple[list[tuple[str, str]], dict[str, str]]:
-    """[notes] with each marked note's text taken from its effort branch, unless [at]
-    builds on that branch; and which ref each replaced note was read from.
+def branch_tip(git: Git, branch: str) -> str:
+    """The ref to read [branch] at: the remote one, unless the local one is ahead of it
+    (commits not pushed yet) or is all git knows; "" when git knows neither."""
+    known = [r for r in (f"origin/{branch}", branch)
+             if git.try_run("rev-parse", "--verify", "--quiet", f"{r}^{{commit}}")]
+    if len(known) == 2 and _is_ancestor(git, known[0], known[1]):
+        return branch
+    return known[0] if known else ""
 
-    The remote branch wins over a local one, which may be stale. A branch git knows
-    under neither name keeps the checkout's copy, said on stderr.
+
+def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str | None
+                  ) -> tuple[list[tuple[str, str]], dict[str, tuple[str, str, bool]]]:
+    """[notes] with each marked note's text taken from its effort branch, unless [at]
+    builds on that branch; and each marked note's (branch, ref read from, away).
+
+    The marker is the checkout's: the branch copy may have dropped it at the effort's
+    end, or not have taken it in yet. A note whose branch git does not know, or that
+    is missing on it, keeps the checkout's copy, said on stderr; it is still away, so no
+    writer here touches it.
     """
-    git, out, read = Git(source), [], {}
+    git, out, marks = Git(source), [], {}
     for rel, text in notes:
         branch = branch_of(rel, text)
-        tip = next((r for r in (f"origin/{branch}", branch) if git.try_run(
-            "rev-parse", "--verify", "--quiet", f"{r}^{{commit}}")), "") if branch else ""
-        if branch and not tip:
-            print(f"open-items: {rel} is marked {branch}, which git does not know; "
-                  "read from the checkout", file=sys.stderr)
-        elif tip and not builds_on(git, at, tip, base):
-            try:
-                text, read[rel] = git.run("show", f"{tip}:./{rel}"), tip
-            except GitError:
-                print(f"open-items: {rel} is missing on {tip}; read from the checkout",
-                      file=sys.stderr)
+        if branch:
+            tip = branch_tip(git, branch)
+            read, away = "", not (tip and builds_on(git, at, tip, base))
+            if not tip:
+                print(f"open-items: {rel} is marked {branch}, which git does not know; "
+                      "read from the checkout", file=sys.stderr)
+            elif away:
+                try:
+                    text, read = git.run("show", f"{tip}:./{rel}"), tip
+                except GitError:
+                    print(f"open-items: {rel} is missing on {tip}; read from the checkout",
+                          file=sys.stderr)
+            marks[rel] = (branch, read, away)
         out.append((rel, text))
-    return out, read
+    return out, marks
 
 
 def scan(today: dt.date, source: Path, ref: str | None = None,
@@ -531,10 +547,10 @@ def scan(today: dt.date, source: Path, ref: str | None = None,
                  for f in sorted(source.rglob("*.md"))]
     if not any(branch_of(rel, text) for rel, text in notes):
         return scan_notes(notes)
-    read, read_from = from_branches(notes, source, ref or "HEAD", base)
-    items = scan_notes(read, read_from)
+    read, marks = from_branches(notes, source, ref or "HEAD", base)
+    items = scan_notes(read, marks)
     home = {(i.src, i.desc.lower()): i.status
-            for i in scan_notes([n for n in notes if n[0] in read_from])}
+            for i in scan_notes([n for n in notes if marks.get(n[0], ("", ""))[1]])}
     for i in items:
         if i.read_from:
             i.home = home.get((i.src, i.desc.lower()))
@@ -542,15 +558,15 @@ def scan(today: dt.date, source: Path, ref: str | None = None,
 
 
 def scan_notes(notes: list[tuple[str, str]],
-               read_from: dict[str, str] | None = None) -> list[Item]:
-    """Every open item in `notes`, given as (vault-relative path, text) pairs; [read_from]
-    names the ref a note was read from when that was not the checkout."""
+               marks: dict[str, tuple[str, str, bool]] | None = None) -> list[Item]:
+    """Every open item in `notes`, given as (vault-relative path, text) pairs; [marks]
+    gives a marked note's (branch, ref read from, away), as `from_branches` found them."""
     found: list[Item] = []
     statuses = effort_statuses(notes)
-    read_from = read_from or {}
+    marks = marks or {}
     for rel, text in notes:
         owner, _ = owner_of(rel)
-        branch = branch_of(rel, text)
+        branch, read_from, away = marks.get(rel) or (branch_of(rel, text), "", False)
         in_fence = False
         for line in text.splitlines():
             if FENCE_RE.match(line):
@@ -585,7 +601,8 @@ def scan_notes(notes: list[tuple[str, str]],
                 completed=fields.get("completed") or "",
                 efforts=[(n, statuses.get(n)) for n in effort_blockers(pairs)],
                 branch=branch,
-                read_from=read_from.get(rel, ""),
+                read_from=read_from,
+                away=away,
             ))
     return dedupe(found)
 
