@@ -451,8 +451,9 @@ claude plugin validate .                     # if .claude-plugin/ changed
 **A release is the Release workflow** (Actions → Release → Run workflow, on `main`, choosing
 `patch`, `minor` or `major`). It runs the selftest, then `chiron-release.py --bump` (which
 turns `## [Unreleased]` into `## [X.Y.Z] — <date>`) and `--check`, and only if all pass
-commits `chore: release X.Y.Z`, tags `vX.Y.Z` and pushes both at once. A failed run changes
-nothing. A consumer takes the release when it upgrades with `bootstrap-vault`.
+opens a `chore: release X.Y.Z` PR, merges it and tags the merge commit `vX.Y.Z`. The
+workflow's header says where a failed run leaves things. A consumer takes the release when
+it upgrades with `bootstrap-vault`.
 
 `chiron-release.py` pins every marketplace plugin entry to the new `VERSION` and `--check`
 fails if one has drifted. That entry's `version` is what decides whether an installed plugin

@@ -30,10 +30,11 @@ deleting them.
   `.github/`, `tools/` — is not payload and needs no CHANGELOG entry.
 - **Each PR adds its CHANGELOG entries under `## [Unreleased]`** (create the heading if the
   last release cut it). A PR never touches `VERSION`, the hash files or the marketplace pins.
-- **A release is the Release workflow** (`.github/workflows/release.yml`), never a PR and
-  never a hand push to `main`. It cuts `[Unreleased]` into the new version, bumps `VERSION`,
-  re-pins the marketplace plugin entries (a stale one strands installed users on whatever
-  version they first got), tags and pushes, and only after the selftest passes.
+- **A release is the Release workflow** (`.github/workflows/release.yml`), never a release
+  PR made by hand and never a hand push to `main`. Only after the selftest passes it cuts
+  `[Unreleased]` into the new version, bumps `VERSION`, re-pins the marketplace plugin
+  entries (a stale one strands installed users on whatever version they first got), opens
+  a release PR, merges it and tags the merge commit.
 - **The installer overwrites files in a vault holding months of someone's notes.**
   `tools/selftest.sh` must be green before anything else — especially its CONFLICT and
   IDEMPOTENCE scenarios, which are the two whose failure destroys work silently.
