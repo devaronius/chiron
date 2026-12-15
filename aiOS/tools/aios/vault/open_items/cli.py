@@ -129,7 +129,7 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
             print(f"no item is owned by `{args.serve}` — check the note's basename")
             return 1
         server = make_server(args.serve, args.port, vault.source,
-                             self_handle=self_handle)
+                             self_handle=self_handle, base=vault.base_ref)
         port = server.server_address[1]
         record = panel_file(vault.repo_root, args.serve)
         record.parent.mkdir(parents=True, exist_ok=True)

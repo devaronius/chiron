@@ -1863,7 +1863,7 @@ class TestServeTheTaskFlow(unittest.TestCase):
                               owner='onboarding', src='efforts/works/onboarding.md',
                               assignee='stefan', needs='grill')]
         self.claims = {}
-        for name, value in (('scan', lambda today, source: self.items),
+        for name, value in (('scan', lambda today, source, base=None: self.items),
                             ('read_claims', lambda today: self.claims)):
             patcher = mock.patch.object(oi_flow, name, side_effect=value)
             patcher.start()
@@ -1923,7 +1923,7 @@ class TestServeExitsWhenIdle(unittest.TestCase):
         self.items = [oi.Item(desc='pick the PIN length', status='open', due='', raised='',
                               owner='onboarding', src='efforts/works/onboarding.md',
                               assignee='stefan', needs='grill')]
-        for name, value in (('scan', lambda today, source: self.items),
+        for name, value in (('scan', lambda today, source, base=None: self.items),
                             ('read_claims', lambda today: {})):
             patcher = mock.patch.object(oi_flow, name, side_effect=value)
             patcher.start()
@@ -2014,7 +2014,7 @@ class TestPanel(unittest.TestCase):
         self.items = [self.fog, self.plain]
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        for name, value in (('scan', lambda today, source: self.items),
+        for name, value in (('scan', lambda today, source, base=None: self.items),
                             ('read_claims', lambda today: {}),
                             ('claims_dir', lambda: pathlib.Path(tmp.name))):
             patcher = mock.patch.object(oi_flow, name, side_effect=value)

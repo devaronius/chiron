@@ -19,6 +19,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   starts with a commit of its own** (`git commit --allow-empty -m 'start effort/<slug>'`),
   and `open-items.py` names a marked note's effort branch on stderr until it has one. The
   open-item concept note says so.
+- **The task-flow side panel reads a ticket branch's own copy of a marked note** (#142).
+  `--serve` scanned without the base branch, so on a ticket branch behind an effort that
+  moved on, the panel showed the effort tip's copy. `make_server` and `flow_json` take
+  `base=`; a test double of `scan` patched into the flow module needs the keyword.
 
 ## [4.9.1] — 2026-12-15
 

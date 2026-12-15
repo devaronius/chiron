@@ -203,9 +203,10 @@ def flow_model(items, effort: str, claims: dict[str, str]) -> dict:
 
 def flow_json(effort: str, source: Path, *, self_handle: str,
               base: str | None = None) -> dict:
-    """A fresh scan of one effort: the mermaid source, its legend and the frontier."""
+    """A fresh scan of one effort: the mermaid source, its legend and the frontier;
+    [base] is the branch efforts merge into, as `scan` takes it."""
     today = dt.date.today()
-    items, claims = scan(today, source), read_claims(today)
+    items, claims = scan(today, source, base=base), read_claims(today)
     model = flow_model(items, effort, claims)
     text = graph.render(model)
     fenced, _, legend = text.partition("```\n")
@@ -294,8 +295,8 @@ setInterval(refresh, 3000);
 """
 
 
-def make_server(effort: str, port: int, source: Path, *,
-                self_handle: str) -> http.server.ThreadingHTTPServer:
+def make_server(effort: str, port: int, source: Path, *, self_handle: str,
+                base: str | None = None) -> http.server.ThreadingHTTPServer:
     """The live task flow for an editor's side panel: `/` is the page, `/flow.json` a fresh scan.
 
     Loopback only and read-only — it re-scans the vault per request and writes nothing.
@@ -316,7 +317,8 @@ def make_server(effort: str, port: int, source: Path, *,
                 body, kind = json.dumps({"effort": effort}), "application/json"
             elif self.path == "/flow.json":
                 self.server.last_poll = time.monotonic()
-                body, kind = json.dumps(flow_json(effort, source, self_handle=self_handle),
+                body, kind = json.dumps(flow_json(effort, source, self_handle=self_handle,
+                                                  base=base),
                                         ensure_ascii=False), "application/json"
             else:
                 self.send_error(404)
