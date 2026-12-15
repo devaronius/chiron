@@ -7,6 +7,26 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **`open-items.py` reads an effort note marked with its effort branch from that branch**
+  (#126). An `efforts/` note carrying `[branch:: effort/<slug>]` is read from
+  `origin/effort/<slug>` (or the local branch) by the ledger, the lane digest, the
+  frontier and the task flow, unless the checkout or `--ref` builds on that branch.
+  An item done on the branch no longer shows as open or ripe elsewhere. A blocker the
+  note carries (`after::`, or a `blocked-by::` ticket) releases a waiter in the same
+  effort at its merge into the branch, and any other waiter only once the note's copy on
+  that waiter's branch reads done. Off the branch, the ledger's graph redraw skips the
+  note and `--flow --write` refuses it. `scan()` takes `base=`, the branch efforts merge
+  into; a test double of `scan` needs the keyword.
+
+### Changed
+
+- **The librarian treats a note marked with its effort branch as read-only** (#126):
+  it fixes nothing in it and reports its findings for the effort's owner.
+
 ## [4.8.0] — 2026-12-12
 
 ### Added

@@ -2104,7 +2104,7 @@ class TestServeRecordsItself(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.vault = temp_vault(self)
         for module, name, value in (
-                (oi_cli, 'scan', lambda today, source, ref=None: self.items),
+                (oi_cli, 'scan', lambda today, source, ref=None, base=None: self.items),
                 (oi_flow, 'claims_dir', lambda: pathlib.Path(tmp.name))):
             patcher = mock.patch.object(module, name, side_effect=value)
             patcher.start()

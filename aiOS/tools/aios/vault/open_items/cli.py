@@ -106,7 +106,7 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
         # would be dispatched to an agent that cannot find it.
         ref = vault.base_ref
     try:
-        items = scan(today, vault.source, ref=ref)
+        items = scan(today, vault.source, ref=ref, base=vault.base_ref)
     except GitError as exc:
         # Loud, but a message rather than a traceback: an empty vault would read as
         # nothing being due, and a missing ref is a setup slip the user fixes.

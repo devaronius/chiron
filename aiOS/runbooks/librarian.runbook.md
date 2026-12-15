@@ -34,6 +34,7 @@ These bind every run, attended or unattended. If a step below seems to require b
 4. **Code is the final authority.** When a note disagrees with the code, the note is wrong. Never edit code to match a note.
 5. **Edit the source, re-run the generator.** `open-items.local.md` comes from `open-items.py`, `vault-report.md` sections 1–5 from `vault-report.py`. **`wiki/` is the exception**: its notes are compiled by hand from `vault/` per the wiki-sync skill, and `wiki-sync.py` only reports drift and re-snapshots the baseline. `open-items.md` is hand-written by the project (the live view); leave it alone too.
 6. **`wiki-sync.py --update` is all-or-nothing.** It re-snapshots *every* source, so running it while drift you did not reconcile is still present silently baselines that drift and hides it forever. Only `--update` when the report is empty of drift you did not handle.
+7. **A note marked with its effort branch is read-only here.** An `efforts/` note carrying `[branch:: effort/<slug>]` belongs to that branch while the effort runs; the copy you see is stale by design. Fix nothing in it, and name each finding in it in your report for the effort's owner.
 
 ## Why the remit is drawn here
 
