@@ -177,7 +177,7 @@ def cut_changelog(text: str, new: str, today: dt.date) -> tuple[str | None, str]
     hold an entry, a line that is neither blank nor a `###` heading: a release that cut an
     empty section would ship with nothing said about it.
     """
-    if f"## [{new}]" in text:
+    if re.search(rf"^## \[{re.escape(new)}\]", text, re.M):
         return text, ""
     m = UNRELEASED_RE.search(text)
     if not m:

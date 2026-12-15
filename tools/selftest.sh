@@ -2205,7 +2205,7 @@ check "entries under [Unreleased] become the new version's section, dated today"
 check "and the release checks clean" \
   "$(python3 "$REL/tools/chiron-release.py" --check >/dev/null 2>&1; echo $?)" "0"
 
-relfiles() { (cd "$REL" && cat VERSION CHANGELOG.md .chiron-hashes.json .claude-plugin/marketplace.json | shasum); }
+relfiles() { (cd "$REL" && cat VERSION CHANGELOG.md .chiron-hashes.json .chiron-seed-rules.json .claude-plugin/marketplace.json | shasum); }
 echo '9.9.0' > "$REL/VERSION"
 printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n## [9.9.0] — 2026-01-02\n\n- x\n' > "$REL/CHANGELOG.md"
 before=$(relfiles)
@@ -2217,6 +2217,12 @@ before=$(relfiles)
 code=$(python3 "$REL/tools/chiron-release.py" --bump patch >/dev/null 2>&1; echo $?)
 check "no [Unreleased] and no section for the version refuses, and no file changes" \
   "$code $(relfiles)" "1 $before"
+
+printf '# Changelog\n\n## [Unreleased]\n\n- new\n\n## [9.9.0] — 2026-01-02\n\n- quotes `### [9.9.1]` and ## [9.9.1] in prose\n' > "$REL/CHANGELOG.md"
+python3 "$REL/tools/chiron-release.py" --set 9.9.1 >/dev/null 2>&1
+check "a mention of the version in prose is no section: [Unreleased] is still cut" \
+  "$(grep -c "^## \[9.9.1\] — $TODAY$" "$REL/CHANGELOG.md")" "1"
+echo '9.9.0' > "$REL/VERSION"
 
 printf '# Changelog\n\n## [9.9.1] — written by hand\n\n- x\n' > "$REL/CHANGELOG.md"
 python3 "$REL/tools/chiron-release.py" --bump patch >/dev/null 2>&1
