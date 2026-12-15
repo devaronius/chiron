@@ -241,10 +241,8 @@ def main() -> int:
     print(f"✓ VERSION → {new}; recorded {added} payload file(s) in .chiron-hashes.json")
     if pinned:
         print(f"  pinned marketplace plugin(s) to {new}: {', '.join(pinned)}")
-    print(f"  next: chiron-release.py --check, then on main:\n"
-          f"        git commit -am 'chore: release {new}' && git tag v{new}\n"
-          f"        git push origin main v{new}\n"
-          f"  then each consumer upgrades with bootstrap-vault (chiron-install.py --apply)")
+    print(f"  next: chiron-release.py --check; then commit, tag v{new} and push. The Release "
+          "workflow does all of it: run by hand only to try a release out.")
     return 0
 
 

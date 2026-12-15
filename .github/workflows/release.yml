@@ -1,0 +1,62 @@
+# Cut a chiron release: Actions → Release → Run workflow, on main, with the bump.
+#
+# Nothing reaches the repo unless every step passes: the release commit and tag are made
+# on the runner and pushed together, atomically, as the last step. A failed run leaves
+# main and the tags as they were; fix the cause and run it again.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of VERSION to bump
+        required: true
+        type: choice
+        options: [patch, minor, major]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # the selftest upgrades real old releases from their tags
+          fetch-tags: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Selftest
+        run: bash tools/selftest.sh
+
+      - name: Bump, cut the CHANGELOG, record hashes
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: python3 tools/chiron-release.py --bump "$BUMP"
+
+      - name: Check
+        run: python3 tools/chiron-release.py --check
+
+      - name: Commit and tag
+        id: tag
+        run: |
+          v=$(cat VERSION)
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -qam "chore: release $v"
+          git tag "v$v"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Push
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: git push --atomic origin HEAD:main "v$VERSION"

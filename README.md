@@ -441,23 +441,18 @@ scope; don't invent a number. Rebase onto `main` rather than merging it in, so a
 its own work. `CLAUDE.md` carries these in full, and `.github/PULL_REQUEST_TEMPLATE.md`
 applies automatically.
 
-**Each PR adds its CHANGELOG entries under `## [Unreleased]`.** A release is cut on `main`
-itself, as one commit with no PR, once the PRs it carries have merged:
+Before a PR, run the checks a release will run:
 
 ```bash
-git checkout main && git pull --ff-only     # a clean main, at origin
 bash tools/selftest.sh                       # must be green before anything else
-claude plugin validate .                     # marketplace + plugin entries
-python3 tools/chiron-release.py --bump minor # cuts [Unreleased] into ## [1.1.0] — <today>
-python3 tools/chiron-release.py --check      # hashes, rules and marketplace at 1.1.0
-git commit -am "chore: release 1.1.0" && git tag v1.1.0
-git push origin main v1.1.0
+claude plugin validate .                     # if .claude-plugin/ changed
 ```
 
-`--bump` refuses, and writes nothing, when `[Unreleased]` is missing or holds no entry; a
-`## [1.1.0]` section written by hand is kept as written. The release reaches a consumer only
-when that repo upgrades: `bootstrap-vault`'s upgrade (`chiron-install.py --apply`) in a PR of
-its own, which reports every conflict a local edit caused rather than overwriting it.
+**A release is the Release workflow** (Actions → Release → Run workflow, on `main`, choosing
+`patch`, `minor` or `major`). It runs the selftest, then `chiron-release.py --bump` (which
+turns `## [Unreleased]` into `## [X.Y.Z] — <date>`) and `--check`, and only if all pass
+commits `chore: release X.Y.Z`, tags `vX.Y.Z` and pushes both at once. A failed run changes
+nothing. A consumer takes the release when it upgrades with `bootstrap-vault`.
 
 `chiron-release.py` pins every marketplace plugin entry to the new `VERSION` and `--check`
 fails if one has drifted. That entry's `version` is what decides whether an installed plugin
