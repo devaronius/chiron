@@ -475,14 +475,17 @@ def branch_of(rel: str, text: str) -> str:
 def builds_on(git: Git, at: str, tip: str, base: str | None) -> bool:
     """Does the checkout or ref [at] build on the effort branch at [tip]?
 
-    Yes when they share a commit the base branch lacks: a ticket branch cut from the
-    effort still builds on it after the effort moved on. Without a base, only when it
-    carries the whole effort.
+    Yes when it carries the whole effort, or, given a base, when they share a commit the
+    base branch lacks: a ticket branch cut from the effort still builds on it after the
+    effort moved on. The first is what holds for a ticket branch cut from an effort that
+    has no commit of its own yet (#135).
     """
+    if _is_ancestor(git, tip, at):
+        return True
     if base and git.try_run("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"):
         fork = git.try_run("merge-base", at, tip)
         return bool(fork) and not _is_ancestor(git, fork, base)
-    return _is_ancestor(git, tip, at)
+    return False
 
 
 def _is_ancestor(git: Git, older: str, newer: str) -> bool:
