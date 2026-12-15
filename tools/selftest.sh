@@ -2189,5 +2189,40 @@ else
   bad "v1.0.0 is not in this clone: fetch the tags, then re-run"
 fi
 
+# ── 27. release — the CHANGELOG section is cut from [Unreleased] ──
+head1 "27. release — chiron-release cuts [Unreleased] into the new version, or refuses"
+REL="$WORK/chiron-release"
+mkdir -p "$REL"
+( cd "$CHIRON" && tar cf - --exclude=./.git --exclude=./.git/* . ) | ( cd "$REL" && tar xf - )
+echo '9.8.0' > "$REL/VERSION"
+TODAY=$(date +%Y-%m-%d)
+printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- **A thing** (#1).\n\n## [9.8.0] — 2026-01-01\n\n- old\n' \
+  > "$REL/CHANGELOG.md"
+python3 "$REL/tools/chiron-release.py" --bump minor >/dev/null 2>&1
+check "entries under [Unreleased] become the new version's section, dated today" \
+  "$(cat "$REL/VERSION"; grep -c "^## \[9.9.0\] — $TODAY$" "$REL/CHANGELOG.md"; grep -c '^## \[Unreleased\]' "$REL/CHANGELOG.md")" \
+  "$(printf '9.9.0\n1\n0')"
+check "and the release checks clean" \
+  "$(python3 "$REL/tools/chiron-release.py" --check >/dev/null 2>&1; echo $?)" "0"
+
+relfiles() { (cd "$REL" && cat VERSION CHANGELOG.md .chiron-hashes.json .claude-plugin/marketplace.json | shasum); }
+echo '9.9.0' > "$REL/VERSION"
+printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n## [9.9.0] — 2026-01-02\n\n- x\n' > "$REL/CHANGELOG.md"
+before=$(relfiles)
+code=$(python3 "$REL/tools/chiron-release.py" --bump patch >/dev/null 2>&1; echo $?)
+check "an [Unreleased] with no entry refuses, and no file changes" "$code $(relfiles)" "1 $before"
+
+printf '# Changelog\n\n## [9.9.0] — 2026-01-02\n\n- x\n' > "$REL/CHANGELOG.md"
+before=$(relfiles)
+code=$(python3 "$REL/tools/chiron-release.py" --bump patch >/dev/null 2>&1; echo $?)
+check "no [Unreleased] and no section for the version refuses, and no file changes" \
+  "$code $(relfiles)" "1 $before"
+
+printf '# Changelog\n\n## [9.9.1] — written by hand\n\n- x\n' > "$REL/CHANGELOG.md"
+python3 "$REL/tools/chiron-release.py" --bump patch >/dev/null 2>&1
+check "a section written for the version is left as written" \
+  "$(cat "$REL/VERSION"; grep -c '^## \[9.9.1\] — written by hand$' "$REL/CHANGELOG.md")" \
+  "$(printf '9.9.1\n1')"
+
 printf '\n\033[1mResult:\033[0m %d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
