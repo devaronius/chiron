@@ -19,10 +19,11 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))   # aiOS/tools
 
-from aios.vault.open_items import graph  # noqa: E402
+from aios.vault.open_items import flow as flow_module, graph  # noqa: E402
 from aios.vault.open_items.flow import flow_json, frontier, redraw_graphs, render_flow  # noqa: E402
 from aios.vault.open_items.items import is_ready, scan  # noqa: E402
 from aios.vault.open_items.ledger import render_lane  # noqa: E402
@@ -153,7 +154,8 @@ class ReadFromTheEffortBranch(EffortRepo):
         self.repo.git('checkout', '-q', BRANCH)
         self.repo.commit(**{'other.md': 'moved on\n'})
         self.repo.git('checkout', '-q', 'feat/banner')
-        flow = flow_json('conn', self.repo.source, self_handle=SELF, base='main')
+        with mock.patch.object(flow_module, 'read_claims', return_value={}):   # not this machine's
+            flow = flow_json('conn', self.repo.source, self_handle=SELF, base='main')
         self.assertEqual([i['id'] for i in flow['frontier']], [BUILD_ID])
 
     def test_the_remote_branch_wins_over_a_stale_local_one(self):
