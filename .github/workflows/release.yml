@@ -2,7 +2,8 @@
 #
 # Nothing reaches the repo unless every step passes: the release commit and tag are made
 # on the runner and pushed together, atomically, as the last step. A failed run leaves
-# main and the tags as they were; fix the cause and run it again.
+# main and the tags as they were; fix the cause and start a new run (a re-run of the old one
+# keeps its old commit).
 name: Release
 
 on:
@@ -34,6 +35,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+
+      # pdf-builder's rendering tests need python-markdown; without it they skip.
+      - name: Test dependencies
+        run: python3 -m pip install --quiet markdown
 
       - name: Selftest
         run: bash tools/selftest.sh

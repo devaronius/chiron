@@ -57,8 +57,8 @@ you invoked would be a coin toss.
    `git status` clean; the selftest fails without one.
 2. Add a row to the intent table in [`seeds/maps/skill-map.md`](../../seeds/maps/skill-map.md),
    including the Invoke column, which must match the skill's `disable-model-invocation`.
-3. Write the CHANGELOG entry — a new skill is a **minor** bump — then
-   `python3 tools/chiron-release.py --bump minor` to record its hashes.
+3. Write the CHANGELOG entry under `## [Unreleased]` — a new skill is a **minor** release.
+   Leave `VERSION` and the hashes alone: the Release workflow records them (`CLAUDE.md`).
 4. `bash tools/selftest.sh` before committing.
 
 Nothing needs editing for the skill to be found: the installer discovers a skill by the

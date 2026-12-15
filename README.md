@@ -441,7 +441,7 @@ scope; don't invent a number. Rebase onto `main` rather than merging it in, so a
 its own work. `CLAUDE.md` carries these in full, and `.github/PULL_REQUEST_TEMPLATE.md`
 applies automatically.
 
-Before a PR, run the checks a release will run:
+Before a PR:
 
 ```bash
 bash tools/selftest.sh                       # must be green before anything else

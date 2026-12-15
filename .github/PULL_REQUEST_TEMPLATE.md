@@ -59,7 +59,7 @@ carry the most weight — they are cheaper stated than discovered in review.
 
 - [ ] CHANGELOG entry added, or **N/A** (no payload change)
 - [ ] `migrations.json` entry for any rename or retirement, or **N/A**
-- [ ] `VERSION` left alone — bumping and tagging is the release step, not this PR
+- [ ] `VERSION` left alone — the Release workflow bumps and tags, not this PR
 
 ## Known, not addressed
 

@@ -74,6 +74,7 @@ class TestStripFrontmatter(unittest.TestCase):
         self.assertEqual(loc, '')
         self.assertIn('build.gradle.kts', label)
 
+    @unittest.skipUnless(HAS_MARKDOWN, "python-markdown not installed")
     def test_the_cover_takes_the_title_and_the_summary_goes_behind_the_contents(self):
         """Page one is a title page. A reader should not meet the conclusion first,
         and a cover holding only an `<h1>` reads as a mistake rather than a cover."""
@@ -131,6 +132,7 @@ class TestStripFrontmatter(unittest.TestCase):
         summary = source[source.index('print(f"  {page_count(out)}'):]
         self.assertIn('{alarm}', summary.split('\n')[1] + summary.split('\n')[0])
 
+    @unittest.skipUnless(HAS_MARKDOWN, "python-markdown not installed")
     def test_build_html_actually_runs_the_structural_audit(self):
         """`audit_structure` could be unwired from `build_html` with every test still
         green, because they all called it directly."""
@@ -283,6 +285,7 @@ class TestStripFrontmatter(unittest.TestCase):
         self.assertEqual(len(m.flatten_toc(tree)), m.TOC_MIN_HEADINGS + 1)
         self.assertIn('S0', m.toc_html(tree))
 
+    @unittest.skipUnless(HAS_MARKDOWN, "python-markdown not installed")
     def test_a_body_references_heading_does_not_produce_a_second_one(self):
         """The template no longer scaffolds one, but a hand-written note might.
 
@@ -306,6 +309,7 @@ class TestStripFrontmatter(unittest.TestCase):
         nav = html.split('</nav>')[0]
         self.assertEqual(nav.count('href="#references"'), 1)
 
+    @unittest.skipUnless(HAS_MARKDOWN, "python-markdown not installed")
     def test_the_generated_references_come_before_an_appendix(self):
         """APA puts the reference list before any appendix. Appending it at the very
         end left a note's diagram-source appendix sitting between the body and its

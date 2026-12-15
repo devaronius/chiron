@@ -22,6 +22,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   note and `--flow --write` refuses it. `scan()` takes `base=`, the branch efforts merge
   into; a test double of `scan` needs the keyword.
 
+### Fixed
+
+- **pdf-builder's tests skip, rather than error, without python-markdown** (#128). Four
+  rendering tests lacked the guard their neighbours carry, so a consumer without the
+  package saw the suite fail after an upgrade.
+
 ### Changed
 
 - **The librarian treats a note marked with its effort branch as read-only** (#126):
