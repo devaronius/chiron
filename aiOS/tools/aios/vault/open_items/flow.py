@@ -201,7 +201,8 @@ def flow_model(items, effort: str, claims: dict[str, str]) -> dict:
     }
 
 
-def flow_json(effort: str, source: Path, *, self_handle: str) -> dict:
+def flow_json(effort: str, source: Path, *, self_handle: str,
+              base: str | None = None) -> dict:
     """A fresh scan of one effort: the mermaid source, its legend and the frontier."""
     today = dt.date.today()
     items, claims = scan(today, source), read_claims(today)

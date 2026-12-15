@@ -23,7 +23,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))   # aiOS/tools
 
 from aios.vault.open_items import graph  # noqa: E402
-from aios.vault.open_items.flow import frontier, redraw_graphs, render_flow  # noqa: E402
+from aios.vault.open_items.flow import flow_json, frontier, redraw_graphs, render_flow  # noqa: E402
 from aios.vault.open_items.items import is_ready, scan  # noqa: E402
 from aios.vault.open_items.ledger import render_lane  # noqa: E402
 
@@ -145,6 +145,16 @@ class ReadFromTheEffortBranch(EffortRepo):
             self.repo.items()
         self.assertIn(f'{BRANCH} has no commit of its own', err.getvalue())
         self.assertIn('--allow-empty', err.getvalue())
+
+    def test_the_side_panel_on_a_ticket_branch_behind_the_effort_shows_its_own_copy(self):
+        # `--serve` re-scans per poll; without the base it read the effort tip (#142).
+        self.repo.git('checkout', '-q', '-b', 'feat/banner', BRANCH)
+        self.repo.commit(**{NOTE: conn(False)})
+        self.repo.git('checkout', '-q', BRANCH)
+        self.repo.commit(**{'other.md': 'moved on\n'})
+        self.repo.git('checkout', '-q', 'feat/banner')
+        flow = flow_json('conn', self.repo.source, self_handle=SELF, base='main')
+        self.assertEqual([i['id'] for i in flow['frontier']], [BUILD_ID])
 
     def test_the_remote_branch_wins_over_a_stale_local_one(self):
         self.repo.git('update-ref', f'refs/remotes/origin/{BRANCH}', BRANCH)
