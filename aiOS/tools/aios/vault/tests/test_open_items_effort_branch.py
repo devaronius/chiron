@@ -125,15 +125,26 @@ class ReadFromTheEffortBranch(EffortRepo):
         (self.repo.source / NOTE).write_text(conn(False), encoding='utf-8')
         self.assertEqual(self.build(self.repo.items()).read_from, '')
 
-    def test_a_ticket_branch_cut_from_a_fresh_effort_reads_its_own_copy(self):
-        # Every effort starts with no commit of its own, so a ticket branch cut from it
-        # shares only base commits with it (#135). It still builds on the whole effort.
+    def test_a_ticket_branch_of_an_effort_started_with_an_empty_commit_reads_its_own_copy(self):
+        # An effort starts with a commit of its own (#140), so a ticket branch cut from it
+        # shares a commit the base lacks even before any work reaches the effort.
         self.repo.git('branch', '-q', '-f', BRANCH, 'main')
-        self.repo.git('checkout', '-q', '-b', 'feat/banner', BRANCH)
+        self.repo.git('checkout', '-q', BRANCH)
+        self.repo.git('commit', '-q', '--allow-empty', '-m', f'start {BRANCH}')
+        self.repo.git('checkout', '-q', '-b', 'feat/banner')
         self.repo.commit(**{NOTE: conn(True)})
         self.repo.git('checkout', '-q', 'main')
         build = self.build(self.repo.items(ref='feat/banner'))
         self.assertEqual((build.status, build.read_from, build.away), ('done', '', False))
+
+    def test_an_effort_without_a_commit_of_its_own_is_named_on_stderr(self):
+        # Git cannot tell its ticket branches from any branch of the base (#140).
+        self.repo.git('branch', '-q', '-f', BRANCH, 'main')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.repo.items()
+        self.assertIn(f'{BRANCH} has no commit of its own', err.getvalue())
+        self.assertIn('--allow-empty', err.getvalue())
 
     def test_the_remote_branch_wins_over_a_stale_local_one(self):
         self.repo.git('update-ref', f'refs/remotes/origin/{BRANCH}', BRANCH)
@@ -242,6 +253,16 @@ class WritersLeaveAMarkedNoteAlone(EffortRepo):
         self.repo.git('checkout', '-q', 'main')
         self.assertEqual(self.redraw_quietly(), [])
         self.assertEqual((self.repo.source / NOTE).read_text(), self.before)
+
+    def test_a_fresh_effort_still_leaves_the_note_unchanged(self):
+        # 50718-AC3 while the effort has no commit of its own: the base shares every
+        # commit of the effort then, and still does not build on it (#140).
+        self.repo.git('branch', '-q', '-f', BRANCH, 'main')
+        self.assertEqual(self.redraw_quietly(), [])
+        self.assertEqual((self.repo.source / NOTE).read_text(), self.before)
+        with contextlib.redirect_stderr(io.StringIO()):
+            code, _ = render_flow(self.repo.items(), 'conn', True, self.repo.source)
+        self.assertEqual(code, 1)
 
     def test_a_flow_write_is_refused(self):
         code, text = render_flow(self.repo.items(), 'conn', True, self.repo.source)

@@ -475,17 +475,18 @@ def branch_of(rel: str, text: str) -> str:
 def builds_on(git: Git, at: str, tip: str, base: str | None) -> bool:
     """Does the checkout or ref [at] build on the effort branch at [tip]?
 
-    Yes when it carries the whole effort, or, given a base, when they share a commit the
-    base branch lacks: a ticket branch cut from the effort still builds on it after the
-    effort moved on. The first is what holds for a ticket branch cut from an effort that
-    has no commit of its own yet (#135).
+    Yes when they share a commit the base branch lacks: a ticket branch cut from the
+    effort still builds on it after the effort moved on. Without a base, only when it
+    carries the whole effort.
+
+    An effort with no commit of its own shares only base commits, so nothing builds on
+    it: git cannot tell its ticket branches from any branch of the base. An effort
+    branch therefore starts with a commit of its own, an empty one if need be (#140).
     """
-    if _is_ancestor(git, tip, at):
-        return True
     if base and git.try_run("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"):
         fork = git.try_run("merge-base", at, tip)
         return bool(fork) and not _is_ancestor(git, fork, base)
-    return False
+    return _is_ancestor(git, tip, at)
 
 
 def _is_ancestor(git: Git, older: str, newer: str) -> bool:
@@ -531,6 +532,10 @@ def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str
                 except GitError:
                     print(f"open-items: {rel} is missing on {tip}; read from the checkout",
                           file=sys.stderr)
+            if tip and base and _is_ancestor(git, tip, base):
+                print(f"open-items: {rel} is marked {branch}, but {branch} has no commit of "
+                      f"its own, so its ticket branches read the note from it; start it with "
+                      f"git commit --allow-empty -m 'start {branch}'", file=sys.stderr)
             marks[rel] = (branch, read, away)
         out.append((rel, text))
     return out, marks

@@ -7,6 +7,19 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Fixed
+
+- **On the base branch, a marked note stays untouched while its effort is fresh** (#140).
+  4.9.1's check (#135) counted the base itself as building on an effort branch with no
+  commit of its own, so the ledger's graph redraw rewrote the marked note there and
+  `--flow --write` wrote it. `builds_on` is back to 4.9.0's rule. Git cannot tell a ticket
+  branch cut from a fresh effort from any branch of the base, so **an effort branch
+  starts with a commit of its own** (`git commit --allow-empty -m 'start effort/<slug>'`),
+  and `open-items.py` names a marked note's effort branch on stderr until it has one. The
+  open-item concept note says so.
+
 ## [4.9.1] — 2026-12-15
 
 ### Fixed
