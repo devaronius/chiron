@@ -51,8 +51,9 @@ jobs:
           python-version: '3.x'
 
       # pdf-builder's rendering tests need python-markdown; without it they skip.
+      # Pinned with hashes (#133): this job can push, merge and tag.
       - name: Test dependencies
-        run: python3 -m pip install --quiet markdown
+        run: python3 -m pip install --quiet --require-hashes -r .github/requirements-release.txt
 
       - name: Selftest
         run: bash tools/selftest.sh
