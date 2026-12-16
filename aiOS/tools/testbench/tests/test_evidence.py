@@ -211,10 +211,11 @@ class FakeAdo:
     """The work-item API, holding what was posted: comments as the HTML sent, relations
     as patched — so a second run reads back what the first one wrote."""
 
-    def __init__(self, comments=None, fail_comments=False):
+    def __init__(self, comments=None, fail_comments=False, page=False):
         self.comments = {k: list(v) for k, v in (comments or {}).items()}
         self.relations: dict[str, list[dict]] = {}
         self.fail_comments = fail_comments
+        self.page = page
         self.calls: list[tuple[str, str, bytes | None, str]] = []
 
     def __call__(self, method, url, data=None, content_type='application/json'):
@@ -222,7 +223,11 @@ class FakeAdo:
         ticket = re.search(r'/work[Ii]tems/(\w+)', url)
         ticket = ticket and ticket.group(1)
         if method == 'GET' and '/comments' in url:
-            return {'comments': [{'text': t} for t in self.comments.get(ticket, [])]}
+            texts = self.comments.get(ticket, [])
+            if self.page and 'page=2' not in url:        # first page: all but the last
+                return {'comments': [{'text': t} for t in texts[:-1]],
+                        'nextPage': f'{url}&page=2'}
+            return {'comments': [{'text': t} for t in (texts[-1:] if self.page else texts)]}
         if method == 'GET':
             return {'relations': self.relations.get(ticket, [])}
         if method == 'POST' and '/attachments' in url:
@@ -271,6 +276,28 @@ class GivenTheAdoTracker(PackageCase):
         lines = self.attach(fake)
         self.assertEqual(len([c for c in fake.calls if c[0] != 'GET']), sent)
         self.assertTrue(all('already carries' in line for line in lines))
+
+    def test_when_the_key_is_on_a_later_page_of_comments_then_no_comment_is_added(self):
+        fake = FakeAdo(page=True)
+        self.attach(fake)
+        for ticket in ('11', '12'):
+            fake.comments[ticket].insert(0, '<p>someone else</p>')
+        before = len([c for c in fake.calls if c[0] == 'POST' and '/comments' in c[1]])
+        self.attach(fake)
+        after = len([c for c in fake.calls if c[0] == 'POST' and '/comments' in c[1]])
+        self.assertEqual(after, before)
+
+    def test_when_the_comment_is_there_but_the_relation_is_not_then_only_it_is_added(self):
+        fake = FakeAdo({'11': [f'<p>testbench-key: Sign in@{SHA}</p>'],
+                        '12': [f'<p>testbench-key: Sign in@{SHA}</p>']})
+        self.attach(fake)
+        self.assertEqual(len([c for c in fake.calls if c[0] == 'PATCH']), 2)
+        self.assertFalse(any(c[0] == 'POST' and '/comments' in c[1] for c in fake.calls))
+
+    def test_when_the_package_holds_a_git_folder_then_it_is_refused(self):
+        (self.pkg / 'src').mkdir()
+        (self.pkg / 'src' / '.git').write_text('gitdir: x')
+        self.assertIn('holds a `.git`', ' '.join(self.found()))
 
     def test_when_the_flow_name_holds_html_characters_then_a_rerun_still_finds_it(self):
         # QA on chiron PR 153: the comment is stored escaped, and the raw key never matched.

@@ -148,6 +148,9 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
                                  f'such as "debug" and "simulator"')
     if not (package / 'report.md').is_file():
         found.append('report.md is missing')
+    if any(True for _ in package.rglob('.git')):
+        found.append('the package holds a `.git` (a checkout or worktree); it is uploaded '
+                     'whole, so it holds only what was recorded')
     return found
 
 

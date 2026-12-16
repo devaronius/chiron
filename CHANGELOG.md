@@ -25,9 +25,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `agents.testbench.deviceCli`, `evidence.py`, git reads and worktrees, and writes only into
   the session scratchpad. It builds only in a worktree under the scratchpad, never in the
   checkout in place; refuses a head that runs another program by name (`xcrun`, `env`,
-  `npx`, a shell) as a build command or device CLI whatever is listed; judges every device
-  CLI argument that could be a path as a write; and takes as the package only a
-  `tb-evidence-<flow>` folder directly in the scratchpad. It cannot tell a simulator from a
+  `npx`, a shell) as a build command or device CLI whatever is listed, and the verbs that run
+  a command given on the line (`exec`, `x`, `dlx`); refuses writes into a worktree, so the
+  build runs what the branch holds; runs the device CLI only from the scratchpad and judges
+  every argument of it that could be a path as a write; and takes as the package only a
+  `tb-evidence-<flow>` folder directly in the scratchpad, holding no `.git`. A project
+  narrows it further in `.claude/hooks/local/testbench_toolchain.py`. It cannot tell a simulator from a
   phone: "simulator only" stays the agent's to keep. A project's build, app, sign-in, device CLI and flows go in
   `aiOS/runbooks/local/testbench.md`, without which it stops. Two things differ from the
   issue: **frame timings come from a debug build on the simulator**, labelled as not real

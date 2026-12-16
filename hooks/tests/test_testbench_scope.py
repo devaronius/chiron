@@ -227,8 +227,9 @@ class TestSessionScratchpad(ScopeCase):
         self.assertRefused('git worktree add --detach /Users/x/other/scratchpad/tb-x abc')
 
     def test_only_the_sessions_own_scratchpad_takes_a_recording(self):
-        self.assertAllowed(f'agent-device record start --out {self.ROOT}/s1/scratchpad/a.mp4')
-        self.assertRefused(f'agent-device record start --out {self.ROOT}/s2/scratchpad/a.mp4')
+        own = pathlib.Path(f'{self.ROOT}/s1/scratchpad')
+        self.assertAllowed(f'agent-device record start --out {self.ROOT}/s1/scratchpad/a.mp4', own)
+        self.assertRefused(f'agent-device record start --out {self.ROOT}/s2/scratchpad/a.mp4', own)
 
     def test_the_payload_sets_the_session_for_one_decision(self):
         with mock.patch.object(scope, 'SESSION_ID', ''):
@@ -280,6 +281,42 @@ class TestToolchain(TempTree):
                 with self.subTest(command=command):
                     self.assertIn('runs whatever program', self.assertRefused(command, self.wt))
 
+    def test_a_verb_that_runs_a_command_from_the_line_is_refused(self):
+        # QA on chiron PR 153: `npm exec -c 'git push …'` ran git through a build tool.
+        for command in ("npm exec -c 'git push origin HEAD:main'", 'npm x cowsay',
+                        'flutter EXEC x', 'npm dlx x'):
+            with self.subTest(command=command):
+                self.assertIn('given on the line', self.assertRefused(command, self.wt))
+
+    def test_a_path_argument_outside_the_worktree_is_refused(self):
+        for command in (f'flutter run {self.pad}/own/x.dart', f'npm --init={self.outside}/x',
+                        'flutter build ../../x'):
+            with self.subTest(command=command):
+                self.assertIn('outside the worktree', self.assertRefused(command, self.wt))
+        self.assertAllowed('flutter build ios -t lib/main.dart', self.wt)
+
+    def test_nothing_is_written_into_the_worktree(self):
+        # QA on chiron PR 153: a package.json written there, then `npm run x`, ran it.
+        payload = {'agent_type': 'testbench', 'tool_name': 'Write',
+                   'tool_input': {'file_path': str(self.wt / 'package.json')}}
+        code, err = run_hook(payload)
+        self.assertEqual(code, 2)
+        self.assertIn('inside a worktree', err)
+        self.assertIn('inside a worktree',
+                      self.assertRefused(f'echo x > {self.wt}/lib/x.dart', self.wt))
+        self.assertIsNone(scope.refuse_file_write(str(self.pad / 'own' / 'notes.md')))
+
+    def test_a_project_rule_in_local_narrows_the_toolchain(self):
+        rule = self.base / 'testbench_toolchain.py'
+        rule.write_text("def refuse_toolchain(words, where, scope):\n"
+                        "    return 'no pub' if words[1:2] == ['pub'] else None\n")
+        with mock.patch.object(scope, 'PROJECT_TOOLCHAIN', rule):
+            self.assertEqual(self.assertRefused('flutter pub get', self.wt), 'no pub')
+            self.assertAllowed('flutter build ios', self.wt)
+        rule.write_text('def refuse_toolchain(words, where, scope):\n    return 3\n')
+        with mock.patch.object(scope, 'PROJECT_TOOLCHAIN', rule):
+            self.assertIn('must return None', self.assertRefused('flutter build ios', self.wt))
+
     def test_a_build_from_anywhere_else_is_refused(self):
         self.assertIn('did not register', self.assertRefused(f'cd {self.outside} && flutter build'))
         self.assertRefused('flutter build ios', self.pad / 'own')
@@ -303,6 +340,34 @@ class TestToolchain(TempTree):
 
 
 class TestDeviceCli(TempTree):
+    """The device CLI runs only from the scratchpad, outside every worktree, so each test
+    runs it from `<pad>/own` unless it says otherwise."""
+
+    def assertAllowed(self, command: str, cwd=None):
+        super().assertAllowed(command, cwd or self.pad / 'own')
+
+    def assertRefused(self, command: str, cwd=None):
+        return super().assertRefused(command, cwd or self.pad / 'own')
+
+    def test_it_runs_only_from_the_scratchpad_outside_any_worktree(self):
+        # QA on chiron PR 153: from the repo, a bare name it writes (`--out=evil`,
+        # `-o shot`) landed in the checkout.
+        for command in ('agent-device screenshot --out=evil', 'agent-device screenshot -o shot',
+                        'agent-device open com.example.app'):
+            with self.subTest(command=command):
+                self.assertIn('from your scratchpad', self.assertRefused(command, REPO_ROOT))
+        wt = self.pad / 'tb-login'
+        wt.mkdir()
+        with registered(wt):
+            self.assertIn('outside any worktree',
+                          self.assertRefused('agent-device screenshot -o shot', wt))
+        self.assertAllowed('agent-device screenshot --out=evil')
+
+    def test_a_tilde_inside_a_value_is_judged_where_it_lands(self):
+        self.assertIn('write rule', self.assertRefused('agent-device screenshot --path=~/x.png'))
+
+    def test_dot_and_dotdot_are_judged_as_paths(self):
+        self.assertIn('write rule', self.assertRefused('agent-device record start ..', self.pad))
     def test_the_device_cli_runs_with_any_arguments(self):
         for command in (f'{DEVICE} open com.example.app', 'agent-device snapshot -i',
                         'agent-device tap @e12', "agent-device type 'hello world'",
@@ -329,7 +394,6 @@ class TestDeviceCli(TempTree):
                         f'agent-device export {self.outside}/pack.ZIP',
                         f'agent-device frames --file={self.outside}/t.json',
                         f'agent-device screenshot {self.pad}/own/.git/x.png',
-                        'agent-device screenshot ac1.png',          # in the repo
                         'agent-device record start --out'):
             reason = self.assertRefused(command)
             self.assertIn('write rule', reason)
@@ -350,7 +414,6 @@ class TestDeviceCli(TempTree):
         for command in (f'agent-device screenshot {REPO_ROOT}/README.md',
                         f'agent-device record start {self.outside}/flow',
                         f'agent-device trace start {self.outside}/t.log',
-                        'agent-device screenshot notes.md',             # in the repo
                         'agent-device batch --steps \'{"path":"/etc/x"}\''):
             with self.subTest(command=command):
                 self.assertIn('write rule', self.assertRefused(command))
@@ -389,6 +452,15 @@ class TestEvidenceClient(ScopeCase):
             with self.subTest(package=package):
                 self.assertIn('tb-evidence-<flow>', self.assertRefused(
                     f'python3 {CLIENT} attach --package {package}'))
+
+    def test_a_package_holding_a_worktree_is_refused(self):
+        # QA on chiron PR 153: a worktree added inside the package would be zipped whole.
+        with tempfile.TemporaryDirectory() as tmp:
+            pad = pathlib.Path(tmp).resolve() / 'scratchpad'
+            (pad / 'tb-evidence-a' / 'src').mkdir(parents=True)
+            (pad / 'tb-evidence-a' / 'src' / '.git').write_text('gitdir: x')
+            self.assertIn('folder holding one', self.assertRefused(
+                f'python3 {CLIENT} attach --package {pad}/tb-evidence-a'))
 
     def test_the_package_must_be_in_the_scratchpad(self):
         for package in ('docs', '/etc', f'{PAD}/../../etc', f'{PAD}/x/.git',
@@ -598,10 +670,14 @@ class TestTheConfigIsRead(InstalledHook):
               'deviceCli = ["agent-device", "/opt/tools/agent-device"]\n')
 
     def test_each_key_grants_what_it_names_and_nothing_more(self):
-        for command in ('agent-device open x', '/opt/tools/agent-device snapshot'):
-            with self.subTest(command=command):
-                done = self.run_hook(command, self.CONFIG)
-                self.assertEqual(done.returncode, 0, done.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            pad = pathlib.Path(tmp).resolve() / 'scratchpad'
+            pad.mkdir()
+            for command in (f'cd {pad} && agent-device open x',
+                            f'cd {pad} && /opt/tools/agent-device snapshot'):
+                with self.subTest(command=command):
+                    done = self.run_hook(command, self.CONFIG)
+                    self.assertEqual(done.returncode, 0, done.stderr)
         # `flutter` is granted, but only in a scratchpad worktree, never at the repo root.
         for command in ('npm install', 'adb devices', 'agent-device screenshot /etc/x.png',
                         'flutter --version'):

@@ -106,6 +106,8 @@ Spell every path out. Run the project's setup and build there, as its note says,
 
 ### 3. Prepare the simulator
 
+Make the package folder first: write a working note into `<scratchpad>/tb-evidence-<flow>/` with the Write tool. **Run every device CLI command from that folder**, `cd <scratchpad>/tb-evidence-<flow> && <cli> …`, so a file it writes lands in the package; the hook refuses the device CLI anywhere else.
+
 Select a simulator through the device CLI, install the build fresh, and open the app, as the note says. A fresh install drops any saved session, so the flow starts where a user starts. Reach the state the flow needs (an account, a signed-in user) through the app and the note's sign-in, never through production data.
 
 ### 4. Record the flow
@@ -169,4 +171,4 @@ Finally remove the test bed: `git worktree remove <scratchpad>/tb-<flow> --force
 | runs the inspector's client | it signs as the Inspector |
 | writes outside its scratchpad | the same |
 
-The hook `.claude/hooks/testbench-scope.py` enforces the commits, the tracker route, the inspector's client and the scratchpad for every command it can read; it builds only in your scratchpad worktree, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds a `/` is refused too. **It cannot tell a simulator from a phone, or a test backend from production**: those two rows are yours to keep. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
+The hook `.claude/hooks/testbench-scope.py` refuses, for every command it can read, git's writes, every tracker route but `evidence.py`, the inspector's client, and writes outside the scratchpad or into a worktree. It builds only in your scratchpad worktree, refuses the verbs that run a command given on the line (`exec`, `dlx`), runs the device CLI only from the package folder, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds an absolute path is refused too. **A build tool runs the branch's committed code**, and what that code does is beyond any command check: read the diff of a build script that changed before you run it. **It cannot tell a simulator from a phone, or a test backend from production**: those two rows are yours to keep. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
