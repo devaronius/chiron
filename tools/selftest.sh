@@ -21,6 +21,12 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/chiron-selftest.XXXXXX")"
 KEEP=0
 [ "${1:-}" = "--keep" ] && KEEP=1
 
+# Its own commits, and the suites it runs with `unittest` directly, read a git config of the
+# run's own: under the caller's, a developer with commit.gpgsign signs each one with their
+# key and waits on their gpg-agent (#132). Scenario 1 sets a caller's config of its own.
+printf '[user]\n\tname = selftest\n\temail = selftest@example.com\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n' > "$WORK/gitconfig"
+export GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1
+
 # The upgrade fixtures must sit ABOVE whatever this checkout ships, or "upgrade" is
 # indistinguishable from "verify" and scenario 4 tests nothing. Derived, never hardcoded:
 # chiron's own version keeps moving, and a fixture pinned to a number it has since reached

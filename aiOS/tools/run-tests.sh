@@ -41,6 +41,16 @@ if [ "$mode" = "--list" ]; then
   exit 0
 fi
 
+# The suites commit in throwaway repos, and so do the tools they drive. Under the caller's
+# global git config each of those commits is signed with the caller's own key when they set
+# commit.gpgsign, and waits on their gpg-agent: a slow or failing agent turns into test
+# errors that pass on a re-run (#132). So git reads a config of the run's own — an identity,
+# no signing — and neither the caller's global nor the system one.
+gitconfig="$(mktemp "${TMPDIR:-/tmp}/run-tests-gitconfig.XXXXXX")"
+trap 'rm -f "$gitconfig"' EXIT
+printf '[user]\n\tname = run-tests\n\temail = run-tests@example.com\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n' > "$gitconfig"
+export GIT_CONFIG_GLOBAL="$gitconfig" GIT_CONFIG_NOSYSTEM=1
+
 # A suite gets an empty stdin: one that read the real one would eat the list of suites
 # still to run, or wait on a terminal for ever.
 run_suite () {                                   # $1 = suite dir, $2 = label

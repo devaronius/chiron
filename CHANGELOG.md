@@ -23,6 +23,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `--serve` scanned without the base branch, so on a ticket branch behind an effort that
   moved on, the panel showed the effort tip's copy. `make_server` and `flow_json` take
   `base=`; a test double of `scan` patched into the flow module needs the keyword.
+- **`run-tests.sh` no longer signs the suites' test commits with your key** (#132). The
+  suites inherited your global git config, so with `commit.gpgsign` set every test commit
+  went through your gpg-agent, and a slow or failing agent read as test errors that passed
+  on a re-run. A run now gives git a config of its own (an identity, no signing) and
+  ignores the global and system ones. A suite run with `python3 -m unittest` directly
+  still reads yours.
 
 ## [4.9.1] — 2026-12-15
 
