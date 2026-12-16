@@ -20,7 +20,8 @@ from _harness import HOOKS_DIR
 
 #: Each hook, its agent, and a call it allows under a readable config.
 HOOKS = (('researcher-scope.py', 'researcher', 'ls'),
-         ('inspector-scope.py', 'inspector', 'git status'))
+         ('inspector-scope.py', 'inspector', 'git status'),
+         ('testbench-scope.py', 'testbench', 'git status'))
 
 #: Runs the hook as Python older than 3.11 does: `import tomllib` fails.
 NO_TOMLLIB = ('import runpy, sys; sys.modules["tomllib"] = None; '

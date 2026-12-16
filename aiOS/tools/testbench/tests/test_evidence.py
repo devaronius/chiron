@@ -1,0 +1,318 @@
+"""The testbench's evidence client, against a package in a temp folder and fake trackers.
+
+Nothing here touches the network: the Azure DevOps adapter is given a fake transport and
+the GitHub one a fake `gh`, and each records what would have been sent — so "never moves a
+ticket" is asserted on the requests themselves.
+"""
+from __future__ import annotations
+
+import io
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
+
+from aios.testbench import evidence  # noqa: E402
+from aios.testbench.evidence import EvidenceError  # noqa: E402
+
+SHA = 'a' * 40
+ADO_CONFIG = {'ado': {'org': 'acme', 'project': 'Cargo App'},
+              'agents': {'testbench': {'tracker': 'ado'}}}
+
+
+def manifest(**over) -> dict:
+    data = {'flow': 'Sign in', 'commit': SHA, 'branch': 'effort/entry',
+            'tickets': [{'id': '11', 'acs': ['AC1', 'AC2']}, {'id': '12', 'acs': ['AC1']}],
+            'videos': ['video/flow.mp4'],
+            'timings': {'file': 'timings.json', 'build': 'debug', 'device': 'simulator'},
+            'gaps': []}
+    data.update(over)
+    return data
+
+
+class PackageCase(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.pkg = pathlib.Path(self._tmp.name) / 'tb-evidence-sign-in'
+        for rel in ('report.md', 'video/flow.mp4', 'timings.json', 'screenshots/11-AC1.png',
+                    'screenshots/11-AC2.png', 'screenshots/12-AC1.png'):
+            path = self.pkg / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'x')
+        self.write(manifest())
+
+    def write(self, data: dict) -> None:
+        (self.pkg / 'manifest.json').write_text(json.dumps(data), encoding='utf-8')
+
+    def found(self) -> list[str]:
+        return evidence.check(self.pkg)[1]
+
+
+class GivenACompletePackage(PackageCase):
+    def test_when_checked_then_it_has_no_problems(self):
+        self.assertEqual(self.found(), [])
+
+    def test_when_checked_from_the_cli_then_it_exits_0(self):
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(evidence.main(['check', '--package', str(self.pkg)]), 0)
+        self.assertIn('ready to attach', out.getvalue())
+
+
+class GivenAPackageThatFallsShort(PackageCase):
+    def test_when_a_screenshot_is_missing_then_the_criterion_is_named(self):
+        (self.pkg / 'screenshots/12-AC1.png').unlink()
+        self.assertEqual(self.found(),
+                         ['screenshots/12-AC1.png is missing and no gap starts `12-AC1:`'])
+
+    def test_when_a_gap_explains_the_missing_screenshot_then_it_passes(self):
+        (self.pkg / 'screenshots/12-AC1.png').unlink()
+        self.write(manifest(gaps=['12-AC1: needs a push notification the simulator cannot get']))
+        self.assertEqual(self.found(), [])
+
+    def test_when_a_gap_only_mentions_the_criterion_then_it_does_not_count(self):
+        (self.pkg / 'screenshots/12-AC1.png').unlink()
+        self.write(manifest(gaps=['could not show 12-AC1']))
+        self.assertEqual(len(self.found()), 1)
+
+    def test_when_timings_omit_what_they_ran_on_then_both_are_asked_for(self):
+        self.write(manifest(timings={'file': 'timings.json'}))
+        found = self.found()
+        self.assertEqual(len(found), 2)
+        self.assertTrue(all('timings.' in f for f in found))
+
+    def test_when_no_timings_were_taken_then_null_passes(self):
+        self.write(manifest(timings=None))
+        self.assertEqual(self.found(), [])
+
+    def test_when_the_commit_is_abbreviated_then_it_is_refused(self):
+        self.write(manifest(commit=SHA[:12]))
+        self.assertIn('`commit` must be the full 40-character sha the flow was recorded at',
+                      self.found())
+
+    def test_when_a_video_points_outside_the_package_then_it_is_refused(self):
+        outside = self.pkg.parent / 'elsewhere.mp4'
+        outside.write_bytes(b'x')
+        self.write(manifest(videos=['../elsewhere.mp4']))
+        self.assertEqual(self.found(), ["video '../elsewhere.mp4' is not a file inside the package"])
+
+    def test_when_there_are_no_videos_then_it_is_refused(self):
+        self.write(manifest(videos=[]))
+        self.assertIn('`videos` must name at least one recording of the flow', self.found())
+
+    def test_when_a_ticket_lists_no_criteria_then_it_is_refused(self):
+        self.write(manifest(tickets=[{'id': '11', 'acs': []}]))
+        self.assertEqual(self.found(), ['ticket 11 lists no acceptance criteria in `acs`'])
+
+    def test_when_a_criterion_cannot_name_a_file_then_it_is_refused(self):
+        self.write(manifest(tickets=[{'id': '11', 'acs': ['../x']}]))
+        self.assertEqual(len(self.found()), 1)
+
+    def test_when_the_report_is_missing_then_it_is_refused(self):
+        (self.pkg / 'report.md').unlink()
+        self.assertEqual(self.found(), ['report.md is missing'])
+
+    def test_when_checked_from_the_cli_then_it_exits_1(self):
+        (self.pkg / 'report.md').unlink()
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(evidence.main(['check', '--package', str(self.pkg)]), 1)
+
+    def test_when_the_manifest_is_absent_then_the_cli_exits_2(self):
+        (self.pkg / 'manifest.json').unlink()
+        with redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(evidence.main(['check', '--package', str(self.pkg)]), 2)
+        self.assertIn('no manifest.json', err.getvalue())
+
+
+class GivenTimings(unittest.TestCase):
+    def test_when_taken_on_a_simulator_in_debug_then_the_comment_says_they_are_not_real(self):
+        line = evidence.timings_line(manifest())
+        self.assertIn('debug build on a simulator', line)
+        self.assertIn("Not the app's real performance", line)
+
+    def test_when_taken_in_profile_on_a_device_then_no_warning_is_added(self):
+        line = evidence.timings_line(manifest(timings={'file': 't', 'build': 'profile',
+                                                       'device': 'device'}))
+        self.assertNotIn('Not the', line)
+
+    def test_when_none_were_taken_then_the_comment_says_so(self):
+        self.assertEqual(evidence.timings_line(manifest(timings=None)), 'Frame timings: none taken.')
+
+
+class FakeTracker:
+    def __init__(self, carried=()):
+        self.carried, self.uploads, self.attached = set(carried), [], []
+
+    def carries(self, ticket, needle):
+        return ticket in self.carried
+
+    def upload(self, zip_path, data):
+        with zipfile.ZipFile(zip_path) as zf:
+            self.uploads.append((zip_path.name, sorted(zf.namelist())))
+        return 'https://tracker/evidence.zip'
+
+    def attach(self, ticket, link, body):
+        self.attached.append((ticket, link, body))
+
+
+class GivenAttach(PackageCase):
+    def test_when_attached_then_the_zip_is_uploaded_once_and_every_ticket_gets_it(self):
+        tracker = FakeTracker()
+        evidence.attach(self.pkg, tracker)
+        self.assertEqual(len(tracker.uploads), 1)
+        name, files = tracker.uploads[0]
+        self.assertEqual(name, f'sign-in-{SHA[:7]}.zip')
+        self.assertIn(f'sign-in-{SHA[:7]}/manifest.json', files)
+        self.assertEqual([t for t, _, _ in tracker.attached], ['11', '12'])
+
+    def test_when_attached_then_the_comment_names_flow_commit_link_and_owner_verdict(self):
+        tracker = FakeTracker()
+        evidence.attach(self.pkg, tracker)
+        body = tracker.attached[0][2]
+        self.assertIn('flow Sign in', body)
+        self.assertIn(SHA[:12], body)
+        self.assertIn('https://tracker/evidence.zip', body)
+        self.assertIn('never approves', body)
+        self.assertTrue(body.endswith(f'testbench-key: Sign in@{SHA}'))
+
+    def test_when_a_ticket_already_carries_it_then_only_the_others_are_attached(self):
+        tracker = FakeTracker(carried={'11'})
+        lines = evidence.attach(self.pkg, tracker)
+        self.assertEqual([t for t, _, _ in tracker.attached], ['12'])
+        self.assertIn('11: already carries this flow at this commit', lines)
+
+    def test_when_every_ticket_carries_it_then_nothing_is_uploaded(self):
+        tracker = FakeTracker(carried={'11', '12'})
+        evidence.attach(self.pkg, tracker)
+        self.assertEqual(tracker.uploads, [])
+
+    def test_when_the_package_has_a_problem_then_nothing_is_uploaded(self):
+        (self.pkg / 'report.md').unlink()
+        tracker = FakeTracker()
+        with self.assertRaises(EvidenceError):
+            evidence.attach(self.pkg, tracker)
+        self.assertEqual((tracker.uploads, tracker.attached), ([], []))
+
+    def test_when_the_tracker_is_unset_then_the_cli_names_the_key(self):
+        with redirect_stderr(io.StringIO()) as err:
+            code = evidence.main(['attach', '--package', str(self.pkg)], config={})
+        self.assertEqual(code, 2)
+        self.assertIn('agents.testbench.tracker', err.getvalue())
+
+
+class FakeAdo:
+    def __init__(self, comments=None):
+        self.comments = comments or {}
+        self.calls: list[tuple[str, str, bytes | None, str]] = []
+
+    def __call__(self, method, url, data=None, content_type='application/json'):
+        self.calls.append((method, url, data, content_type))
+        if method == 'GET' and '/comments' in url:
+            ticket = url.split('/workItems/')[1].split('/')[0]
+            return {'comments': [{'text': t} for t in self.comments.get(ticket, [])]}
+        if method == 'POST' and '/attachments' in url:
+            return {'url': 'https://dev.azure.com/acme/_apis/wit/attachments/guid-1'}
+        return {}
+
+
+class GivenTheAdoTracker(PackageCase):
+    def attach(self, fake):
+        return evidence.attach(self.pkg, evidence.Ado(ADO_CONFIG, request=fake))
+
+    def test_when_attached_then_it_uploads_once_links_and_comments_on_each(self):
+        fake = FakeAdo()
+        self.attach(fake)
+        uploads = [c for c in fake.calls if '/attachments' in c[1]]
+        self.assertEqual(len(uploads), 1)
+        self.assertEqual(uploads[0][3], 'application/octet-stream')
+        self.assertIn('/Cargo%20App/_apis/wit/attachments?fileName=sign-in-aaaaaaa.zip', uploads[0][1])
+        patches = [c for c in fake.calls if c[0] == 'PATCH']
+        self.assertEqual([c[1].split('/workitems/')[1].split('?')[0] for c in patches], ['11', '12'])
+        for _, _, data, content_type in patches:
+            self.assertEqual(content_type, 'application/json-patch+json')
+            self.assertEqual([op['path'] for op in json.loads(data)], ['/relations/-'])
+        posts = [c for c in fake.calls if c[0] == 'POST' and '/comments' in c[1]]
+        self.assertEqual(len(posts), 2)
+        self.assertIn('testbench-key: Sign in@' + SHA, json.loads(posts[0][2])['text'])
+
+    def test_when_attached_then_no_request_touches_a_work_items_state(self):
+        fake = FakeAdo()
+        self.attach(fake)
+        for method, _, data, _ in fake.calls:
+            if method == 'PATCH':
+                self.assertNotIn('System.State', data.decode())
+        self.assertFalse(any(m in ('PUT', 'DELETE') for m, _, _, _ in fake.calls))
+
+    def test_when_a_comment_already_holds_the_key_then_that_ticket_is_skipped(self):
+        fake = FakeAdo({'11': [f'<p>testbench-key: Sign in@{SHA}</p>']})
+        self.attach(fake)
+        patched = [c[1] for c in fake.calls if c[0] == 'PATCH']
+        self.assertEqual(len(patched), 1)
+        self.assertIn('/workitems/12', patched[0])
+
+    def test_when_the_comment_is_built_then_html_in_the_flow_name_is_escaped(self):
+        self.write(manifest(flow='<b>x</b>'))
+        fake = FakeAdo()
+        self.attach(fake)
+        post = next(c for c in fake.calls if c[0] == 'POST' and '/comments' in c[1])
+        self.assertIn('&lt;b&gt;x&lt;/b&gt;', json.loads(post[2])['text'])
+
+    def test_when_the_board_is_unnamed_then_it_names_the_keys(self):
+        with self.assertRaisesRegex(EvidenceError, '`ado.org`, `ado.project`'):
+            evidence.Ado({}, request=FakeAdo())
+
+
+class FakeGh:
+    def __init__(self, release=False, comments=()):
+        self.release, self.comments = release, list(comments)
+        self.calls: list[tuple[list[str], str | None]] = []
+
+    def __call__(self, args, stdin=None):
+        self.calls.append((args, stdin))
+        if args[0] == 'api':
+            return json.dumps([[{'body': b} for b in self.comments]])
+        if args[:2] == ['release', 'view']:
+            if not self.release:
+                raise EvidenceError('gh release failed: release not found')
+            return json.dumps({'assets': [{'name': f'sign-in-{SHA[:7]}.zip',
+                                           'url': 'https://github.com/o/r/releases/download/x/a.zip'}]})
+        if args[:2] == ['release', 'create']:
+            self.release = True
+        return ''
+
+
+class GivenTheGitHubTracker(PackageCase):
+    def test_when_attached_then_a_draft_release_holds_the_zip_and_each_issue_gets_a_comment(self):
+        fake = FakeGh()
+        evidence.attach(self.pkg, evidence.GitHub(run=fake))
+        create = next(a for a, _ in fake.calls if a[:2] == ['release', 'create'])
+        self.assertEqual(create[2], f'testbench/sign-in-{SHA[:7]}')
+        self.assertIn('--draft', create)
+        self.assertEqual(create[create.index('--target') + 1], SHA)
+        comments = [(a, s) for a, s in fake.calls if a[:2] == ['issue', 'comment']]
+        self.assertEqual([a[2] for a, _ in comments], ['11', '12'])
+        self.assertIn('https://github.com/o/r/releases/download/x/a.zip', comments[0][1])
+
+    def test_when_the_release_exists_then_it_is_not_created_again(self):
+        fake = FakeGh(release=True)
+        evidence.attach(self.pkg, evidence.GitHub(run=fake))
+        self.assertFalse(any(a[:2] == ['release', 'create'] for a, _ in fake.calls))
+
+    def test_when_attached_then_no_call_edits_an_issue_or_its_labels(self):
+        fake = FakeGh()
+        evidence.attach(self.pkg, evidence.GitHub(run=fake))
+        self.assertFalse(any(a[:2] in (['issue', 'edit'], ['issue', 'close']) for a, _ in fake.calls))
+
+    def test_when_every_issue_carries_the_key_then_nothing_is_sent(self):
+        fake = FakeGh(comments=[f'testbench-key: Sign in@{SHA}'])
+        evidence.attach(self.pkg, evidence.GitHub(run=fake))
+        self.assertEqual([a[0] for a, _ in fake.calls], ['api', 'api'])
+
+
+if __name__ == '__main__':
+    unittest.main()

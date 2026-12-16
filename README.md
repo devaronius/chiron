@@ -100,6 +100,7 @@ so you keep asking for outcomes rather than naming tools.
 | "the wiki is stale" | `vault-wiki-sync` |
 | "turn this note into a PDF I can send" | `pdf-builder` |
 | "QA this change" / "review PR 812" | the `inspector` agent |
+| "record this flow for the preview check" | the `testbench` agent |
 | "go find this out while I'm away" | the `researcher` agent |
 | "grill me on this plan" | `grilling` |
 | "grill me, and write down what we settle" | `grill-with-docs` — type it, see below |
@@ -130,7 +131,7 @@ python3 ~/.chiron/tools/chiron-install.py --target . --apply --project-name "Acm
 │   ├── runbooks/                # vendor-neutral agent runbooks (librarian, day note, …)
 │   ├── schedules/               # scheduled routines, one per file
 │   ├── templates/
-│   └── tools/                   # aios/ (the code) · vault/ · wiki/ · inspector/ — vault/local/ is yours, unmanaged
+│   └── tools/                   # aios/ (the code) · vault/ · wiki/ · inspector/ · testbench/ — vault/local/ is yours, unmanaged
 ├── docs/                        # or the repo root, your choice
 │   ├── <briefing>.md            # who this project is, how an agent should work here
 │   ├── CLAUDE.md
@@ -138,7 +139,7 @@ python3 ~/.chiron/tools/chiron-install.py --target . --apply --project-name "Acm
 │   └── wiki/                    # compiled, queryable summary of the vault — generated
 ├── .claude/skills/              # the framework meta-skills, each with its tests
 ├── .claude/hooks/               # session digest + the two agent scope hooks (you wire them: § Wiring the hooks)
-└── .claude/agents/              # thin harness adapters: librarian · researcher · inspector
+└── .claude/agents/              # thin harness adapters: librarian · researcher · inspector · testbench
 ```
 
 **Why `aiOS/` is not in the vault.** It operates on the repo, not only on the notes:
@@ -184,11 +185,12 @@ installed, and says so plainly when it is not. The suites ship **into the consum
 rather than staying upstream, so a vault can verify its own copy after an upgrade instead of
 trusting that a change landed cleanly. They touch no network and no tracker.
 
-### Three agents
+### Four agents
 
-`librarian` (maintain the vault), `researcher` (answer one scoped question unattended) and
-`inspector` (QA a change) each ship as a vendor-neutral runbook in `aiOS/runbooks/` plus a
-thin `.claude/agents/` adapter. The last two are bounded by `PreToolUse` scope hooks
+`librarian` (maintain the vault), `researcher` (answer one scoped question unattended),
+`inspector` (QA a change) and `testbench` (record a flow on a simulator as evidence for the
+owner's preview check) each ship as a vendor-neutral runbook in `aiOS/runbooks/` plus a
+thin `.claude/agents/` adapter. The last three are bounded by `PreToolUse` scope hooks
 rather than by their own good intentions, once you wire them (§ *Wiring the hooks*): an
 allowlist of command heads, writes confined to one note or a scratchpad, and no route to a
 tracker except the client the project names in `agents.*.scripts`.
@@ -205,9 +207,9 @@ that you never edited comes up as REVIEW, and a rule you deleted stays deleted.
 
 ### Wiring the hooks
 
-chiron installs three hooks into `.claude/hooks/` and **wires none of them**:
+chiron installs four hooks into `.claude/hooks/` and **wires none of them**:
 `.claude/settings.json` is your file, and chiron never writes it. Until you wire them they
-are inert — and for the two scope hooks that means the researcher and inspector run with
+are inert — and for the three scope hooks that means the researcher, inspector and testbench run with
 **no boundary at all**, while their runbooks tell them it is enforced. Every installer plan
 lists an unwired or partly wired hook under `HOOKS` until it is fixed.
 
@@ -223,7 +225,9 @@ and leaves every other clone unbounded); keep any entries you already have:
           { "type": "command", "timeout": 30,
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/researcher-scope.py\"" },
           { "type": "command", "timeout": 30,
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/inspector-scope.py\"" }
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/inspector-scope.py\"" },
+          { "type": "command", "timeout": 30,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/testbench-scope.py\"" }
         ] }
     ],
     "SessionStart": [
@@ -236,8 +240,8 @@ and leaves every other clone unbounded); keep any entries you already have:
 }
 ```
 
-Both scope hooks sit on one matcher: each judges only calls whose `agent_type` is its own
-agent and exits 0 for everything else, so neither constrains the main session or the other
+The scope hooks sit on one matcher: each judges only calls whose `agent_type` is its own
+agent and exits 0 for everything else, so none constrains the main session or another
 agent. The matcher must name all four tools the hooks judge. Neither agent is granted
 `Edit` or `NotebookEdit` today, so those two are a backstop — but a project that adds one
 to an agent's `tools:` line would otherwise hand it a write the hook never sees. Any
@@ -311,6 +315,22 @@ def refuse_toolchain(words, where, scope):
 `buildCommands` tool it has already allowed, so the rule can only refuse. A file that
 cannot be loaded, or returns anything but `None` or text, refuses every build command.
 `local/` is yours: the installer never writes or reports it.
+
+The testbench's keys, and its project note:
+
+| Key | What it does | Default |
+|---|---|---|
+| `agents.testbench.tracker` | `github` or `ado`: where `evidence.py attach` puts a flow's package. On `ado` the zip is a work-item attachment on each ticket; on `github`, which has no API to attach a file to an issue, it is the asset of a draft release tagged `testbench/<flow>-<sha7>` | the inspector's tracker, at install |
+| `agents.testbench.scripts` | the client the scope hook lets the testbench run | `["aiOS/tools/testbench/evidence.py"]` |
+| `agents.testbench.buildCommands` | the toolchain that builds the app for a simulator (`flutter`, `xcrun`, …), run only from this repo or a worktree git registered | `[]` |
+| `agents.testbench.deviceCli` | the CLI that drives the simulator, by name or absolute path; an output path it is given must land in the scratchpad | `[]` |
+
+The testbench cannot run without `aiOS/runbooks/local/testbench.md`: the project's build
+command for a simulator, its app id, how a test account signs in, the device CLI's commands
+for opening the app, recording, screenshots and frame timings, and optionally its known
+flows. The runbook's *What `local/testbench.md` holds* lists the sections. Its timings are
+taken on a simulator, where profile mode does not run, so the package says they come from a
+debug build and are not the app's real performance.
 
 And the vault tools':
 

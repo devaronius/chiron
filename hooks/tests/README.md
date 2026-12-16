@@ -16,6 +16,7 @@ real vault**, so the suite passes regardless of what is uncommitted in your work
 |---|---|---|
 | `researcher-scope.py` | `PreToolUse` | command splitting, the Bash allowlist, interpreter and curl rules, write scope, exit-code contract |
 | `inspector-scope.py` | `PreToolUse` | the Bash allowlist, git subcommands, the configured client and build commands, write scope |
+| `testbench-scope.py` | `PreToolUse` | the Bash allowlist, git subcommands, the evidence client's verbs, build and device CLI commands, `timeout`, write scope |
 | `open-items-lane.py` | `SessionStart` | the digest, the always-exit-0 contract, the inner timeout |
 
 > **Project notes.** A project's own hook code and its tests live in `local/` beside the

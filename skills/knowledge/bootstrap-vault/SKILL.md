@@ -236,7 +236,7 @@ So an agent landing at the repo root finds the vault:
 
 ### The hooks
 
-chiron ships three hooks into `.claude/hooks/` and **wires none of them** — `.claude/settings.json`
+chiron ships four hooks into `.claude/hooks/` and **wires none of them** — `.claude/settings.json`
 is the consumer's file and chiron never writes it. The plan lists each unwired or partly wired
 hook under `HOOKS`. **Offer to add the entries, and merge rather than replace** — keep every
 entry the file already has, and add to an existing `PreToolUse` or `SessionStart` list rather
@@ -251,7 +251,9 @@ than replacing it:
           { "type": "command", "timeout": 30,
             "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/researcher-scope.py\"" },
           { "type": "command", "timeout": 30,
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/inspector-scope.py\"" }
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/inspector-scope.py\"" },
+          { "type": "command", "timeout": 30,
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/testbench-scope.py\"" }
         ] }
     ],
     "SessionStart": [
@@ -264,17 +266,18 @@ than replacing it:
 }
 ```
 
-- **`researcher-scope.py` and `inspector-scope.py`** (`PreToolUse`) are the researcher's and
-  inspector's boundary: the command allowlist and the one-note write scope. **Unwired, those
+- **`researcher-scope.py`, `inspector-scope.py` and `testbench-scope.py`** (`PreToolUse`) are
+  the researcher's, inspector's and testbench's boundary: the command allowlist and the
+  note-or-scratchpad write scope. **Unwired, those
   agents run with no boundary at all** while their runbooks tell them it is enforced — say
   that plainly if the user declines; never report the agents as bounded. Each hook judges
-  only its own agent's calls, so both share one matcher, and it must name all four tools.
+  only its own agent's calls, so all share one matcher, and it must name all four tools.
 - **`open-items-lane.py`** (`SessionStart`) prints the ripe open items at the start of every
   session and exits 0 whatever happens, so a ledger problem can never block a session.
 - Write them to `settings.json`, not `settings.local.json`: a local file bounds one machine.
   If the hooks were installed elsewhere with `--map`, point the commands there.
 
-Re-run the plan afterwards: the `HOOKS` block is gone when all three are wired.
+Re-run the plan afterwards: the `HOOKS` block is gone when all four are wired.
 
 ### Fill in `aios.config.toml`
 

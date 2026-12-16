@@ -9,6 +9,29 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Added
+
+- **A testbench agent records a flow on a simulator as evidence for the owner's preview
+  check** (#152). When an agent built the change, the effort's owner approves a *flow* (the
+  tickets that together complete it) without building it locally. The testbench records it
+  at a named effort-branch commit that carries every ticket — a video end to end, a
+  screenshot per acceptance criterion named by ticket and criterion, frame timings, and
+  every gap — as one package, checks it with `aiOS/tools/testbench/evidence.py check`, and
+  attaches it to each ticket with `evidence.py attach`: uploaded once, one comment per
+  ticket naming the flow, commit and link, skipped on a ticket that already carries it.
+  It never approves: no code path moves a ticket. Ships as `aiOS/runbooks/testbench.runbook.md`,
+  the `.claude/agents/testbench.md` adapter, and `.claude/hooks/testbench-scope.py`, which
+  allows the toolchain in `agents.testbench.buildCommands`, the device CLI in
+  `agents.testbench.deviceCli`, `evidence.py`, git reads and worktrees, and writes only into
+  the session scratchpad. A project's build, app, sign-in, device CLI and flows go in
+  `aiOS/runbooks/local/testbench.md`, without which it stops. Two things differ from the
+  issue: **frame timings come from a debug build on the simulator**, labelled as not real
+  performance in the package and each comment, because profile mode does not run on a
+  simulator; and on **GitHub**, which cannot attach a file to an issue, the package is the
+  asset of a draft release tagged `testbench/<flow>-<sha7>`. A vault upgrading gets the new
+  `[agents.testbench]` table listed as missing config keys, and the hook listed under
+  `HOOKS` until `.claude/settings.json` wires it (README, *Wiring the hooks*).
+
 ### Fixed
 
 - **The effort branch's empty start commit is advised before its first push** (#146).

@@ -53,6 +53,14 @@ bodyCheck = ""
 # The list replaces this default: name every heading your tickets use.
 acHeadings = ["Acceptance", "Acceptance criteria"]
 
+[agents.testbench]
+tracker = "{{INSPECTOR_TRACKER}}"    # github or ado: where `evidence.py attach` puts a package
+scripts = ["aiOS/tools/testbench/evidence.py"]
+# The toolchain that builds the app for a simulator ("flutter", "xcrun", …).
+buildCommands = []
+# The device CLI that drives the simulator: a command name or an absolute path.
+deviceCli = []
+
 [agents.researcher]
 scripts = []
 curlHosts = []
