@@ -481,7 +481,8 @@ def builds_on(git: Git, at: str, tip: str, base: str | None) -> bool:
 
     An effort with no commit of its own shares only base commits, so nothing builds on
     it: git cannot tell its ticket branches from any branch of the base. An effort
-    branch therefore starts with a commit of its own, an empty one if need be (#140).
+    branch therefore starts with a commit of its own, an empty one if need be (#140), made
+    before its first push: a branch that takes only pull requests refuses it later (#146).
     """
     if base and git.try_run("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"):
         fork = git.try_run("merge-base", at, tip)
@@ -534,8 +535,10 @@ def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str
                           file=sys.stderr)
             if tip and base and _is_ancestor(git, tip, base):
                 print(f"open-items: {rel} is marked {branch}, but {branch} has no commit of "
-                      f"its own, so its ticket branches read the note from it; start it with "
-                      f"git commit --allow-empty -m 'start {branch}'", file=sys.stderr)
+                      f"its own, so its ticket branches read the note from it. Give a new "
+                      f"effort branch one before its first push: git commit --allow-empty "
+                      f"-m 'start {branch}'. A pushed one gets its own with the first pull "
+                      f"request merged into it", file=sys.stderr)
             marks[rel] = (branch, read, away)
         out.append((rel, text))
     return out, marks

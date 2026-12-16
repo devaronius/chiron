@@ -7,6 +7,18 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Fixed
+
+- **The effort branch's empty start commit is advised before its first push** (#146).
+  `open-items.py`'s warning and the `open_item` concept note said to start an effort
+  branch with `git commit --allow-empty` once it existed, but a branch that takes only pull
+  requests refuses that push. Both now say to make it when the branch is created, before its
+  first push, and that a pushed branch gets a commit of its own with the first pull request
+  merged into it. The concept note is seeded, so an installed vault merges the sentence by
+  hand.
+
 ## [4.9.2] — 2026-12-16
 
 ### Fixed
