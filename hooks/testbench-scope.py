@@ -237,13 +237,14 @@ CODE_OPTIONS = ('node-options', 'script-shell', 'require', 'import', 'loader',
 def _carries_code(word: str) -> bool:
     """An option of `CODE_OPTIONS`, under any number of leading dashes (npm reads
     `-node-options` as `--node-options`) or as an abbreviation npm expands — two letters or
-    more after `--`, three or more after `-` — a scoped registry (`--@scope:registry`), or a `data:`/`javascript:` URL."""
+    more, after one dash or two — a scoped registry (`--@scope:registry`), or a `data:`/`javascript:` URL."""
     if not word.startswith('-'):
         return re.search(r'(?i)\b(?:data|javascript):', word) is not None
     name = word.split('=', 1)[0].lstrip('-').lower()
-    # After one dash, two letters are a cluster of short flags (`-sC`), not the start of
-    # a long name; three or more are an abbreviation npm expands (`-regi=`).
-    shortest = 2 if word.startswith('--') else 3      # npm expands `-regi` too
+    # npm expands an abbreviation after one dash too, from two letters (`-ht=` is
+    # `--https-proxy`). A cluster of short flags that happens to start a refused name is
+    # refused with it, which costs a project nothing it needs (QA on chiron PR 153).
+    shortest = 2
     return (any(name == o or (len(name) >= shortest and o.startswith(name)) for o in CODE_OPTIONS)
             or name.endswith(':registry')
             or re.search(r'(?i)\b(?:data|javascript):', word) is not None)
@@ -1214,6 +1215,15 @@ DEVICE_PREFIXES = [tuple(entry.split()) for entry in _names(_AGENTS.get('deviceC
 DEVICE_HEADS = {prefix[0] for prefix in DEVICE_PREFIXES}
 #: The options whose value the device CLI writes, and the file kinds it writes.
 DEVICE_OUT_OPTIONS = ('--out', '--output')
+#: Device CLI options that point it away from the local simulator or load code: a
+#: connection or provider config (`--config c.json` the testbench wrote), a remote daemon,
+#: a hosted lease, a physical device, a JS bundle or Metro host of its choosing (QA on
+#: chiron PR 153). Matched as a name prefix under any number of dashes. A project's own
+#: CLI adds its options in `local/testbench_toolchain.py`.
+DEVICE_REFUSED_OPTIONS = ('config', 'remote', 'daemon', 'provider', 'lease', 'physical',
+                          'serial', 'udid', 'bundle-url', 'metro', 'cloud', 'tenant', 'host')
+#: The platforms a simulator runs; any other (`--platform macos`) drives the host itself.
+DEVICE_PLATFORMS = ('ios', 'android')
 #: What a device CLI installs: an app the worktree built, read from it, never written.
 APP_BUILDS = ('.app', '.apk', '.aab', '.ipa')
 FILE_KINDS = ('.png', '.jpg', '.jpeg', '.gif', '.mp4', '.mov', '.webm', '.mkv', '.json',
@@ -1256,6 +1266,19 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
         return (f'`{" ".join(words[:2])}` is not a device CLI verb this project lists '
                 f'({listed}). Each entry in `agents.testbench.deviceCli` is a command prefix; '
                 'use the verbs the project\'s note names, and report a step it lacks.')
+    for index, word in enumerate(words[1:], 1):
+        if not word.startswith('-'):
+            continue
+        name, _, value = word.lstrip('-').lower().partition('=')
+        if any(name.startswith(o) for o in DEVICE_REFUSED_OPTIONS):
+            return (f'`{word}` points `{words[0]}` away from the local simulator, or at code '
+                    'to load, so it is refused: the testbench drives a simulator on this '
+                    'machine with the app the worktree built.')
+        if name == 'platform':
+            value = value or (words[index + 1].lower() if index + 1 < len(words) else '')
+            if value not in DEVICE_PLATFORMS:
+                return (f'`--platform {value}` is not a simulator; the testbench drives '
+                        f'{" or ".join(DEVICE_PLATFORMS)} only.')
     if not in_scratchpad(cwd) or _in_worktree(cwd):
         return (f'Run `{words[0]}` from your scratchpad, outside any worktree: `cd '
                 '<scratchpad>/tb-evidence-<flow> && …`. It writes a bare file name where it '
@@ -1265,7 +1288,7 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
         if (plain and words[1:2] == ['install'] and _in_worktree(landed)
                 and in_scratchpad(landed) and landed.exists()
                 and landed.name.lower().endswith(APP_BUILDS)):
-            continue    # `install` of the app the worktree built: a read
+            continue    # `install` of an app a worktree built: a read
         reason = refuse_file_write(path, cwd)
         if reason:
             return (f'`{words[0]}` writes its recordings and screenshots where you point it, '

