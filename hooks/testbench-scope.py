@@ -1224,6 +1224,11 @@ DEVICE_REFUSED_OPTIONS = ('config', 'remote', 'daemon', 'provider', 'lease', 'ph
                           'serial', 'udid', 'bundle-url', 'metro', 'cloud', 'tenant', 'host')
 #: The platforms a simulator runs; any other (`--platform macos`) drives the host itself.
 DEVICE_PLATFORMS = ('ios', 'android')
+#: Project config files a device CLI reads from the folder it runs in, with no option
+#: naming them: agent-device reads `./agent-device.json`, whose `platform`, `surface`,
+#: `udid` and `serial` bring back every option refused above (QA on chiron PR 153). The
+#: testbench never writes one, and the device CLI never runs where one is.
+DEVICE_CONFIG_FILES = ('agent-device.json',)
 #: What a device CLI installs: an app the worktree built, read from it, never written.
 APP_BUILDS = ('.app', '.apk', '.aab', '.ipa')
 FILE_KINDS = ('.png', '.jpg', '.jpeg', '.gif', '.mp4', '.mov', '.webm', '.mkv', '.json',
@@ -1283,6 +1288,13 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
         return (f'Run `{words[0]}` from your scratchpad, outside any worktree: `cd '
                 '<scratchpad>/tb-evidence-<flow> && …`. It writes a bare file name where it '
                 'runs, and the hook cannot tell a file name from an app id.')
+    try:
+        present = [f.name for f in cwd.iterdir() if f.name.lower() in DEVICE_CONFIG_FILES]
+    except OSError:
+        present = []
+    if present:
+        return (f'{cwd / present[0]} is a config file `{words[0]}` reads by itself, and it '
+                'can point the CLI away from the simulator; run it from a folder without one.')
     for path, plain in _device_writes(words):
         landed = _land(path, cwd)
         if (plain and words[1:2] == ['install'] and _in_worktree(landed)
@@ -1506,6 +1518,9 @@ def refuse_file_write(path: str, cwd: pathlib.Path | None = None) -> str | None:
     worktree add`, whose target is a worktree by design."""
     cwd = cwd or pathlib.Path.cwd()
     reason = refuse_write(path, cwd)
+    if reason is None and path and _land(path, cwd).name.lower() in DEVICE_CONFIG_FILES:
+        reason = (f'{path} is a config file the device CLI reads by itself, and it can point '
+                  'the CLI away from the simulator; the testbench never writes one.')
     if reason is None and path and _in_worktree(_land(path, cwd)):
         reason = (f'{path} is inside a worktree, where the toolchain runs what it finds. Write '
                   'only into the evidence package or your working notes, outside every '

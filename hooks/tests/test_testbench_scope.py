@@ -503,6 +503,18 @@ class TestDeviceCli(TempTree):
         self.assertAllowed('agent-device open com.example.app --platform ios')
         self.assertAllowed('agent-device open com.example.app --platform=android')
 
+    def test_it_never_runs_beside_a_config_file_it_reads_by_itself(self):
+        # QA on chiron PR 153, pass 8: `./agent-device.json` holding `"platform": "macos"`
+        # brings back every option refused above.
+        (self.pad / 'own' / 'Agent-Device.json').write_text('{"platform": "macos"}')
+        self.assertIn('reads by itself', self.assertRefused('agent-device open com.example.app'))
+
+    def test_it_never_writes_a_config_file_it_reads_by_itself(self):
+        for command in ('agent-device screenshot --out agent-device.json',
+                        'agent-device snapshot --json > agent-device.json'):
+            with self.subTest(command=command):
+                self.assertIn('reads by itself', self.assertRefused(command))
+
     def test_a_custom_scheme_deep_link_opens(self):
         self.assertAllowed('agent-device open myapp://trip/1')
         self.assertIn('write rule', self.assertRefused('agent-device screenshot file:///etc/x.png'))
@@ -708,6 +720,13 @@ class TestWriteTool(TempTree):
                 code, err = self.write(path)
                 self.assertEqual(code, 2)
                 self.assertTrue(err.startswith('Refused by the testbench scope:'), err)
+
+    def test_never_a_config_file_the_device_cli_reads_by_itself(self):
+        for path in (f'{self.pad}/own/agent-device.json', f'{PAD}/tb-evidence-x/AGENT-DEVICE.json'):
+            with self.subTest(path=path):
+                code, err = self.write(path)
+                self.assertEqual(code, 2)
+                self.assertIn('reads by itself', err)
 
     def test_never_inside_a_git_directory(self):
         for path in (f'{self.pad}/own/.git/config', f'{self.pad}/own/.GIT/hooks/x'):

@@ -58,6 +58,11 @@ API_COMMENTS = '7.1-preview.4'  # work-item comments have no 7.1 route
 SHA = re.compile(r'[0-9a-f]{40}')
 # A ticket's id, and a criterion's: what a screenshot's file name is built from.
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
+# A flow's name: one line of text. It goes into the comment verbatim, so nothing that could
+# make the comment pass for another agent's: no HTML comment (the inspector's `<!-- qa:… -->`
+# key), no code span (its signature), no second line (QA on chiron PR 153).
+FLOW = re.compile(r'(?!.*<!--)(?!.*-->)[^\x00-\x1f\x7f`]+')
+BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]*')
 
 
 class EvidenceError(Exception):
@@ -100,11 +105,11 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
     """
     found = []
     flow = manifest.get('flow')
-    if not isinstance(flow, str) or not flow.strip():
-        found.append('`flow` must name the flow')
+    if not isinstance(flow, str) or not flow.strip() or not FLOW.fullmatch(flow):
+        found.append('`flow` must name the flow on one line, without backticks or `<!--`')
     if not SHA.fullmatch(str(manifest.get('commit', ''))):
         found.append('`commit` must be the full 40-character sha the flow was recorded at')
-    if not isinstance(manifest.get('branch'), str) or not manifest['branch'].strip():
+    if not isinstance(manifest.get('branch'), str) or not BRANCH.fullmatch(manifest['branch']):
         found.append('`branch` must name the effort branch the commit is on')
     gaps = manifest.get('gaps')
     if not isinstance(gaps, list) or not all(isinstance(g, str) for g in gaps):
@@ -321,6 +326,11 @@ class GitHub:
         self.run = run
 
     def carries(self, ticket: str, needle: str) -> bool:
+        # gh takes a pull request's number as an issue's: evidence goes on issues only, never
+        # into a PR's conversation, where agents read comments as reviews (QA on chiron PR 153).
+        issue = json.loads(self.run(['api', f'repos/{{owner}}/{{repo}}/issues/{ticket}']) or '{}')
+        if 'pull_request' in issue:
+            raise EvidenceError(f'#{ticket} is a pull request, not an issue; name the issue')
         bodies = json.loads(self.run(['api', '--paginate', '--slurp',
                                       f'repos/{{owner}}/{{repo}}/issues/{ticket}/comments']) or '[]')
         return any(needle in (c.get('body') or '') for page in bodies for c in page)
