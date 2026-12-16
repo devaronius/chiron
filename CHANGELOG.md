@@ -15,8 +15,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `open-items.py`'s warning and the `open_item` concept note said to start an effort
   branch with `git commit --allow-empty` once it existed, but a branch that takes only pull
   requests refuses that push. Both now say to make it when the branch is created, before its
-  first push, and that a pushed branch gets a commit of its own with the first pull request
-  merged into it. The concept note is seeded, so an installed vault merges the sentence by
+  first push, that a pushed branch gets a commit of its own with the first ticket pull
+  request merged into it, and that ticket branches cut before that read their own copy once
+  rebased onto it. The concept note is seeded, so an installed vault merges the sentence by
   hand.
 
 ## [4.9.2] — 2026-12-16

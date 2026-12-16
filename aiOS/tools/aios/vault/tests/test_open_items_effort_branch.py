@@ -148,7 +148,8 @@ class ReadFromTheEffortBranch(EffortRepo):
         self.assertIn('--allow-empty', err.getvalue())
         # A branch that takes only pull requests refuses that push later (#146).
         self.assertIn('before its first push', err.getvalue())
-        self.assertIn('first pull request merged into it', err.getvalue())
+        self.assertIn('first ticket pull request merged into it', err.getvalue())
+        self.assertIn('once rebased onto it', err.getvalue())
 
     def test_the_side_panel_on_a_ticket_branch_behind_the_effort_shows_its_own_copy(self):
         # `--serve` re-scans per poll; without the base it read the effort tip (#142).

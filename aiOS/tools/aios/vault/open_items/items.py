@@ -537,8 +537,9 @@ def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str
                 print(f"open-items: {rel} is marked {branch}, but {branch} has no commit of "
                       f"its own, so its ticket branches read the note from it. Give a new "
                       f"effort branch one before its first push: git commit --allow-empty "
-                      f"-m 'start {branch}'. A pushed one gets its own with the first pull "
-                      f"request merged into it", file=sys.stderr)
+                      f"-m 'start {branch}'. A pushed one gets one with the first ticket pull "
+                      f"request merged into it; ticket branches cut before that read their "
+                      f"own copy once rebased onto it", file=sys.stderr)
             marks[rel] = (branch, read, away)
         out.append((rel, text))
     return out, marks
