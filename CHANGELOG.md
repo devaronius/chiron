@@ -19,7 +19,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   every gap — as one package, checks it with `aiOS/tools/testbench/evidence.py check`, and
   attaches it to each ticket with `evidence.py attach`: uploaded once, one comment per
   ticket naming the flow, commit and link, skipped on a ticket that already carries it.
-  It never approves: no code path moves a ticket. Ships as `aiOS/runbooks/testbench.runbook.md`,
+  It never approves: no code path moves a ticket. `agents.testbench.buildCommands` holds
+  command prefixes (`flutter build`, `flutter pub get`), an allowlist: a denylist of verbs
+  never closed. Ships as `aiOS/runbooks/testbench.runbook.md`,
   the `.claude/agents/testbench.md` adapter, and `.claude/hooks/testbench-scope.py`, which
   allows the toolchain in `agents.testbench.buildCommands`, the device CLI in
   `agents.testbench.deviceCli`, `evidence.py`, git reads and worktrees, and writes only into

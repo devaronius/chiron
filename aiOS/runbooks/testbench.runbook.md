@@ -50,7 +50,7 @@ The project's note is where every command below that depends on the project come
 | **Device CLI** | the commands that select a simulator, open the app, record video, take a screenshot and read frame timings |
 | **Flows** *(optional)* | known flows and their steps; the sender's list of tickets still decides what is in a flow |
 
-The project lists the toolchain and the device CLI you may run in `agents.testbench.buildCommands` and `agents.testbench.deviceCli` (`aiOS/aios.config.toml`). The hook refuses anything else.
+The project lists the build commands and the device CLI you may run in `agents.testbench.buildCommands` (each a command prefix, such as `flutter build`) and `agents.testbench.deviceCli` (`aiOS/aios.config.toml`). The hook refuses anything else, so the note's build steps and that list must agree.
 
 ## The package
 

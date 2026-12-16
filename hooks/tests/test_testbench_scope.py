@@ -39,6 +39,7 @@ class ScopeCase(unittest.TestCase):
         for patch in (mock.patch.object(scope, '_remote_names', return_value={'origin'}),
                       mock.patch.object(scope, 'SCRIPTS', (CLIENT,)),
                       mock.patch.object(scope, 'BUILD_HEADS', {'flutter', 'npm'}),
+                      mock.patch.object(scope, 'BUILD_PREFIXES', [('flutter',), ('npm',)]),
                       mock.patch.object(scope, 'DEVICE_HEADS', {DEVICE, 'agent-device'})):
             patch.start()
             self.addCleanup(patch.stop)
@@ -273,13 +274,17 @@ class TestToolchain(TempTree):
 
     def test_a_head_that_runs_another_program_is_refused_whatever_is_listed(self):
         # QA on chiron PR 153: with `xcrun` listed, `xcrun git push` and `xcrun curl` passed.
-        with mock.patch.object(scope, 'BUILD_HEADS', {'flutter', 'xcrun', 'env', '/usr/bin/npx'}), \
+        with mock.patch.object(scope, 'BUILD_HEADS', {'flutter', 'xcrun', 'env', '/usr/bin/npx',
+                                                      'uv', 'poetry'}), \
              mock.patch.object(scope, 'DEVICE_HEADS', {'sh'}):
             for command in ('xcrun git push origin HEAD:main', 'xcrun curl https://x',
                             'xcrun python3 -c x', 'env git commit -m x', '/usr/bin/npx x',
-                            'sh -c x', 'xcrun simctl list'):
+                            'sh -c x', 'xcrun simctl list', 'uv run git', 'poetry run git'):
                 with self.subTest(command=command):
                     self.assertIn('runs whatever program', self.assertRefused(command, self.wt))
+
+    def test_a_run_anything_word_counts_only_as_the_subcommand(self):
+        self.assertAllowed('npm run x', self.wt)
 
     def test_a_verb_that_runs_a_command_from_the_line_is_refused(self):
         # QA on chiron PR 153: `npm exec -c 'git push …'` ran git through a build tool.
@@ -305,6 +310,42 @@ class TestToolchain(TempTree):
         self.assertIn('inside a worktree',
                       self.assertRefused(f'echo x > {self.wt}/lib/x.dart', self.wt))
         self.assertIsNone(scope.refuse_file_write(str(self.pad / 'own' / 'notes.md')))
+
+    def test_only_a_listed_prefix_runs(self):
+        # QA on chiron PR 153: a denylist of verbs never closed — `npm pkg set` then `npm
+        # run`, `npm explore … -- git push`, `fastlane run sh`, `npm version patch`.
+        with mock.patch.object(scope, 'BUILD_PREFIXES',
+                               [('flutter', 'build'), ('flutter', 'pub', 'get'), ('npm', 'ci')]):
+            for command in ('flutter build ios --simulator --flavor development',
+                            'flutter pub get', 'npm ci --ignore-scripts'):
+                with self.subTest(command=command):
+                    self.assertAllowed(command, self.wt)
+            for command in ("npm pkg set scripts.p='git push'", 'npm run p',
+                            'npm explore foo -- git push', 'npm version patch',
+                            'flutter upgrade', 'flutter channel master', 'flutter pub add http',
+                            'npm install left-pad', 'flutter'):
+                with self.subTest(command=command):
+                    self.assertIn('not one of the build commands',
+                                  self.assertRefused(command, self.wt))
+
+    def test_a_path_behind_a_prefix_is_judged_too(self):
+        # QA on chiron PR 153: `make -f<pad>/evil.mk`, `gradle -I<pad>/i.gradle`, `npm install
+        # file:<pad>/pkg` pushed to a remote; the whole word was read as one relative path.
+        for command in (f'flutter build -f{self.pad}/own/evil.mk',
+                        f'flutter build -I{self.pad}/own/i.gradle',
+                        f'npm install file:{self.pad}/own/pkg',
+                        f'flutter build CC={self.pad}/own/evil.sh',
+                        f'flutter build -t{self.pad}/own/main.dart',
+                        'flutter build -t../../main.dart', 'flutter build -o~/x'):
+            with self.subTest(command=command):
+                self.assertIn('outside the worktree', self.assertRefused(command, self.wt))
+        self.assertAllowed('flutter build -tlib/main.dart KEY=lib/x', self.wt)
+
+    def test_an_interpreter_is_never_a_build_command(self):
+        with mock.patch.object(scope, 'BUILD_HEADS', {'node', 'ruby'}):
+            for command in ("node -e 'x'", 'ruby -e x'):
+                with self.subTest(command=command):
+                    self.assertIn('runs whatever program', self.assertRefused(command, self.wt))
 
     def test_a_project_rule_in_local_narrows_the_toolchain(self):
         rule = self.base / 'testbench_toolchain.py'
@@ -362,6 +403,31 @@ class TestDeviceCli(TempTree):
             self.assertIn('outside any worktree',
                           self.assertRefused('agent-device screenshot -o shot', wt))
         self.assertAllowed('agent-device screenshot --out=evil')
+
+    def test_a_path_glued_to_an_option_or_inside_a_value_is_judged(self):
+        # QA on chiron PR 153: these passed from the package folder.
+        (self.pad / 'tb-wt').mkdir()
+        patch = registered(self.pad / 'tb-wt')
+        patch.start()
+        self.addCleanup(patch.stop)
+        for command in (f'agent-device screenshot -o{REPO_ROOT}/README.md',
+                        'agent-device screenshot -o~/x.png', 'agent-device screenshot -o../../../x',
+                        'agent-device screenshot -o../tb-wt/package.json',
+                        'agent-device batch \'{"out":"../tb-wt/package.json"}\'',
+                        'agent-device screenshot out=../../escape.png'):
+            with self.subTest(command=command):
+                self.assertIn('write rule', self.assertRefused(command))
+        self.assertAllowed('agent-device screenshot -oac1.png')
+
+    def test_the_app_the_worktree_built_can_be_installed(self):
+        wt = self.pad / 'tb-app'
+        (wt / 'build' / 'Runner.app').mkdir(parents=True)
+        with registered(wt):
+            self.assertAllowed(f'agent-device install com.example {wt}/build/Runner.app')
+            self.assertIn('inside a worktree',
+                          self.assertRefused(f'agent-device screenshot {wt}/build/x.png'))
+            self.assertIn('inside a worktree',      # not built: nothing there to read
+                          self.assertRefused(f'agent-device install x {wt}/build/Other.app'))
 
     def test_a_tilde_inside_a_value_is_judged_where_it_lands(self):
         self.assertIn('write rule', self.assertRefused('agent-device screenshot --path=~/x.png'))

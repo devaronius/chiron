@@ -47,15 +47,19 @@ scratchpad), and `<dir>` must land in the session scratchpad, since `attach` upl
 `attach` is the one sanctioned route to the tracker; it adds files to a ticket and moves
 nothing. With no script configured, the testbench can record but not attach.
 
-The toolchain (`agents.testbench.buildCommands`). As for the inspector: a build tool runs
-code, so listing one grants the testbench that execution. Unlike the inspector's, it starts
+The toolchain (`agents.testbench.buildCommands`). Each entry is a command prefix
+(`flutter build`, `flutter pub get`): only a command starting with a listed prefix runs.
+A one-word entry grants the whole tool, and every verb it has that runs a command of
+the caller's choosing (`npm pkg set` + `npm run`, `fastlane run sh`). Every piece of an
+argument that could be a path must land in the worktree. A build tool runs the branch's
+committed code, so listing one grants the testbench that execution. Unlike the inspector's, it starts
 only in a worktree git registered under the scratchpad whose links stay there — never in
 this repository in place, where `flutter pub add` or `flutter create .` would write the
 checkout a human stands in — and the options that point a tool elsewhere (`-C`,
 `--directory`, `--prefix`, …) are refused. A guard on the obvious routes, not a sandbox.
 
-A head that runs another program by name (`xcrun`, `env`, `sudo`, `npx`, a shell, …) is
-refused in `buildCommands` and `deviceCli` whatever the config says: `xcrun git push` or
+A head that runs another program by name (`xcrun`, `env`, `sudo`, `npx`, a shell, an
+interpreter such as `node`, …) is refused in `buildCommands` and `deviceCli` whatever the config says: `xcrun git push` or
 `xcrun curl` would walk around every rule here (QA on chiron PR 153).
 A project narrows its toolchain and device CLI further in `local/testbench_toolchain.py`,
 the inspector's seam under its own name: `refuse_toolchain(words, where, scope)` returns
@@ -175,12 +179,34 @@ SED_PRINT = re.compile(r'^(?:\d+|\$|/[^/\\]*/)(?:,(?:\d+|\$|/[^/\\]*/))?p$')
 #: The toolchain the testbench builds the app with — `agents.testbench.buildCommands` in
 #: aios.config.toml, e.g. ["flutter"]. Empty by default: a framework cannot know
 #: a project's build tool, and guessing one grants a shell head nobody asked for.
-BUILD_HEADS = set(_names(_AGENTS.get('buildCommands')))
+#: Each entry is a command PREFIX, its words split on spaces: `flutter build` allows every
+#: command starting `flutter build`, and nothing else of `flutter`. An allowlist, because a
+#: list of refused verbs never closes (`npm pkg set` + `npm run`, `npm explore`, `fastlane
+#: run sh`, `npm version` — QA on chiron PR 153). A one-word entry grants the whole tool.
+BUILD_PREFIXES = [tuple(entry.split()) for entry in _names(_AGENTS.get('buildCommands'))
+                  if entry.split()]
+BUILD_HEADS = {prefix[0] for prefix in BUILD_PREFIXES}
 #: Heads that run another program named in their arguments. Refused as a build command or
 #: device CLI whatever the config lists: `xcrun git push`, `env curl …`.
 #: Words that make a build tool run a command given on the line, not the branch's code.
-RUN_ANYTHING = {'exec', 'x', 'dlx'}
-TRAMPOLINES = {'xcrun', 'env', 'sudo', 'doas', 'nice', 'nohup', 'exec', 'command', 'xargs',
+RUN_ANYTHING = {'exec', 'x', 'dlx', 'exe', 'explore'}
+
+
+def _path_pieces(word: str, kinds: tuple[str, ...] = ()) -> list[str]:
+    """Every piece of [word] that could be a path, `~` expanded. A path hides behind a
+    prefix as easily as it stands alone — `-f/abs`, `-o../x`, `KEY=/abs`, `file:/abs`, a
+    JSON value — so the word is split on the characters that join such pieces, and an
+    option letter glued to a path is dropped (QA on chiron PR 153). A piece is a path when
+    it holds a `/`, is `.` or `..`, starts with `~`, or ends in one of [kinds]."""
+    pieces = []
+    for piece in re.split(r'[\s"\'{}\[\](),;:=]+', word):
+        piece = re.sub(r'^-[A-Za-z](?=[~./])', '', piece)
+        if ('/' in piece or piece in ('.', '..') or piece.startswith('~')
+                or (kinds and piece.lower().endswith(kinds))):
+            pieces.append(os.path.expanduser(piece))
+    return pieces
+TRAMPOLINES = {'node', 'deno', 'bun', 'ruby', 'perl', 'php', 'lua', 'osascript', 'python',
+               'python3', 'xcrun', 'env', 'sudo', 'doas', 'nice', 'nohup', 'exec', 'command', 'xargs',
                'time', 'arch', 'caffeinate', 'script', 'sh', 'bash', 'zsh', 'dash', 'fish',
                'npx', 'pnpx', 'bunx', 'uv', 'uvx', 'pipx', 'poetry', 'pipenv', 'open'}
 
@@ -943,18 +969,23 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
                 '<scratchpad>/tb-<flow> && …`) — never in this repository in place, where it '
                 'writes the checkout a human stands in, and never in a folder git did not '
                 'register, whose code the hook never looked at.')
+    if not any(words[:len(prefix)] == list(prefix) for prefix in BUILD_PREFIXES):
+        listed = ', '.join(f'`{" ".join(p)}`' for p in BUILD_PREFIXES if p[0] == words[0])
+        return (f'`{" ".join(words[:3])}` is not one of the build commands this project lists '
+                f'({listed}). Each entry in `agents.testbench.buildCommands` is a command '
+                'prefix; run only what the project\'s note names, and report a step it lacks.')
     root = next(r for r in sorted(_registered_roots(), key=len, reverse=True)
                 if _within(_land('.', where), r))
     for word in words[1:]:
-        if word.lower() in RUN_ANYTHING:
+        if word is words[1] and word.lower() in RUN_ANYTHING:
             return (f'`{words[0]} {word}` runs a command given on the line rather than the '
                     'branch\'s own code, so it is refused here: build and set up with the '
                     'commands the project\'s note names.')
-        value = word.split('=', 1)[1] if word.startswith('-') and '=' in word else word
-        if ('/' in value or value.startswith('~')) and not _within(_land(value, where), root):
-            return (f'`{word}` points `{words[0]}` at a path outside the worktree it runs in '
-                    f'({root}), so it would run or write something the branch does not hold. '
-                    'Keep every path the toolchain gets inside that worktree.')
+        for piece in _path_pieces(word):
+            if not _within(_land(piece, where), root):
+                return (f'`{word}` points `{words[0]}` at a path outside the worktree it runs '
+                        f'in ({root}), so it would run or write something the branch does not '
+                        'hold. Keep every path the toolchain gets inside that worktree.')
     longs = tuple(o for o in BUILD_ELSEWHERE if o.startswith('--'))
     for word in words[1:]:
         name = word.split('=', 1)[0]
@@ -1129,7 +1160,8 @@ def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
 DEVICE_HEADS = set(_names(_AGENTS.get('deviceCli')))
 #: The options whose value the device CLI writes, and the file kinds it writes.
 DEVICE_OUT_OPTIONS = ('--out', '--output')
-EMBEDDED_PATH = re.compile(r'(?<=[^\w.~-])(~?/[^\s"\'{}\[\],;]*)')
+#: What a device CLI installs: an app the worktree built, read from it, never written.
+APP_BUILDS = ('.app', '.apk', '.aab', '.ipa')
 FILE_KINDS = ('.png', '.jpg', '.jpeg', '.gif', '.mp4', '.mov', '.webm', '.mkv', '.json',
               '.log', '.txt', '.md', '.trace', '.zip', '.hprof', '.memgraph', '.perf',
               '.data', '.xml', '.html')
@@ -1148,12 +1180,8 @@ def _device_writes(words: list[str]) -> list[str]:
             take_next = True
         elif word.split('=', 1)[0] in DEVICE_OUT_OPTIONS:
             paths.append(value)
-        elif ('/' in value or value in ('.', '..') or value.startswith('~')
-              or value.lower().endswith(FILE_KINDS)):
-            paths.append(value)
-            # A path inside a larger argument — a JSON step, `key=/path` — is judged too:
-            # the CLI may write there, though the word as a whole lands in the scratchpad.
-            paths += EMBEDDED_PATH.findall(value[1:])
+        else:
+            paths += _path_pieces(word, FILE_KINDS)
     if take_next:
         paths.append('')                         # `--out` with nothing after it
     # The shell expands a leading `~` in a word, not one inside an argument's value.
@@ -1170,6 +1198,10 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
                 '<scratchpad>/tb-evidence-<flow> && …`. It writes a bare file name where it '
                 'runs, and the hook cannot tell a file name from an app id.')
     for path in _device_writes(words):
+        landed = _land(path, cwd)
+        if (_in_worktree(landed) and in_scratchpad(landed) and landed.exists()
+                and landed.name.lower().endswith(APP_BUILDS)):
+            continue                    # installing the app the worktree built: a read
         reason = refuse_file_write(path, cwd)
         if reason:
             return (f'`{words[0]}` writes its recordings and screenshots where you point it, '
