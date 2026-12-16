@@ -1862,14 +1862,18 @@ class TestServeTheTaskFlow(unittest.TestCase):
         self.items = [oi.Item(desc='pick the PIN length', status='open', due='', raised='',
                               owner='onboarding', src='efforts/works/onboarding.md',
                               assignee='stefan', needs='grill')]
-        self.claims = {}
-        for name, value in (('scan', lambda today, source: self.items),
-                            ('read_claims', lambda today: self.claims)):
+        self.claims, self.bases = {}, []
+
+        def scan(today, source, base=None):
+            self.bases.append(base)
+            return self.items
+
+        for name, value in (('scan', scan), ('read_claims', lambda today: self.claims)):
             patcher = mock.patch.object(oi_flow, name, side_effect=value)
             patcher.start()
             self.addCleanup(patcher.stop)
         self.server = oi.make_server('onboarding', 0, temp_vault(self).source,
-                                     self_handle=SELF)
+                                     self_handle=SELF, base='origin/main')
         self.addCleanup(self.server.server_close)
         import threading
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -1887,6 +1891,11 @@ class TestServeTheTaskFlow(unittest.TestCase):
 
     def test_it_listens_on_loopback_only(self):
         self.assertEqual(self.server.server_address[0], '127.0.0.1')
+
+    def test_each_scan_gets_the_base_the_server_was_made_with(self):
+        # A marked note is read as the ledger reads it (#142).
+        self.flow()
+        self.assertEqual(self.bases, ['origin/main'])
 
     def test_the_flow_carries_the_mermaid_and_the_frontier(self):
         flow = self.flow()
@@ -1923,7 +1932,7 @@ class TestServeExitsWhenIdle(unittest.TestCase):
         self.items = [oi.Item(desc='pick the PIN length', status='open', due='', raised='',
                               owner='onboarding', src='efforts/works/onboarding.md',
                               assignee='stefan', needs='grill')]
-        for name, value in (('scan', lambda today, source: self.items),
+        for name, value in (('scan', lambda today, source, base=None: self.items),
                             ('read_claims', lambda today: {})):
             patcher = mock.patch.object(oi_flow, name, side_effect=value)
             patcher.start()
@@ -2014,7 +2023,7 @@ class TestPanel(unittest.TestCase):
         self.items = [self.fog, self.plain]
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        for name, value in (('scan', lambda today, source: self.items),
+        for name, value in (('scan', lambda today, source, base=None: self.items),
                             ('read_claims', lambda today: {}),
                             ('claims_dir', lambda: pathlib.Path(tmp.name))):
             patcher = mock.patch.object(oi_flow, name, side_effect=value)
@@ -2126,6 +2135,21 @@ class TestServeRecordsItself(unittest.TestCase):
         port = seen[0][1] if seen else None
         self.assertEqual(seen, [(port, port, oi.IDLE_SECONDS)])
         self.assertFalse(oi.panel_file(self.vault.repo_root, 'onboarding').exists())
+
+    def test_the_server_scans_with_the_vault_base(self):
+        # `--serve` hands the panel the base the ledger reads with (#142).
+        made = []
+
+        def make(*args, **kwargs):
+            made.append(kwargs.get('base'))
+            return real(*args, **kwargs)
+
+        real = oi_cli.make_server
+        with mock.patch.object(oi_cli, 'make_server', side_effect=make), \
+             mock.patch.object(oi_cli, 'serve_until_idle'), \
+             contextlib.redirect_stdout(io.StringIO()):
+            oi.main(['--serve', 'onboarding', '--port', '0'], vault=self.vault)
+        self.assertEqual(made, [self.vault.base_ref])
 
 
 class TestShortTitle(unittest.TestCase):
