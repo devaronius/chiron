@@ -51,7 +51,9 @@ The toolchain (`agents.testbench.buildCommands`). Each entry is a command prefix
 (`flutter build`, `flutter pub get`): only a command starting with a listed prefix runs.
 A one-word entry grants the whole tool, and every verb it has that runs a command of
 the caller's choosing (`npm pkg set` + `npm run`, `fastlane run sh`). Every piece of an
-argument that could be a path must land in the worktree. A build tool runs the branch's
+argument that could be a path must land in the worktree, and an option that hands the tool
+code (`--node-options`, `--script-shell`, a `data:` URL — `CODE_OPTIONS`) is refused; every
+other option of a listed prefix is granted. A build tool runs the branch's
 committed code, so listing one grants the testbench that execution. Unlike the inspector's, it starts
 only in a worktree git registered under the scratchpad whose links stay there — never in
 this repository in place, where `flutter pub add` or `flutter create .` would write the
@@ -199,12 +201,36 @@ def _path_pieces(word: str, kinds: tuple[str, ...] = ()) -> list[str]:
     option letter glued to a path is dropped (QA on chiron PR 153). A piece is a path when
     it holds a `/`, is `.` or `..`, starts with `~`, or ends in one of [kinds]."""
     pieces = []
+    # A web address is no path: `--dart-define=URL=https://dev.example.com`.
+    word = re.sub(r'https?://[^\s"\'{}\[\](),;]*', ' ', word)
     for piece in re.split(r'[\s"\'{}\[\](),;:=]+', word):
-        piece = re.sub(r'^-[A-Za-z](?=[~./])', '', piece)
-        if ('/' in piece or piece in ('.', '..') or piece.startswith('~')
-                or (kinds and piece.lower().endswith(kinds))):
-            pieces.append(os.path.expanduser(piece))
+        piece = piece.lstrip('@')                # `@file`: an argument file
+        candidates = [piece]
+        glued = re.match(r'^-+[A-Za-z0-9_]*([~./].*)$', piece)
+        if glued:
+            # `-o../x`, `-I/abs`, `-Xfoo/abs`: the path after the option's letters. Judged
+            # beside the whole word, so `-tlib/main.dart` is refused too; write the option
+            # and its value as two words (`-t lib/main.dart`).
+            candidates.append(glued.group(1))
+        for candidate in candidates:
+            if ('/' in candidate or candidate in ('.', '..') or candidate.startswith('~')
+                    or (kinds and candidate.lower().endswith(kinds))):
+                pieces.append(os.path.expanduser(candidate))
     return pieces
+
+
+#: Options whose value is code a tool runs, refused on any build command: `npm ci
+#: --node-options=--import=data:…` loads a module of the caller's choosing into every
+#: script npm runs (QA on chiron PR 153).
+CODE_OPTIONS = ('--node-options', 'node-options', '--script-shell', 'script-shell',
+                '--require', '--import', '--loader', '--experimental-loader', '--eval',
+                '--init-script', '--shell')
+
+
+def _carries_code(word: str) -> bool:
+    name = word.split('=', 1)[0].lower()
+    return (any(name == o or (o.startswith('--') and _abbreviates(name, (o,))) for o in CODE_OPTIONS)
+            or re.search(r'(?i)\b(?:data|javascript):', word) is not None)
 TRAMPOLINES = {'node', 'deno', 'bun', 'ruby', 'perl', 'php', 'lua', 'osascript', 'python',
                'python3', 'xcrun', 'env', 'sudo', 'doas', 'nice', 'nohup', 'exec', 'command', 'xargs',
                'time', 'arch', 'caffeinate', 'script', 'sh', 'bash', 'zsh', 'dash', 'fish',
@@ -981,6 +1007,11 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
             return (f'`{words[0]} {word}` runs a command given on the line rather than the '
                     'branch\'s own code, so it is refused here: build and set up with the '
                     'commands the project\'s note names.')
+        if _carries_code(word):
+            return (f'`{word}` hands `{words[0]}` code to run (a script shell, a module to '
+                    'load, an inline program), so it is refused: the build runs only what the '
+                    'branch holds. A project that needs such an option names it in '
+                    '`local/testbench_toolchain.py`.')
         for piece in _path_pieces(word):
             if not _within(_land(piece, where), root):
                 return (f'`{word}` points `{words[0]}` at a path outside the worktree it runs '
@@ -1167,25 +1198,28 @@ FILE_KINDS = ('.png', '.jpg', '.jpeg', '.gif', '.mp4', '.mov', '.webm', '.mkv', 
               '.data', '.xml', '.html')
 
 
-def _device_writes(words: list[str]) -> list[str]:
-    """The paths a device CLI command may write, by the rule in the module docstring:
-    erring toward a path, since a word wrongly judged a path is refused, not lost."""
+def _device_writes(words: list[str]) -> list[tuple[str, bool]]:
+    """The paths a device CLI command may write, by the rule in the module docstring —
+    erring toward a path, since a word wrongly judged a path is refused, not lost — each
+    with whether it stood alone as a plain argument (not an option or an option's value)."""
     paths, take_next = [], False
     for word in words[1:]:
         value = word.split('=', 1)[1] if word.startswith('-') and '=' in word else word
         if take_next:
-            paths.append(word)
+            paths.append((word, False))
             take_next = False
         elif word in DEVICE_OUT_OPTIONS:
             take_next = True
         elif word.split('=', 1)[0] in DEVICE_OUT_OPTIONS:
-            paths.append(value)
+            paths.append((value, False))
         else:
-            paths += _path_pieces(word, FILE_KINDS)
+            plain = not word.startswith('-')
+            paths += [(p, plain and p == os.path.expanduser(word))
+                      for p in _path_pieces(word, FILE_KINDS)]
     if take_next:
-        paths.append('')                         # `--out` with nothing after it
+        paths.append(('', False))                # `--out` with nothing after it
     # The shell expands a leading `~` in a word, not one inside an argument's value.
-    return [os.path.expanduser(p) for p in paths]
+    return [(os.path.expanduser(p), plain) for p, plain in paths]
 
 
 def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
@@ -1197,11 +1231,11 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
         return (f'Run `{words[0]}` from your scratchpad, outside any worktree: `cd '
                 '<scratchpad>/tb-evidence-<flow> && …`. It writes a bare file name where it '
                 'runs, and the hook cannot tell a file name from an app id.')
-    for path in _device_writes(words):
+    for path, plain in _device_writes(words):
         landed = _land(path, cwd)
-        if (_in_worktree(landed) and in_scratchpad(landed) and landed.exists()
+        if (plain and _in_worktree(landed) and in_scratchpad(landed) and landed.exists()
                 and landed.name.lower().endswith(APP_BUILDS)):
-            continue                    # installing the app the worktree built: a read
+            continue    # the app the worktree built, as a plain argument: `install` reads it
         reason = refuse_file_write(path, cwd)
         if reason:
             return (f'`{words[0]}` writes its recordings and screenshots where you point it, '

@@ -283,18 +283,27 @@ class TestToolchain(TempTree):
                 with self.subTest(command=command):
                     self.assertIn('runs whatever program', self.assertRefused(command, self.wt))
 
+    def test_an_option_that_hands_the_tool_code_is_refused(self):
+        # QA on chiron PR 153: `--node-options` loaded a module that ran git, on `npm ci`.
+        for command in ("npm ci '--node-options=--import=data:text/javascript,x'",
+                        'npm ci --script-shell=/bin/sh', 'npm ci --node-opt=x',
+                        "flutter build '--dart-define=X=javascript:alert(1)'",
+                        'npm ci --init-script x'):
+            with self.subTest(command=command):
+                self.assertIn('code to run', self.assertRefused(command, self.wt))
+
     def test_a_run_anything_word_counts_only_as_the_subcommand(self):
         self.assertAllowed('npm run x', self.wt)
 
     def test_a_verb_that_runs_a_command_from_the_line_is_refused(self):
         # QA on chiron PR 153: `npm exec -c 'git push …'` ran git through a build tool.
         for command in ("npm exec -c 'git push origin HEAD:main'", 'npm x cowsay',
-                        'flutter EXEC x', 'npm dlx x'):
+                        'flutter EXEC x', 'npm dlx x', 'npm exe x', 'npm explore foo'):
             with self.subTest(command=command):
                 self.assertIn('given on the line', self.assertRefused(command, self.wt))
 
     def test_a_path_argument_outside_the_worktree_is_refused(self):
-        for command in (f'flutter run {self.pad}/own/x.dart', f'npm --init={self.outside}/x',
+        for command in (f'flutter run {self.pad}/own/x.dart', f'npm --cache={self.outside}/x',
                         'flutter build ../../x'):
             with self.subTest(command=command):
                 self.assertIn('outside the worktree', self.assertRefused(command, self.wt))
@@ -339,7 +348,12 @@ class TestToolchain(TempTree):
                         'flutter build -t../../main.dart', 'flutter build -o~/x'):
             with self.subTest(command=command):
                 self.assertIn('outside the worktree', self.assertRefused(command, self.wt))
-        self.assertAllowed('flutter build -tlib/main.dart KEY=lib/x', self.wt)
+        self.assertAllowed('flutter build -t lib/main.dart KEY=lib/x', self.wt)
+        self.assertAllowed("flutter build ios '--dart-define=URL=https://dev.example.com'", self.wt)
+        for command in (f'flutter build @{self.outside}/args', f'flutter build -Xfoo{self.outside}/x',
+                        'flutter build -tlib/main.dart'):
+            with self.subTest(command=command):
+                self.assertIn('outside the worktree', self.assertRefused(command, self.wt))
 
     def test_an_interpreter_is_never_a_build_command(self):
         with mock.patch.object(scope, 'BUILD_HEADS', {'node', 'ruby'}):
@@ -428,6 +442,12 @@ class TestDeviceCli(TempTree):
                           self.assertRefused(f'agent-device screenshot {wt}/build/x.png'))
             self.assertIn('inside a worktree',      # not built: nothing there to read
                           self.assertRefused(f'agent-device install x {wt}/build/Other.app'))
+            # QA on chiron PR 153: as an output, the exemption wrote into the worktree.
+            for command in (f'agent-device screenshot --out {wt}/build/Runner.app',
+                            f'agent-device screenshot --out={wt}/build/Runner.app',
+                            f'agent-device screenshot -o{wt}/build/Runner.app'):
+                with self.subTest(command=command):
+                    self.assertIn('inside a worktree', self.assertRefused(command))
 
     def test_a_tilde_inside_a_value_is_judged_where_it_lands(self):
         self.assertIn('write rule', self.assertRefused('agent-device screenshot --path=~/x.png'))
