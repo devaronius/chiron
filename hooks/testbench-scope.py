@@ -52,8 +52,10 @@ The toolchain (`agents.testbench.buildCommands`). Each entry is a command prefix
 A one-word entry grants the whole tool, and every verb it has that runs a command of
 the caller's choosing (`npm pkg set` + `npm run`, `fastlane run sh`). Every piece of an
 argument that could be a path must land in the worktree, and an option that hands the tool
-code (`--node-options`, `--script-shell`, a `data:` URL — `CODE_OPTIONS`) is refused; every
-other option of a listed prefix is granted. A build tool runs the branch's
+code or a program, or chooses where it fetches from (`--node-options`, `--script-shell`,
+`--git`, `--registry`, a `data:` URL — `CODE_OPTIONS`), is refused; every other option of
+a listed prefix is granted. A web address is judged as a path relative to where the tool
+runs, so `https://x/../../abs` cannot hide a path. A build tool runs the branch's
 committed code, so listing one grants the testbench that execution. Unlike the inspector's, it starts
 only in a worktree git registered under the scratchpad whose links stay there — never in
 this repository in place, where `flutter pub add` or `flutter create .` would write the
@@ -201,8 +203,10 @@ def _path_pieces(word: str, kinds: tuple[str, ...] = ()) -> list[str]:
     option letter glued to a path is dropped (QA on chiron PR 153). A piece is a path when
     it holds a `/`, is `.` or `..`, starts with `~`, or ends in one of [kinds]."""
     pieces = []
-    # A web address is no path: `--dart-define=URL=https://dev.example.com`.
-    word = re.sub(r'https?://[^\s"\'{}\[\](),;]*', ' ', word)
+    # A web address is judged as a path relative to where the tool runs: a real one
+    # (`--dart-define=URL=https://dev.example.com`) lands inside it, while a tool that
+    # reads `https://x/../../abs` as a file climbs out and is refused (QA on chiron PR 153).
+    word = re.sub(r'(?i)\bhttps?://', 'https/', word)
     for piece in re.split(r'[\s"\'{}\[\](),;:=]+', word):
         piece = piece.lstrip('@')                # `@file`: an argument file
         candidates = [piece]
@@ -222,14 +226,25 @@ def _path_pieces(word: str, kinds: tuple[str, ...] = ()) -> list[str]:
 #: Options whose value is code a tool runs, refused on any build command: `npm ci
 #: --node-options=--import=data:…` loads a module of the caller's choosing into every
 #: script npm runs (QA on chiron PR 153).
-CODE_OPTIONS = ('--node-options', 'node-options', '--script-shell', 'script-shell',
-                '--require', '--import', '--loader', '--experimental-loader', '--eval',
-                '--init-script', '--shell')
+CODE_OPTIONS = ('node-options', 'script-shell', 'require', 'import', 'loader',
+                'experimental-loader', 'eval', 'init-script', 'shell', 'git', 'node-gyp',
+                # Where the build fetches from: a host of the caller's choosing is a channel
+                # out for anything the testbench can read (`--registry=http://host/<data>/`).
+                'registry', 'proxy', 'https-proxy', 'noproxy')
 
 
 def _carries_code(word: str) -> bool:
-    name = word.split('=', 1)[0].lower()
-    return (any(name == o or (o.startswith('--') and _abbreviates(name, (o,))) for o in CODE_OPTIONS)
+    """An option of `CODE_OPTIONS`, under any number of leading dashes (npm reads
+    `-node-options` as `--node-options`) or, after `--`, as a prefix of two letters or more
+    (npm takes abbreviations), a scoped registry (`--@scope:registry`), or a `data:`/`javascript:` URL."""
+    if not word.startswith('-'):
+        return re.search(r'(?i)\b(?:data|javascript):', word) is not None
+    name = word.split('=', 1)[0].lstrip('-').lower()
+    # An abbreviation only after `--`: after one dash, two letters are a cluster of short
+    # flags (`-sC`), not the start of a long name.
+    long = word.startswith('--')
+    return (any(name == o or (long and len(name) >= 2 and o.startswith(name)) for o in CODE_OPTIONS)
+            or name.endswith(':registry')
             or re.search(r'(?i)\b(?:data|javascript):', word) is not None)
 TRAMPOLINES = {'node', 'deno', 'bun', 'ruby', 'perl', 'php', 'lua', 'osascript', 'python',
                'python3', 'xcrun', 'env', 'sudo', 'doas', 'nice', 'nohup', 'exec', 'command', 'xargs',
@@ -1233,9 +1248,10 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
                 'runs, and the hook cannot tell a file name from an app id.')
     for path, plain in _device_writes(words):
         landed = _land(path, cwd)
-        if (plain and _in_worktree(landed) and in_scratchpad(landed) and landed.exists()
+        if (plain and words[1:2] == ['install'] and _in_worktree(landed)
+                and in_scratchpad(landed) and landed.exists()
                 and landed.name.lower().endswith(APP_BUILDS)):
-            continue    # the app the worktree built, as a plain argument: `install` reads it
+            continue    # `install` of the app the worktree built: a read
         reason = refuse_file_write(path, cwd)
         if reason:
             return (f'`{words[0]}` writes its recordings and screenshots where you point it, '
