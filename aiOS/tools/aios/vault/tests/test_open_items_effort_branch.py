@@ -155,12 +155,16 @@ class ReadFromTheEffortBranch(EffortRepo):
         # Merged into the base, the effort's tip is a base commit again, as a fresh one's is,
         # and the note still carries the marker. Git cannot tell the two apart, so the
         # warning names both cases (#148).
-        self.repo.git('merge', '-q', '--no-ff', '-m', f'ship {BRANCH}', BRANCH)
-        err = io.StringIO()
-        with contextlib.redirect_stderr(err):
-            self.repo.items()
-        self.assertIn('has merged into the base', err.getvalue())
-        self.assertIn('remove its [branch::] marker', err.getvalue())
+        for how in ('--no-ff', '--ff-only'):
+            with self.subTest(merge=how):
+                start = self.repo.git('rev-parse', 'HEAD').strip()
+                self.repo.git('merge', '-q', how, '-m', f'ship {BRANCH}', BRANCH)
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    self.repo.items()
+                self.repo.git('reset', '-q', '--hard', start)
+                self.assertIn('has merged into the base', err.getvalue())
+                self.assertIn('remove its [branch::] marker', err.getvalue())
 
     def test_the_side_panel_on_a_ticket_branch_behind_the_effort_shows_its_own_copy(self):
         # `--serve` re-scans per poll; without the base it read the effort tip (#142).

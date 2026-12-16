@@ -24,8 +24,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   effort's is, and git cannot tell the two apart; with the `[branch::]` marker still on the
   note, the warning told a finished effort to start its branch. It now names both cases: a
   new effort gets its start commit, a merged one has its marker removed. The `open_item`
-  concept note says to remove the marker once the effort has merged; it is seeded, so an
-  installed vault merges that sentence by hand.
+  concept note says to remove the marker once the effort has merged, and that a squash
+  merge leaves nothing to warn about; it is seeded, so an installed vault merges that
+  sentence by hand.
 
 ## [4.9.2] — 2026-12-16
 
