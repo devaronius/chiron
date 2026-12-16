@@ -203,10 +203,11 @@ def _path_pieces(word: str, kinds: tuple[str, ...] = ()) -> list[str]:
     option letter glued to a path is dropped (QA on chiron PR 153). A piece is a path when
     it holds a `/`, is `.` or `..`, starts with `~`, or ends in one of [kinds]."""
     pieces = []
-    # A web address is judged as a path relative to where the tool runs: a real one
-    # (`--dart-define=URL=https://dev.example.com`) lands inside it, while a tool that
-    # reads `https://x/../../abs` as a file climbs out and is refused (QA on chiron PR 153).
-    word = re.sub(r'(?i)\bhttps?://', 'https/', word)
+    # An address (`https://…`, a deep link `myapp://trip/1`) is judged as a path relative to
+    # where the tool runs: a real one lands inside it, while a tool that reads
+    # `https://x/../../abs` as a file climbs out and is refused (QA on chiron PR 153).
+    # `file://` is left alone: its path is a path.
+    word = re.sub(r'(?i)\b(?!file:)([a-z][a-z0-9+.-]*)://', r'\1/', word)
     for piece in re.split(r'[\s"\'{}\[\](),;:=]+', word):
         piece = piece.lstrip('@')                # `@file`: an argument file
         candidates = [piece]
@@ -235,15 +236,15 @@ CODE_OPTIONS = ('node-options', 'script-shell', 'require', 'import', 'loader',
 
 def _carries_code(word: str) -> bool:
     """An option of `CODE_OPTIONS`, under any number of leading dashes (npm reads
-    `-node-options` as `--node-options`) or, after `--`, as a prefix of two letters or more
-    (npm takes abbreviations), a scoped registry (`--@scope:registry`), or a `data:`/`javascript:` URL."""
+    `-node-options` as `--node-options`) or as an abbreviation npm expands — two letters or
+    more after `--`, three or more after `-` — a scoped registry (`--@scope:registry`), or a `data:`/`javascript:` URL."""
     if not word.startswith('-'):
         return re.search(r'(?i)\b(?:data|javascript):', word) is not None
     name = word.split('=', 1)[0].lstrip('-').lower()
-    # An abbreviation only after `--`: after one dash, two letters are a cluster of short
-    # flags (`-sC`), not the start of a long name.
-    long = word.startswith('--')
-    return (any(name == o or (long and len(name) >= 2 and o.startswith(name)) for o in CODE_OPTIONS)
+    # After one dash, two letters are a cluster of short flags (`-sC`), not the start of
+    # a long name; three or more are an abbreviation npm expands (`-regi=`).
+    shortest = 2 if word.startswith('--') else 3      # npm expands `-regi` too
+    return (any(name == o or (len(name) >= shortest and o.startswith(name)) for o in CODE_OPTIONS)
             or name.endswith(':registry')
             or re.search(r'(?i)\b(?:data|javascript):', word) is not None)
 TRAMPOLINES = {'node', 'deno', 'bun', 'ruby', 'perl', 'php', 'lua', 'osascript', 'python',
@@ -1023,9 +1024,9 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
                     'branch\'s own code, so it is refused here: build and set up with the '
                     'commands the project\'s note names.')
         if _carries_code(word):
-            return (f'`{word}` hands `{words[0]}` code to run (a script shell, a module to '
-                    'load, an inline program), so it is refused: the build runs only what the '
-                    'branch holds. A project that needs such an option names it in '
+            return (f'`{word}` hands `{words[0]}` code or a program to run, or a host to fetch '
+                    'from, so it is refused: the build runs only what the branch holds, from '
+                    'where the branch says. A project that needs such an option names it in '
                     '`local/testbench_toolchain.py`.')
         for piece in _path_pieces(word):
             if not _within(_land(piece, where), root):
@@ -1203,7 +1204,14 @@ def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
 #: The device CLI's heads, `agents.testbench.deviceCli` — an absolute path or a bare name,
 #: matched as spelled. Empty by default: a framework cannot know which CLI drives a
 #: project's simulator.
-DEVICE_HEADS = set(_names(_AGENTS.get('deviceCli')))
+#: Each entry is a command prefix, as for `buildCommands`: `agent-device screenshot` allows
+#: that verb and nothing else of the CLI. A device CLI has verbs that install and load
+#: code (`agent-device plugins add <pkg>`) or reach hosted devices (`connect cloud`), so a
+#: one-word entry grants all of them (QA on chiron PR 153). A path with a space cannot be
+#: listed.
+DEVICE_PREFIXES = [tuple(entry.split()) for entry in _names(_AGENTS.get('deviceCli'))
+                   if entry.split()]
+DEVICE_HEADS = {prefix[0] for prefix in DEVICE_PREFIXES}
 #: The options whose value the device CLI writes, and the file kinds it writes.
 DEVICE_OUT_OPTIONS = ('--out', '--output')
 #: What a device CLI installs: an app the worktree built, read from it, never written.
@@ -1242,6 +1250,12 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
 
     It runs only from a folder of the scratchpad outside any worktree, so a bare name it
     writes (`-o shot`, `--out=evil`) lands there too (QA on chiron PR 153)."""
+    if not any(words[:len(prefix)] == list(prefix) for prefix in DEVICE_PREFIXES):
+        listed = ', '.join(f'`{" ".join(p[1:]) or "(any)"}`' for p in DEVICE_PREFIXES
+                           if p[0] == words[0])
+        return (f'`{" ".join(words[:2])}` is not a device CLI verb this project lists '
+                f'({listed}). Each entry in `agents.testbench.deviceCli` is a command prefix; '
+                'use the verbs the project\'s note names, and report a step it lacks.')
     if not in_scratchpad(cwd) or _in_worktree(cwd):
         return (f'Run `{words[0]}` from your scratchpad, outside any worktree: `cd '
                 '<scratchpad>/tb-evidence-<flow> && …`. It writes a bare file name where it '

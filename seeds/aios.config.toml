@@ -61,7 +61,9 @@ scripts = ["aiOS/tools/testbench/evidence.py"]
 # A one-word entry grants the whole tool. Never a head that runs another program by
 # name ("xcrun", "env", "npx", "node"): the hook refuses those.
 buildCommands = []
-# The device CLI that drives the simulator: a command name or an absolute path.
+# The device CLI verbs that drive the simulator, each a prefix: ["agent-device open",
+# "agent-device screenshot", …]. The head by name or absolute path, without spaces.
+# A one-word entry grants every verb the CLI has.
 deviceCli = []
 
 [agents.researcher]

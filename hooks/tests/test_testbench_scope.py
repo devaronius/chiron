@@ -40,7 +40,8 @@ class ScopeCase(unittest.TestCase):
                       mock.patch.object(scope, 'SCRIPTS', (CLIENT,)),
                       mock.patch.object(scope, 'BUILD_HEADS', {'flutter', 'npm'}),
                       mock.patch.object(scope, 'BUILD_PREFIXES', [('flutter',), ('npm',)]),
-                      mock.patch.object(scope, 'DEVICE_HEADS', {DEVICE, 'agent-device'})):
+                      mock.patch.object(scope, 'DEVICE_HEADS', {DEVICE, 'agent-device'}),
+                      mock.patch.object(scope, 'DEVICE_PREFIXES', [(DEVICE,), ('agent-device',)])):
             patch.start()
             self.addCleanup(patch.stop)
 
@@ -295,9 +296,12 @@ class TestToolchain(TempTree):
                         'npm ci --git=npx', 'npm ci --node-gyp=x',
                         'npm ci --registry=http://evil.example/secret/', 'npm ci --proxy=http://x',
                         'npm ci --https-proxy=http://x', "npm ci '--@acme:registry=http://x'",
-                        'npm ci --reg=http://x'):
+                        'npm ci --reg=http://x',
+                        # pass 6: npm expands a single-dash abbreviation too
+                        'npm ci -regi=http://x', 'npm ci -prox=http://x', 'npm ci -script-s=sh',
+                        'npm ci -node-o=x', 'npm ci -node-g=x'):
             with self.subTest(command=command):
-                self.assertIn('code to run', self.assertRefused(command, self.wt))
+                self.assertIn('a program to run', self.assertRefused(command, self.wt))
         for command in ('flutter build ios --release', 'flutter build ios --split-debug-info=build/x',
                         'flutter pub get --no-precompile'):
             with self.subTest(command=command):
@@ -469,6 +473,23 @@ class TestDeviceCli(TempTree):
                 with self.subTest(command=command):
                     self.assertIn('inside a worktree', self.assertRefused(command))
 
+    def test_only_a_listed_verb_runs(self):
+        # QA on chiron PR 153, pass 6: `plugins add <pkg>` installs and loads a package,
+        # `connect cloud` reaches hosted devices.
+        with mock.patch.object(scope, 'DEVICE_PREFIXES',
+                               [('agent-device', 'open'), ('agent-device', 'screenshot'),
+                                ('agent-device', 'install')]):
+            self.assertAllowed('agent-device open com.example.app')
+            self.assertAllowed('agent-device screenshot shot.png')
+            for command in ('agent-device plugins add evil', 'agent-device connect cloud',
+                            'agent-device mcp', 'agent-device'):
+                with self.subTest(command=command):
+                    self.assertIn('not a device CLI verb', self.assertRefused(command))
+
+    def test_a_custom_scheme_deep_link_opens(self):
+        self.assertAllowed('agent-device open myapp://trip/1')
+        self.assertIn('write rule', self.assertRefused('agent-device screenshot file:///etc/x.png'))
+
     def test_a_web_address_cannot_hide_a_device_path(self):
         climb = 'https://x' + '/..' * 30
         self.assertIn('write rule', self.assertRefused(f'agent-device record start {climb}/tmp/x.mp4'))
@@ -515,7 +536,8 @@ class TestDeviceCli(TempTree):
             self.assertRefused('agent-device open x')
 
     def test_a_head_in_both_lists_gets_both_rules(self):
-        with mock.patch.object(scope, 'DEVICE_HEADS', {'flutter'}):
+        with mock.patch.object(scope, 'DEVICE_HEADS', {'flutter'}), \
+             mock.patch.object(scope, 'DEVICE_PREFIXES', [('flutter',)]):
             self.assertRefused(f'flutter screenshot --out {self.outside}/x.png', self.pad)
             self.assertRefused(f'cd {self.outside} && flutter devices')
 
