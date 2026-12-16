@@ -19,6 +19,13 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   request merged into it, and that ticket branches cut before that read their own copy once
   rebased onto it. The concept note is seeded, so an installed vault merges the sentence by
   hand.
+- **The start-commit warning names an effort that has merged into the base** (#148). Merged
+  by a merge commit or a fast-forward, an effort's tip is a base commit again, as a fresh
+  effort's is, and git cannot tell the two apart; with the `[branch::]` marker still on the
+  note, the warning told a finished effort to start its branch. It now names both cases: a
+  new effort gets its start commit, a merged one has its marker removed. The `open_item`
+  concept note says to remove the marker once the effort has merged; it is seeded, so an
+  installed vault merges that sentence by hand.
 
 ## [4.9.2] — 2026-12-16
 

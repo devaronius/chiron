@@ -534,12 +534,16 @@ def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str
                     print(f"open-items: {rel} is missing on {tip}; read from the checkout",
                           file=sys.stderr)
             if tip and base and _is_ancestor(git, tip, base):
+                # A fresh effort and one merged into the base look alike: both tips are
+                # base commits (#148). So the warning names both cases.
                 print(f"open-items: {rel} is marked {branch}, but {branch} has no commit of "
-                      f"its own, so its ticket branches read the note from it. Give a new "
-                      f"effort branch one before its first push: git commit --allow-empty "
-                      f"-m 'start {branch}'. A pushed one gets one with the first ticket pull "
-                      f"request merged into it; ticket branches cut before that read their "
-                      f"own copy once rebased onto it", file=sys.stderr)
+                      f"its own, so its ticket branches read the note from it. If the effort "
+                      f"is new, give its branch a commit before its first push: git commit "
+                      f"--allow-empty -m 'start {branch}'. A pushed branch gets one with the "
+                      f"first ticket pull request merged into it; ticket branches cut before "
+                      f"that read their own copy once rebased onto it. If the effort has "
+                      f"merged into the base, remove its [branch::] marker from {rel}",
+                      file=sys.stderr)
             marks[rel] = (branch, read, away)
         out.append((rel, text))
     return out, marks
