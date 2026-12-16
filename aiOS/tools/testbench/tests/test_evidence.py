@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import pathlib
+import re
 import sys
 import tempfile
 import unittest
@@ -135,10 +136,11 @@ class GivenTimings(unittest.TestCase):
         self.assertIn('debug build on a simulator', line)
         self.assertIn("Not the app's real performance", line)
 
-    def test_when_taken_in_profile_on_a_device_then_no_warning_is_added(self):
+    def test_when_the_device_is_spelled_otherwise_then_the_warning_is_still_there(self):
+        # QA on chiron PR 153: the label held only for exactly `simulator`/`emulator`.
         line = evidence.timings_line(manifest(timings={'file': 't', 'build': 'profile',
-                                                       'device': 'device'}))
-        self.assertNotIn('Not the', line)
+                                                       'device': 'iPhone 16 Simulator'}))
+        self.assertIn("Not the app's real performance", line)
 
     def test_when_none_were_taken_then_the_comment_says_so(self):
         self.assertEqual(evidence.timings_line(manifest(timings=None)), 'Frame timings: none taken.')
@@ -206,17 +208,31 @@ class GivenAttach(PackageCase):
 
 
 class FakeAdo:
-    def __init__(self, comments=None):
-        self.comments = comments or {}
+    """The work-item API, holding what was posted: comments as the HTML sent, relations
+    as patched — so a second run reads back what the first one wrote."""
+
+    def __init__(self, comments=None, fail_comments=False):
+        self.comments = {k: list(v) for k, v in (comments or {}).items()}
+        self.relations: dict[str, list[dict]] = {}
+        self.fail_comments = fail_comments
         self.calls: list[tuple[str, str, bytes | None, str]] = []
 
     def __call__(self, method, url, data=None, content_type='application/json'):
         self.calls.append((method, url, data, content_type))
+        ticket = re.search(r'/work[Ii]tems/(\w+)', url)
+        ticket = ticket and ticket.group(1)
         if method == 'GET' and '/comments' in url:
-            ticket = url.split('/workItems/')[1].split('/')[0]
             return {'comments': [{'text': t} for t in self.comments.get(ticket, [])]}
+        if method == 'GET':
+            return {'relations': self.relations.get(ticket, [])}
         if method == 'POST' and '/attachments' in url:
             return {'url': 'https://dev.azure.com/acme/_apis/wit/attachments/guid-1'}
+        if method == 'PATCH':
+            self.relations.setdefault(ticket, []).extend(op['value'] for op in json.loads(data))
+        if method == 'POST' and '/comments' in url:
+            if self.fail_comments:
+                raise EvidenceError('HTTP 500 on POST comments')
+            self.comments.setdefault(ticket, []).append(json.loads(data)['text'])
         return {}
 
 
@@ -248,12 +264,31 @@ class GivenTheAdoTracker(PackageCase):
                 self.assertNotIn('System.State', data.decode())
         self.assertFalse(any(m in ('PUT', 'DELETE') for m, _, _, _ in fake.calls))
 
-    def test_when_a_comment_already_holds_the_key_then_that_ticket_is_skipped(self):
-        fake = FakeAdo({'11': [f'<p>testbench-key: Sign in@{SHA}</p>']})
+    def test_when_run_twice_then_the_second_run_sends_nothing(self):
+        fake = FakeAdo()
         self.attach(fake)
-        patched = [c[1] for c in fake.calls if c[0] == 'PATCH']
-        self.assertEqual(len(patched), 1)
-        self.assertIn('/workitems/12', patched[0])
+        sent = len([c for c in fake.calls if c[0] != 'GET'])
+        lines = self.attach(fake)
+        self.assertEqual(len([c for c in fake.calls if c[0] != 'GET']), sent)
+        self.assertTrue(all('already carries' in line for line in lines))
+
+    def test_when_the_flow_name_holds_html_characters_then_a_rerun_still_finds_it(self):
+        # QA on chiron PR 153: the comment is stored escaped, and the raw key never matched.
+        self.write(manifest(flow='Trips & stops <v2>'))
+        fake = FakeAdo()
+        self.attach(fake)
+        self.assertIn('&amp;', fake.comments['11'][0])
+        self.attach(fake)
+        self.assertEqual(len([c for c in fake.calls if '/attachments' in c[1]]), 1)
+
+    def test_when_the_comment_failed_after_the_relation_then_a_rerun_adds_only_the_comment(self):
+        failing = FakeAdo(fail_comments=True)
+        with self.assertRaises(EvidenceError):
+            self.attach(failing)
+        failing.fail_comments = False
+        self.attach(failing)
+        self.assertEqual(len(failing.relations['11']), 1)
+        self.assertEqual(len(failing.comments['11']), 1)
 
     def test_when_the_comment_is_built_then_html_in_the_flow_name_is_escaped(self):
         self.write(manifest(flow='<b>x</b>'))

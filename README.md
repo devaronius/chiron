@@ -322,8 +322,8 @@ The testbench's keys, and its project note:
 |---|---|---|
 | `agents.testbench.tracker` | `github` or `ado`: where `evidence.py attach` puts a flow's package. On `ado` the zip is a work-item attachment on each ticket; on `github`, which has no API to attach a file to an issue, it is the asset of a draft release tagged `testbench/<flow>-<sha7>` | the inspector's tracker, at install |
 | `agents.testbench.scripts` | the client the scope hook lets the testbench run | `["aiOS/tools/testbench/evidence.py"]` |
-| `agents.testbench.buildCommands` | the toolchain that builds the app for a simulator (`flutter`, `xcrun`, …), run only from this repo or a worktree git registered | `[]` |
-| `agents.testbench.deviceCli` | the CLI that drives the simulator, by name or absolute path; an output path it is given must land in the scratchpad | `[]` |
+| `agents.testbench.buildCommands` | the toolchain that builds the app for a simulator (`flutter`, `npm`, …), run only in a worktree under the scratchpad. A head that runs another program by name (`xcrun`, `env`, `npx`, a shell) is refused whatever is listed | `[]` |
+| `agents.testbench.deviceCli` | the CLI that drives the simulator, by name or absolute path; every argument that could be a path (one holding a `/`, or ending in a file kind such as `.png`) must land in the scratchpad | `[]` |
 
 The testbench cannot run without `aiOS/runbooks/local/testbench.md`: the project's build
 command for a simulator, its app id, how a test account signs in, the device CLI's commands

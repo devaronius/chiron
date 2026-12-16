@@ -31,12 +31,14 @@ Trackers (`agents.testbench.tracker`):
     Through `gh`, as whoever `gh` is signed in as.
 
 Re-running `attach` for the same flow and commit adds nothing a ticket already carries:
-each comment ends in a key line, and a ticket whose comments hold it is skipped.
+each comment ends in a key line (on ADO the attachment relation carries it too), and a
+ticket that holds it is skipped; a run cut off halfway is finished, not doubled.
 """
 from __future__ import annotations
 
 import argparse
 import base64
+import html
 import json
 import os
 import pathlib
@@ -155,16 +157,14 @@ def _inside(package: pathlib.Path, path: str) -> bool:
 
 
 def timings_line(manifest: dict) -> str:
-    """How the comment states the timings. A number from a debug build or a simulator says
-    so, every time: read bare, it passes for the app's real performance."""
+    """How the comment states the timings. The testbench runs on a simulator only, where
+    profile mode does not run, so the line says every time that they are not the app's
+    real performance: read bare, a number passes for it."""
     timings = manifest.get('timings')
     if not timings:
         return 'Frame timings: none taken.'
-    build, device = timings['build'], timings['device']
-    line = f'Frame timings: {build} build on a {device}.'
-    if build != 'profile' or device in ('simulator', 'emulator'):
-        line += ' Not the app\'s real performance: that is measured on a device in profile mode.'
-    return line
+    return (f'Frame timings: {timings["build"]} build on a {timings["device"]}. Not the '
+            f'app\'s real performance: that is measured on a device in profile mode.')
 
 
 def key(manifest: dict) -> str:
@@ -257,13 +257,27 @@ class Ado:
                      f'{urllib.parse.quote(section["project"])}/_apis/wit')
         self.request = request
 
-    def _comments(self, ticket: str) -> list[str]:
-        data = self.request('GET', f'{self.base}/workItems/{ticket}/comments'
-                                   f'?api-version={API_COMMENTS}')
-        return [c.get('text') or '' for c in data.get('comments') or []]
+    def _commented(self, ticket: str, needle: str) -> bool:
+        """A comment holds the key. Comments are stored as HTML, so each is unescaped
+        first: a flow named `Trips & stops` is stored as `Trips &amp; stops`."""
+        url = f'{self.base}/workItems/{ticket}/comments?api-version={API_COMMENTS}'
+        while url:
+            data = self.request('GET', url)
+            if any(needle in html.unescape(c.get('text') or '') for c in data.get('comments') or []):
+                return True
+            url = data.get('nextPage')
+        return False
+
+    def _related(self, ticket: str, needle: str) -> bool:
+        """An attachment relation carries the key as its comment."""
+        data = self.request('GET', f'{self.base}/workitems/{ticket}?$expand=relations'
+                                   f'&api-version={API}')
+        return any(r.get('rel') == 'AttachedFile'
+                   and (r.get('attributes') or {}).get('comment') == needle
+                   for r in data.get('relations') or [])
 
     def carries(self, ticket: str, needle: str) -> bool:
-        return any(needle in text for text in self._comments(ticket))
+        return self._related(ticket, needle) and self._commented(ticket, needle)
 
     def upload(self, zip_path: pathlib.Path, manifest: dict) -> str:
         name = urllib.parse.quote(zip_path.name)
@@ -272,19 +286,21 @@ class Ado:
         return data['url']
 
     def attach(self, ticket: str, link: str, body: str) -> None:
-        patch = [{'op': 'add', 'path': '/relations/-',
-                  'value': {'rel': 'AttachedFile', 'url': link,
-                            'attributes': {'comment': body.splitlines()[0]}}}]
-        self.request('PATCH', f'{self.base}/workitems/{ticket}?api-version={API}',
-                     json.dumps(patch).encode(), 'application/json-patch+json')
-        # The comment is HTML; each line becomes its own paragraph, the key line included.
-        html = ''.join(f'<p>{_escape(line)}</p>' for line in body.splitlines() if line)
-        self.request('POST', f'{self.base}/workItems/{ticket}/comments?api-version={API_COMMENTS}',
-                     json.dumps({'text': html}).encode())
-
-
-def _escape(text: str) -> str:
-    return text.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
+        """Adds what the ticket lacks — the relation, the comment, or both — so a run cut
+        off between the two is finished by the next, not doubled."""
+        needle = body.splitlines()[-1]
+        if not self._related(ticket, needle):
+            patch = [{'op': 'add', 'path': '/relations/-',
+                      'value': {'rel': 'AttachedFile', 'url': link,
+                                'attributes': {'comment': needle}}}]
+            self.request('PATCH', f'{self.base}/workitems/{ticket}?api-version={API}',
+                         json.dumps(patch).encode(), 'application/json-patch+json')
+        if not self._commented(ticket, needle):
+            # The comment is HTML; each line becomes its own paragraph, the key line included.
+            text = ''.join(f'<p>{html.escape(line, quote=False)}</p>'
+                           for line in body.splitlines() if line)
+            self.request('POST', f'{self.base}/workItems/{ticket}/comments'
+                                 f'?api-version={API_COMMENTS}', json.dumps({'text': text}).encode())
 
 
 # ---------------------------------------------------------------- GitHub

@@ -56,7 +56,8 @@ acHeadings = ["Acceptance", "Acceptance criteria"]
 [agents.testbench]
 tracker = "{{INSPECTOR_TRACKER}}"    # github or ado: where `evidence.py attach` puts a package
 scripts = ["aiOS/tools/testbench/evidence.py"]
-# The toolchain that builds the app for a simulator ("flutter", "xcrun", …).
+# The toolchain that builds the app for a simulator ("flutter", …). Never a head that
+# runs another program by name ("xcrun", "env", "npx"): the hook refuses those.
 buildCommands = []
 # The device CLI that drives the simulator: a command name or an absolute path.
 deviceCli = []

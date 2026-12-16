@@ -38,7 +38,7 @@ class ScopeCase(unittest.TestCase):
         # The remotes come from the repository's config; a test never reads the machine's.
         for patch in (mock.patch.object(scope, '_remote_names', return_value={'origin'}),
                       mock.patch.object(scope, 'SCRIPTS', (CLIENT,)),
-                      mock.patch.object(scope, 'BUILD_HEADS', {'flutter', 'xcrun'}),
+                      mock.patch.object(scope, 'BUILD_HEADS', {'flutter', 'npm'}),
                       mock.patch.object(scope, 'DEVICE_HEADS', {DEVICE, 'agent-device'})):
             patch.start()
             self.addCleanup(patch.stop)
@@ -146,7 +146,6 @@ class TestReading(ScopeCase):
     def test_timeout_wraps_an_allowed_command(self):
         self.assertAllowed('timeout 30 ls')
         self.assertAllowed('timeout 2.5s git status')
-        self.assertAllowed('timeout 900 flutter build ios --simulator')
 
     def test_timeout_does_not_launder_a_refused_command(self):
         for command in ('timeout 5 git push', 'timeout 5 curl https://x',
@@ -242,8 +241,9 @@ class TestSessionScratchpad(ScopeCase):
 
 
 class TestToolchain(TempTree):
-    """`buildCommands` runs in this repo or a worktree git registered — the inspector's
-    rule, including the options that would point the tool elsewhere."""
+    """`buildCommands` runs only in a worktree git registered under the scratchpad, never
+    in this repository in place, with the inspector's rule on options that point the tool
+    elsewhere — and never through a head that runs another program by name."""
 
     def setUp(self):
         super().setUp()
@@ -258,13 +258,30 @@ class TestToolchain(TempTree):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def test_a_build_from_the_repo_or_a_registered_worktree_is_allowed(self):
-        self.assertAllowed('flutter build ios --simulator --flavor development')
+    def test_a_build_in_the_scratchpad_worktree_is_allowed(self):
         self.assertAllowed(f'cd {self.wt} && flutter build ios --simulator')
-        self.assertAllowed('xcrun simctl install booted build/Runner.app', self.wt)
+        self.assertAllowed('npm ci --ignore-scripts', self.wt)
+        self.assertAllowed('timeout 900 flutter build ios --simulator', self.wt)
+
+    def test_a_build_in_this_repository_in_place_is_refused(self):
+        # QA on chiron PR 153: `flutter pub add` or `flutter create .` would write the
+        # checkout a human stands in.
+        for command in ('flutter build ios --simulator', 'flutter pub add http',
+                        'flutter create .'):
+            self.assertIn('never in this repository', self.assertRefused(command))
+
+    def test_a_head_that_runs_another_program_is_refused_whatever_is_listed(self):
+        # QA on chiron PR 153: with `xcrun` listed, `xcrun git push` and `xcrun curl` passed.
+        with mock.patch.object(scope, 'BUILD_HEADS', {'flutter', 'xcrun', 'env', '/usr/bin/npx'}), \
+             mock.patch.object(scope, 'DEVICE_HEADS', {'sh'}):
+            for command in ('xcrun git push origin HEAD:main', 'xcrun curl https://x',
+                            'xcrun python3 -c x', 'env git commit -m x', '/usr/bin/npx x',
+                            'sh -c x', 'xcrun simctl list'):
+                with self.subTest(command=command):
+                    self.assertIn('runs whatever program', self.assertRefused(command, self.wt))
 
     def test_a_build_from_anywhere_else_is_refused(self):
-        self.assertIn('registered', self.assertRefused(f'cd {self.outside} && flutter build'))
+        self.assertIn('did not register', self.assertRefused(f'cd {self.outside} && flutter build'))
         self.assertRefused('flutter build ios', self.pad / 'own')
         self.assertRefused(f'cd {self.pad}/link && flutter build', self.pad)
 
@@ -275,7 +292,7 @@ class TestToolchain(TempTree):
 
     def test_an_option_cannot_point_the_tool_elsewhere(self):
         for command in (f'flutter build -C {self.outside}', 'flutter pub get --directory=/x',
-                        'flutter --prefix /x build', f'xcrun -sC {self.outside} x'):
+                        'flutter --prefix /x build', f'npm -sC {self.outside} x'):
             self.assertIn('points', self.assertRefused(command, self.wt))
 
     def test_an_unconfigured_toolchain_is_refused(self):
@@ -323,9 +340,22 @@ class TestDeviceCli(TempTree):
             self.assertRefused('agent-device open x')
 
     def test_a_head_in_both_lists_gets_both_rules(self):
-        with mock.patch.object(scope, 'DEVICE_HEADS', {'xcrun'}):
-            self.assertRefused(f'xcrun simctl io booted screenshot {self.outside}/x.png')
-            self.assertRefused(f'cd {self.outside} && xcrun simctl list')
+        with mock.patch.object(scope, 'DEVICE_HEADS', {'flutter'}):
+            self.assertRefused(f'flutter screenshot --out {self.outside}/x.png', self.pad)
+            self.assertRefused(f'cd {self.outside} && flutter devices')
+
+    def test_a_positional_path_of_any_name_is_judged_as_a_write(self):
+        # QA on chiron PR 153: agent-device writes where its positional arguments say, under
+        # any name — these all passed the `--out` and suffix rule.
+        for command in (f'agent-device screenshot {REPO_ROOT}/README.md',
+                        f'agent-device record start {self.outside}/flow',
+                        f'agent-device trace start {self.outside}/t.log',
+                        'agent-device screenshot notes.md',             # in the repo
+                        'agent-device batch --steps \'{"path":"/etc/x"}\''):
+            with self.subTest(command=command):
+                self.assertIn('write rule', self.assertRefused(command))
+        self.assertAllowed(f'agent-device record start {self.pad}/own/flow.mov')
+        self.assertAllowed('agent-device open com.example.app')
 
 
 class TestEvidenceClient(ScopeCase):
@@ -350,6 +380,15 @@ class TestEvidenceClient(ScopeCase):
                         f'python3 {CLIENT} attach --package {PACKAGE} --state Done',
                         f'python3 {CLIENT} --package {PACKAGE} attach'):
             self.assertRefused(command)
+
+    def test_the_package_is_a_tb_evidence_folder_directly_in_the_scratchpad(self):
+        # QA on chiron PR 153: the scratchpad itself, or a worktree in it, would upload the
+        # whole source tree.
+        for package in (PAD, f'{PAD}/tb-login', f'{PAD}/own/tb-evidence-login',
+                        f'{PAD}/evidence-login'):
+            with self.subTest(package=package):
+                self.assertIn('tb-evidence-<flow>', self.assertRefused(
+                    f'python3 {CLIENT} attach --package {package}'))
 
     def test_the_package_must_be_in_the_scratchpad(self):
         for package in ('docs', '/etc', f'{PAD}/../../etc', f'{PAD}/x/.git',
@@ -559,12 +598,13 @@ class TestTheConfigIsRead(InstalledHook):
               'deviceCli = ["agent-device", "/opt/tools/agent-device"]\n')
 
     def test_each_key_grants_what_it_names_and_nothing_more(self):
-        for command in ('flutter --version', 'agent-device open x',
-                        '/opt/tools/agent-device snapshot'):
+        for command in ('agent-device open x', '/opt/tools/agent-device snapshot'):
             with self.subTest(command=command):
                 done = self.run_hook(command, self.CONFIG)
                 self.assertEqual(done.returncode, 0, done.stderr)
-        for command in ('npm install', 'adb devices', 'agent-device screenshot /etc/x.png'):
+        # `flutter` is granted, but only in a scratchpad worktree, never at the repo root.
+        for command in ('npm install', 'adb devices', 'agent-device screenshot /etc/x.png',
+                        'flutter --version'):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(command, self.CONFIG).returncode, 2)
 

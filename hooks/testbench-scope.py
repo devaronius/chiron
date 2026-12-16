@@ -46,24 +46,34 @@ scratchpad), and `<dir>` must land in the session scratchpad, since `attach` upl
 nothing. With no script configured, the testbench can record but not attach.
 
 The toolchain (`agents.testbench.buildCommands`). As for the inspector: a build tool runs
-code, so listing one grants the testbench that execution. It starts only in this
-repository or a worktree git registered, in the scratchpad only in such a worktree whose
-links stay in the scratchpad, and the options that point a tool elsewhere (`-C`,
+code, so listing one grants the testbench that execution. Unlike the inspector's, it starts
+only in a worktree git registered under the scratchpad whose links stay there — never in
+this repository in place, where `flutter pub add` or `flutter create .` would write the
+checkout a human stands in — and the options that point a tool elsewhere (`-C`,
 `--directory`, `--prefix`, …) are refused. A guard on the obvious routes, not a sandbox.
+
+A head that runs another program by name (`xcrun`, `env`, `sudo`, `npx`, a shell, …) is
+refused in `buildCommands` and `deviceCli` whatever the config says: `xcrun git push` or
+`xcrun curl` would walk around every rule here (QA on chiron PR 153).
 The inspector's per-project toolchain rules (`local/inspector_toolchain.py`) are not read
 here: they narrow the inspector's list, not this one.
 
 The device CLI (`agents.testbench.deviceCli`). Each entry is a command head, matched
 exactly as spelled — an absolute path, or a bare name the shell finds on PATH. It may run
-with any arguments but one kind: a path it writes. The rule is deliberately simple:
+with any arguments, but every argument that could be a path is judged as a write — the
+session scratchpad only — because a device CLI writes where its positional arguments say
+(`screenshot <path>`, `record start <path>`, `trace start <path>`):
 
-  * the word after `--out` or `--output`, and the value of `--out=` or `--output=`;
-  * any other word ending in `.png`, `.mp4`, `.json`, `.trace` or `.zip` (any case), or
-    the value after `=` in such a `-…=` word;
+  * the word after `--out` or `--output`;
+  * any word, or value after `=`, that holds a `/`;
+  * any word, or value after `=`, ending in a file kind a device CLI writes (`.png`,
+    `.mp4`, `.mov`, `.json`, `.log`, `.trace`, `.zip`, … — `FILE_KINDS`).
 
-is judged as a write — the session scratchpad only. So a recording or a screenshot lands
-in the evidence package, never in the repository. A file of those kinds the CLI should
-*read* must be in the scratchpad too.
+So a recording or a screenshot lands in the evidence package, never in the repository.
+The cost, on purpose: text typed into the app that holds a `/`, a JSON argument holding
+one, and a file the CLI should *read* outside the scratchpad are refused too. An app id
+(`com.example.app`) is not a path and passes. The hook does not know which device a CLI
+drives: "simulator only" stays the agent's to keep.
 
 Exit codes (PreToolUse contract):
   0 — allowed, or not our business
@@ -156,9 +166,14 @@ HEAD_REFUSED_OPTIONS = {
 SED_PRINT = re.compile(r'^(?:\d+|\$|/[^/\\]*/)(?:,(?:\d+|\$|/[^/\\]*/))?p$')
 
 #: The toolchain the testbench builds the app with — `agents.testbench.buildCommands` in
-#: aios.config.toml, e.g. ["flutter", "xcrun"]. Empty by default: a framework cannot know
+#: aios.config.toml, e.g. ["flutter"]. Empty by default: a framework cannot know
 #: a project's build tool, and guessing one grants a shell head nobody asked for.
 BUILD_HEADS = set(_names(_AGENTS.get('buildCommands')))
+#: Heads that run another program named in their arguments. Refused as a build command or
+#: device CLI whatever the config lists: `xcrun git push`, `env curl …`.
+TRAMPOLINES = {'xcrun', 'env', 'sudo', 'doas', 'nice', 'nohup', 'exec', 'command', 'xargs',
+               'time', 'arch', 'caffeinate', 'script', 'sh', 'bash', 'zsh', 'dash', 'fish',
+               'npx', 'pnpx', 'bunx', 'uvx', 'pipx', 'open'}
 
 # git subcommands that only read, plus `worktree` — which is how a PR branch gets
 # reviewed without touching the checkout a human is working in. `checkout` and
@@ -907,10 +922,11 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
     the worktree is judged, plus every link at the top of the folder and of the worktree.
     In place in this repository the toolchain may write, as for the inspector.
     """
-    if not in_review_tree('.', where):
-        return (f'Run `{words[0]}` in this repository or a worktree git registered for it '
-                '(`git worktree list`) — anywhere else it builds and runs code the hook '
-                'never looked at.')
+    if not in_review_tree('.', where) or not in_scratchpad(where):
+        return (f'Run `{words[0]}` in the worktree you made under your scratchpad (`cd '
+                '<scratchpad>/tb-<flow> && …`) — never in this repository in place, where it '
+                'writes the checkout a human stands in, and never in a folder git did not '
+                'register, whose code the hook never looked at.')
     longs = tuple(o for o in BUILD_ELSEWHERE if o.startswith('--'))
     for word in words[1:]:
         name = word.split('=', 1)[0]
@@ -1039,11 +1055,14 @@ def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
     if package is None:
         return (f'Run `{script} {rest[0]} --package <dir>` and nothing more — '
                 f'`{" ".join(rest[1:])}` is not that shape.')
-    landed = _land(package, cwd)
-    if any(part.lower() == '.git' for part in landed.parts) or not in_scratchpad(landed):
-        return (f'The evidence package must be in your scratchpad; {package} is outside it, '
-                'once symlinks are followed. `attach` uploads that folder to the tracker, so '
-                'it holds only what you recorded. Record into `<scratchpad>/tb-evidence-<flow>`.')
+    landed = pathlib.Path(os.path.realpath(_land(package, cwd)))
+    if (any(part.lower() == '.git' for part in landed.parts) or not in_scratchpad(landed)
+            or landed.parent != scratchpad_folder(landed)
+            or not landed.name.startswith('tb-evidence-') or (landed / '.git').exists()):
+        return (f'The evidence package is a folder `tb-evidence-<flow>` directly in your '
+                f'scratchpad, and {package} is not, once symlinks are followed. `attach` '
+                'uploads that whole folder to the tracker, so it must hold only what you '
+                'recorded — never the scratchpad itself or a worktree.')
     return None
 
 
@@ -1053,23 +1072,24 @@ def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
 DEVICE_HEADS = set(_names(_AGENTS.get('deviceCli')))
 #: The options whose value the device CLI writes, and the file kinds it writes.
 DEVICE_OUT_OPTIONS = ('--out', '--output')
-DEVICE_OUT_SUFFIXES = ('.png', '.mp4', '.json', '.trace', '.zip')
+FILE_KINDS = ('.png', '.jpg', '.jpeg', '.gif', '.mp4', '.mov', '.webm', '.mkv', '.json',
+              '.log', '.txt', '.md', '.trace', '.zip', '.hprof', '.memgraph', '.perf',
+              '.data', '.xml', '.html')
 
 
 def _device_writes(words: list[str]) -> list[str]:
-    """The paths a device CLI command writes, by the rule in the module docstring."""
+    """The paths a device CLI command may write, by the rule in the module docstring:
+    erring toward a path, since a word wrongly judged a path is refused, not lost."""
     paths, take_next = [], False
     for word in words[1:]:
+        value = word.split('=', 1)[1] if word.startswith('-') and '=' in word else word
         if take_next:
             paths.append(word)
             take_next = False
         elif word in DEVICE_OUT_OPTIONS:
             take_next = True
-        elif word.split('=', 1)[0] in DEVICE_OUT_OPTIONS:
-            paths.append(word.split('=', 1)[1])
-        elif word.lower().endswith(DEVICE_OUT_SUFFIXES):
-            paths.append(word.split('=', 1)[1] if word.startswith('-') and '=' in word
-                         else word)
+        elif '/' in value or value.lower().endswith(FILE_KINDS):
+            paths.append(value)
     if take_next:
         paths.append('')                         # `--out` with nothing after it
     return paths
@@ -1177,6 +1197,12 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
         if head == 'rm':
             return ('`rm` is refused. Remove a worktree you made with `git worktree remove '
                     '<scratchpad>/<name>`; leave the rest of the scratchpad as it is.')
+        if (head in BUILD_HEADS or head in DEVICE_HEADS) and (
+                pathlib.PurePath(head).name in TRAMPOLINES):
+            return (f'`{head}` runs whatever program its arguments name, so it cannot be a '
+                    'build command or the device CLI here, whatever the config lists: '
+                    f'`{head} git push` or `{head} curl` would walk around every rule of this '
+                    'scope. List the tool it would run instead (`flutter`, not `xcrun`).')
         if head in BUILD_HEADS or head in DEVICE_HEADS:
             reason = ((refuse_build(words, cwd) if head in BUILD_HEADS else None)
                       or (refuse_device(words, cwd) if head in DEVICE_HEADS else None))

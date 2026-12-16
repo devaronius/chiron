@@ -169,4 +169,4 @@ Finally remove the test bed: `git worktree remove <scratchpad>/tb-<flow> --force
 | runs the inspector's client | it signs as the Inspector |
 | writes outside its scratchpad | the same |
 
-The hook `.claude/hooks/testbench-scope.py` enforces these for every command it can read. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
+The hook `.claude/hooks/testbench-scope.py` enforces the commits, the tracker route, the inspector's client and the scratchpad for every command it can read; it builds only in your scratchpad worktree, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds a `/` is refused too. **It cannot tell a simulator from a phone, or a test backend from production**: those two rows are yours to keep. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
