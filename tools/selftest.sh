@@ -176,9 +176,20 @@ done
 # The payload ships its own suites so a consumer can verify their copy after an upgrade.
 # Run them in the INSTALLED tree, not chiron's — that is the copy that has to work, and a
 # suite that only passes upstream is the failure this assertion exists to catch.
-out=$( cd "$T" && bash aiOS/tools/run-tests.sh 2>&1 )
+# It runs under a caller whose global git config signs every commit with a gpg that
+# records the call and fails, as a developer's with commit.gpgsign does (#132): a test
+# commit signed with the caller's key waits on their gpg-agent, and fails when it fails.
+cat > "$WORK/caller-gpg" <<EOF
+#!/bin/sh
+echo called >> "$WORK/caller-gpg.log"; exit 1
+EOF
+chmod +x "$WORK/caller-gpg"
+printf '[user]\n\tname = caller\n\temail = caller@example.com\n[commit]\n\tgpgsign = true\n[tag]\n\tgpgsign = true\n[gpg]\n\tprogram = %s\n' \
+  "$WORK/caller-gpg" > "$WORK/caller.gitconfig"
+out=$( cd "$T" && GIT_CONFIG_GLOBAL="$WORK/caller.gitconfig" bash aiOS/tools/run-tests.sh 2>&1 )
 grep -qE "^all [0-9]+ suites pass" <<<"$out" && ok "every shipped suite passes where installed" \
                                       || { bad "every shipped suite passes where installed"; printf '%s\n' "$out" | tail -12; }
+check "no suite signs a commit with the caller's gpg" "$(cat "$WORK/caller-gpg.log" 2>/dev/null | wc -l | tr -d ' ')" "0"
 # `--list` names the suites a run would run and runs none (#124). A project's own structure
 # test asks it which `tests/` folders are covered, so it has to agree with a real run.
 count=$(sed -nE 's/^all ([0-9]+) suites pass.*/\1/p' <<<"$out")
