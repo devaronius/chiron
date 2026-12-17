@@ -504,9 +504,34 @@ class GivenWhatTheDryRunLeft(PackageCase):
 
     def test_when_collect_would_overwrite_a_screenshot_then_it_leaves_both(self):
         (self.pkg / '11-AC1.png').write_bytes(b'new')
+        fresh = ('11-AC1.png is outside the package\'s layout (manifest.json, report.md, '
+                 'timings.json, video/, screenshots/, logs/): move it out of the package, or '
+                 'start a fresh package (`tb-evidence-<flow>-2`)')
+        # `check` never promises a move `collect` will refuse (QA on chiron PR 155).
+        self.assertEqual(self.found(), [fresh])
         self.assertEqual(evidence.collect(self.pkg), [
             '11-AC1.png: left where it is, screenshots/11-AC1.png already exists'])
         self.assertEqual((self.pkg / 'screenshots' / '11-AC1.png').read_bytes(), b'x')
+        self.assertEqual(self.found(), [fresh])
+
+    def test_when_the_name_is_a_dangling_link_there_then_collect_leaves_it(self):
+        (self.pkg / '99-AC1.png').write_bytes(b'x')
+        (self.pkg / 'screenshots' / '99-AC1.png').symlink_to(self.pkg.parent / 'gone.png')
+        self.assertTrue(all('`collect` moves' not in line for line in self.found()))
+        self.assertEqual(evidence.collect(self.pkg), [
+            '99-AC1.png: left where it is, screenshots/99-AC1.png already exists'])
+        self.assertTrue((self.pkg / 'screenshots' / '99-AC1.png').is_symlink())
+
+    def test_when_a_layout_folder_is_a_link_then_no_stray_is_promised_to_collect(self):
+        (self.pkg / '13-AC1.png').write_bytes(b'x')
+        outside = self.pkg.parent / 'outside-logs'
+        outside.mkdir()
+        (self.pkg / 'logs').symlink_to(outside)
+        stray = [line for line in self.found() if line.startswith('13-AC1.png')]
+        self.assertEqual(len(stray), 1)
+        self.assertIn('start a fresh package', stray[0])
+        with self.assertRaises(evidence.EvidenceError):
+            evidence.collect(self.pkg)
 
     def test_when_collect_cannot_fix_it_then_check_says_to_start_afresh(self):
         outside = self.pkg.parent / 'outside.png'

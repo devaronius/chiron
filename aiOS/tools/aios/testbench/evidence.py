@@ -260,11 +260,8 @@ def _strays(package: pathlib.Path) -> list[str]:
                        + (f'put the real {real} there' if real else 'remove it')
                        + f', or {FRESH}')
             continue
-        home = _home(entry) if entry.is_file() else None
-        hint = (f'`collect` moves it into {home}/' if home
-                else f'move it out of the package, or {FRESH}')
         out.append(f'{entry.name} is outside the package\'s layout (manifest.json, report.md, '
-                   f'timings.json, video/, screenshots/, logs/): {hint}')
+                   f'timings.json, video/, screenshots/, logs/): {_hint(package, entry)}')
     for folder, kinds in FOLDER_KINDS.items():
         if not (package / folder).is_dir() or (package / folder).is_symlink():
             continue
@@ -277,11 +274,8 @@ def _strays(package: pathlib.Path) -> list[str]:
                 out.append(f'{path.relative_to(package).as_posix()} is a symlink, which the '
                            f'upload leaves out: put the file itself there, or {FRESH}')
             elif path.parent != package / folder or not path.name.lower().endswith(kinds):
-                home = _home(path) if path.parent == package / folder else None
-                hint = (f'`collect` moves it into {home}/' if home
-                        else f'move it out of the package, or {FRESH}')
                 out.append(f'{path.relative_to(package).as_posix()} is not what {folder}/ holds '
-                           f'({", ".join(kinds)}, directly in it): {hint}')
+                           f'({", ".join(kinds)}, directly in it): {_hint(package, path)}')
     return out
 
 
@@ -529,6 +523,27 @@ def _home(path: pathlib.Path) -> str | None:
                 None)
 
 
+def _misplaced(package: pathlib.Path, entry: pathlib.Path) -> str | None:
+    """The folder [entry] belongs in when it is a file of a layout kind, at the package's
+    root or directly in another of its folders, else None."""
+    home = _home(entry)
+    if (not home or not entry.is_file() or entry.is_symlink() or entry.parent == package / home
+            or entry.parent not in (package, *(package / f for f in ROOT_DIRS))):
+        return None
+    return home
+
+
+def _hint(package: pathlib.Path, entry: pathlib.Path) -> str:
+    """What puts [entry] right: `collect` exactly when `collect` would move it, else a
+    fresh package, since the testbench cannot move or remove a file itself."""
+    home = _misplaced(package, entry)
+    plain = not any(f.is_symlink() or (f.exists() and not f.is_dir())
+                    for f in (package / d for d in ROOT_DIRS))
+    if home and plain and not os.path.lexists(package / home / entry.name):
+        return f'`collect` moves it into {home}/'
+    return f'move it out of the package, or {FRESH}'
+
+
 def collect(package: pathlib.Path) -> list[str]:
     """Move each file of a layout kind that is out of place, at the package's root or in
     the wrong folder, into the folder of its kind: a recording and its gesture telemetry into
@@ -545,12 +560,12 @@ def collect(package: pathlib.Path) -> list[str]:
         (package / folder).mkdir(exist_ok=True)
     places = [package, *(package / folder for folder in ROOT_DIRS)]
     for entry in sorted(p for place in places for p in place.iterdir()):
-        home = _home(entry)
-        if not entry.is_file() or entry.is_symlink() or not home or entry.parent == package / home:
+        home = _misplaced(package, entry)
+        if not home:
             continue
         where = entry.relative_to(package).as_posix()
         target = package / home / entry.name
-        if target.exists():
+        if os.path.lexists(target):   # a dangling link too: never replaced
             moved.append(f'{where}: left where it is, {home}/{entry.name} already exists')
             continue
         entry.rename(target)
