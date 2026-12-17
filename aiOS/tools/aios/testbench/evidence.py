@@ -15,7 +15,8 @@ A package is a folder the testbench fills while it records one flow:
                          shows a criterion the screen cannot
     timings.json         frame timings, when measured
 
-`collect` moves a recording the device CLI left at the package's root into `video/`: a
+`collect` makes the package's three folders, and moves a recording the device CLI left at
+the package's root into `video/`: a
 remote `record stop` writes where its own request names, else into the folder it runs in
 (agent-device#4518). `frames` cuts every video into sheets of one frame a second, in
 `<package>-frames/` beside the package and never in it, for the testbench to read.
@@ -92,14 +93,16 @@ SECRETS = (
     # A value, not a word: sixteen characters or more, a digit among them, so prose that
     # names "a Bearer authorization header" passes (QA on chiron PR 155).
     ('a bearer token', re.compile(
-        r'(?i)(?<![A-Za-z])bearer(?::?\s+|%20|%2520|\+)(?!<redacted>)(?=[A-Za-z0-9._~+/=-]*\d)'
+        r'(?i)(?<![A-Za-z])bearer(?::?\s+|%(?:25)*20|\+)(?!<redacted>)(?=[A-Za-z0-9._~+/=-]*\d)'
         r'[A-Za-z0-9._~+/=-]{16,}')),
-    ('a JWT', re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+')),
+    # Not `\b`: after a percent escape's hex digit (`%22eyJ…`) there is no word boundary.
+    ('a JWT', re.compile(
+        r'(?<![A-Za-z_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+')),
     # As a JSON key (escaped once or more inside a log line, or URL-encoded), a header
     # (`X-Refresh-Token:`) or a form or query value (`refresh_token=`, `%3D`).
     ('a refresh token', re.compile(
-        r'(?i)refresh[-_]?token(?:\\*["\']|(?:%5C)*%22)?\s*(?::|=|%3D|%3A)\s*'
-        r'(?:\\*["\']|(?:%5C)*%22)?'
+        r'(?i)refresh[-_]?token(?:\\*["\']|(?:%(?:25)*5C)*%(?:25)*22)?\s*'
+        r'(?::|=|%(?:25)*3D|%(?:25)*3A)\s*(?:\\*["\']|%(?:25)*22)?'
         r'(?!<redacted>)[A-Za-z0-9._~+/=%-]{8,}')),
 )
 #: A frame sheet's grid: one frame a second, so a sheet covers this many seconds.
@@ -499,15 +502,18 @@ def adapter_from_config(config: dict):
 def collect(package: pathlib.Path) -> list[str]:
     """Move each recording at the package's root, and the gesture telemetry beside it, into
     `video/`. Never overwrites: a name already taken there is reported, not replaced."""
+    package = package.resolve()   # `<pkg>/video/..` names the package, not a folder in it
     if not package.is_dir():
         raise EvidenceError(f'no package folder {package}')
     moved, video = [], package / 'video'
-    _own_dir(video, '`collect`')
+    # The folders the run fills, made here since the testbench has no `mkdir`.
+    for folder in ROOT_DIRS:
+        _own_dir(package / folder, '`collect`')
+        (package / folder).mkdir(exist_ok=True)
     for entry in sorted(package.iterdir()):
         if not entry.is_file() or entry.is_symlink() or not (
                 entry.suffix.lower() == '.mp4' or entry.name.endswith('.gesture-telemetry.json')):
             continue
-        video.mkdir(exist_ok=True)
         target = video / entry.name
         if target.exists():
             moved.append(f'{entry.name}: left where it is, video/{entry.name} already exists')
@@ -532,6 +538,7 @@ def frames(package: pathlib.Path, run=_run) -> list[str]:
     SHEET_ROWS each, in `<package>-frames/`: beside the package, so nothing here is
     uploaded. Returns one line per video: its frames, its sheets and the seconds each
     sheet covers. Reading every sheet is the testbench's; this only cuts them."""
+    package = package.resolve()   # else `<pkg>/video/..` puts the sheets inside the package
     videos = _mp4s(package / 'video')
     if not videos:
         raise EvidenceError(f'no video/*.mp4 in {package}; run `collect` first')

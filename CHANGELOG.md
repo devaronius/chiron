@@ -16,8 +16,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   step, and reports **Log findings** (exceptions, crashes, failed requests, each tied to its
   step) and **Seen outside the criteria** (unverified, never a verdict); a criterion the
   screen cannot show is shown by an excerpt, `logs/<ticket>-<ac>.txt`. `evidence.py` gains
-  `collect` (moves a recording a remote `record stop` left at the package's root into
-  `video/`) and `frames` (sheets of one frame a second beside the package, all read), and
+  `collect` (makes the package's folders, and moves a recording a remote `record stop` left
+  at its root into `video/`) and `frames` (sheets of one frame a second beside the package, all read), and
   `check` now refuses a package without `video/*.mp4`, with anything outside the layout
   (at its root, in a folder holding another kind, a symlink the upload would skip), or holding a bearer token, a JWT or a refresh token. Three keys, all empty by
   default: `agents.testbench.setupScripts`, whole `python3` command lines of the repository's

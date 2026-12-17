@@ -481,6 +481,12 @@ class GivenWhatTheDryRunLeft(PackageCase):
     def test_when_nothing_is_at_the_root_then_collect_says_so(self):
         self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
 
+    def test_when_collect_runs_on_a_new_package_then_it_makes_its_folders(self):
+        new = self.pkg.parent / 'tb-evidence-new'
+        new.mkdir()
+        evidence.collect(new)
+        self.assertEqual(sorted(p.name for p in new.iterdir()), ['logs', 'screenshots', 'video'])
+
     def test_when_a_working_note_or_another_folder_is_at_the_root_then_it_is_named(self):
         (self.pkg / 'notes.md').write_text('x')
         (self.pkg / 'frames').mkdir()
@@ -533,9 +539,12 @@ class GivenWhatTheDryRunLeft(PackageCase):
                            ('b.txt', 'h=%7B%22Authorization%22%3A%22Bearer%208f14e45fceea167a5b2c'),
                            ('c.txt', 'auth=%22Bearer+8f14e45fceea167a5b2c'),
                            ('d.txt', 'x=%5C%22refresh_token%5C%22%3A%5C%228f14e45fceea167a'),
-                           ('e.txt', 'h=Bearer%25208f14e45fceea167a5b2c')):
+                           ('e.txt', 'h=Bearer%25208f14e45fceea167a5b2c'),
+                           ('f.txt', 'body=%7B%22id_token%22%3A%22eyJhbGciOiJIUzI1NiJ9.'
+                                     'eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig%22%7D'),
+                           ('g.txt', 'x=%2522refresh_token%2522%253A%25228f14e45fceea167a5b2c')):
             (self.pkg / 'logs' / name).write_text(line)
-        self.assertEqual(len(self.found()), 5)
+        self.assertEqual(len(self.found()), 7)
 
     def test_when_prose_names_a_bearer_header_then_it_passes(self):
         (self.pkg / 'report.md').write_text(
@@ -576,6 +585,11 @@ class GivenFrames(PackageCase):
         self.assertEqual(lines[1:], ['  flow-001.png: 0–11 s', '  flow-002.png: 12–23 s',
                                      '  flow-003.png: 24–35 s'])
         self.assertIn('fps=1,scale=360:-2,tile=4x3', calls[1])
+        self.assertEqual(self.found(), [])
+
+    def test_when_the_package_is_named_through_a_folder_in_it_then_sheets_stay_outside(self):
+        evidence.frames(self.pkg / 'video' / '..', run=self.fake()[0])
+        self.assertTrue((self.pkg.parent / 'tb-evidence-sign-in-frames').is_dir())
         self.assertEqual(self.found(), [])
 
     def test_when_cut_again_then_old_sheets_are_replaced(self):

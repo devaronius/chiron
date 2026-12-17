@@ -126,7 +126,7 @@ Spell every path out. Pick the device first, by step 3's rule, so you build for 
 
 ### 3. Prepare the device
 
-Make the package folder first: write the start of `report.md` into `<scratchpad>/tb-evidence-<flow>/` with the Write tool. **Run every device CLI command from that folder**, `cd <scratchpad>/tb-evidence-<flow> && <cli> …`, so a file it writes lands in the package; the hook refuses the device CLI anywhere else.
+Make the package folder first: write the start of `report.md` into `<scratchpad>/tb-evidence-<flow>/` with the Write tool, then run `python3 aiOS/tools/testbench/evidence.py collect --package <scratchpad>/tb-evidence-<flow>`, which makes its `video/`, `screenshots/` and `logs/`. **Run every device CLI command from that folder**, `cd <scratchpad>/tb-evidence-<flow> && <cli> …`, so a file it writes lands in the package; the hook refuses the device CLI anywhere else.
 
 Select a device through the device CLI — a connected phone when one is listed, else a simulator — install the build fresh, and open the app, as the note says. A fresh install drops any saved session, so the flow starts where a user starts. Reach the state the flow needs (an account, a signed-in user) through the app, the note's sign-in and its accounts, never through production data. A sign-in code comes from the note's setup script just before you type it.
 
