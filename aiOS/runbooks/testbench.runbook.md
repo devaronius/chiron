@@ -142,7 +142,7 @@ Do Not Disturb hides banners, not the status bar: every screenshot and frame sho
 1. **Start the log** for the whole flow, when the device CLI has one (`logs start`), and clear what came before.
 2. **Start the recording** before the flow's first step, at `video/flow.mp4`.
 3. **Start frame timings** if the device CLI can take them.
-4. **Drive the flow** step by step, from the criteria. **Mark the log** at each step (`logs mark "<step>"`), so a line in it can be tied to the step it came from. At each point a criterion describes, **take its screenshot** into `screenshots/<ticket>-<ac>.png`, then look at it. A screenshot you did not look at is not evidence: name what it shows in your report, in one line.
+4. **Drive the flow** step by step, from the criteria. **Mark the log** at each step (`logs mark "<step>"`), so a line in it can be tied to the step it came from; leave `/` out of the mark, which the scope reads as a path. At each point a criterion describes, **take its screenshot** into `screenshots/<ticket>-<ac>.png`, then look at it. A screenshot you did not look at is not evidence: name what it shows in your report, in one line.
 5. **Stop the recording** after the flow's last step, naming `video/flow.mp4` again: a device CLI served to a remote client writes where `record stop` says, and without a path into the folder it runs in. Then `python3 aiOS/tools/testbench/evidence.py collect --package <scratchpad>/tb-evidence-<flow>` moves a recording still at the package's root into `video/`. An Android phone may cut a long recording into parts (`flow.mp4`, `flow.part-002.mp4`, …); `collect` moves them all, and every part goes in the manifest's `videos`. Stop the timings into `timings.json`, and the log.
 
 **A criterion that fails** (the screen shows something else, an error, a crash) still gets its screenshot, and its line in your report says what it shows and what the criterion asked for. It is not a gap; it is a finding. You do not stop the flow at it unless the app cannot go on; if it cannot, the criteria after it are gaps that say so.
@@ -163,7 +163,7 @@ Write `manifest.json` and `report.md` (step 8) with the Write tool, then:
 python3 aiOS/tools/testbench/evidence.py check --package <scratchpad>/tb-evidence-<flow>
 ```
 
-It names every criterion with neither screenshot, excerpt nor gap, no video in `video/`, timings that do not say what they ran on, anything outside the layout (at the root, in a folder that is not its kind, a symlink), and each file and line holding a token. Fix the package until it prints `ready to attach`. Never fix it by writing a gap for a screenshot you could have taken.
+It names every criterion with neither screenshot, excerpt nor gap, no video in `video/`, timings that do not say what they ran on, anything outside the layout (at the root, in a folder that is not its kind, a symlink), and each file and line holding a token. Fix the package until it prints `ready to attach`: a screenshot, log excerpt or recording out of place is put right by `collect`, which `check` says when it can. Anything else `check` names, you cannot move or remove; start a fresh package (`tb-evidence-<flow>-2`) and record the flow again. Never fix it by writing a gap for a screenshot you could have taken.
 
 ### 7. Attach it
 

@@ -15,8 +15,9 @@ A package is a folder the testbench fills while it records one flow:
                          shows a criterion the screen cannot
     timings.json         frame timings, when measured
 
-`collect` makes the package's three folders, and moves a recording the device CLI left at
-the package's root into `video/`: a
+`collect` makes the package's three folders, and moves a recording, screenshot or log
+excerpt out of place into the folder of its kind, such as a recording the device CLI left at
+the package's root: a
 remote `record stop` writes where its own request names, else into the folder it runs in
 (agent-device#4518). `frames` cuts every video into sheets of one frame a second, in
 `<package>-frames/` beside the package and never in it, for the testbench to read.
@@ -111,6 +112,9 @@ SECRETS = (
 )
 #: A frame sheet's grid: one frame a second, so a sheet covers this many seconds.
 SHEET_COLUMNS, SHEET_ROWS = 4, 3
+#: What the testbench does with what `check` names and `collect` cannot move: it has no
+#: `mv` or `rm`, so it starts over in a new folder rather than leave a package it cannot fix.
+FRESH = 'start a fresh package (`tb-evidence-<flow>-2`)'
 
 
 class EvidenceError(Exception):
@@ -253,11 +257,12 @@ def _strays(package: pathlib.Path) -> list[str]:
             real = ('folder' if entry.name in ROOT_DIRS else
                     'file' if entry.name in ROOT_FILES else None)
             out.append(f'{entry.name} is a symlink, which the upload leaves out; '
-                       + (f'put the real {real} there' if real else 'remove it'))
+                       + (f'put the real {real} there' if real else 'remove it')
+                       + f', or {FRESH}')
             continue
-        hint = ('`collect` moves it into video/' if entry.is_file() and (
-            entry.suffix.lower() == '.mp4' or entry.name.endswith('.gesture-telemetry.json'))
-            else 'move it out of the package')
+        home = _home(entry) if entry.is_file() else None
+        hint = (f'`collect` moves it into {home}/' if home
+                else f'move it out of the package, or {FRESH}')
         out.append(f'{entry.name} is outside the package\'s layout (manifest.json, report.md, '
                    f'timings.json, video/, screenshots/, logs/): {hint}')
     for folder, kinds in FOLDER_KINDS.items():
@@ -270,10 +275,13 @@ def _strays(package: pathlib.Path) -> list[str]:
                 # `archive` skips a link, so the ticket would get a package without what
                 # `check` counted as shown (QA on chiron PR 155).
                 out.append(f'{path.relative_to(package).as_posix()} is a symlink, which the '
-                           f'upload leaves out: put the file itself there')
+                           f'upload leaves out: put the file itself there, or {FRESH}')
             elif path.parent != package / folder or not path.name.lower().endswith(kinds):
+                home = _home(path) if path.parent == package / folder else None
+                hint = (f'`collect` moves it into {home}/' if home
+                        else f'move it out of the package, or {FRESH}')
                 out.append(f'{path.relative_to(package).as_posix()} is not what {folder}/ holds '
-                           f'({", ".join(kinds)}, directly in it): move it out of the package')
+                           f'({", ".join(kinds)}, directly in it): {hint}')
     return out
 
 
@@ -514,28 +522,41 @@ def adapter_from_config(config: dict):
 # ---------------------------------------------------------------- verbs
 
 
+def _home(path: pathlib.Path) -> str | None:
+    """The layout folder a file of [path]'s kind belongs in, by FOLDER_KINDS, else None."""
+    name = path.name.lower()
+    return next((folder for folder, kinds in FOLDER_KINDS.items() if name.endswith(kinds)),
+                None)
+
+
 def collect(package: pathlib.Path) -> list[str]:
-    """Move each recording at the package's root, and the gesture telemetry beside it, into
-    `video/`. Never overwrites: a name already taken there is reported, not replaced."""
+    """Move each file of a layout kind that is out of place, at the package's root or in
+    the wrong folder, into the folder of its kind: a recording and its gesture telemetry into
+    `video/`, a screenshot into `screenshots/`, a log excerpt into `logs/`. The testbench
+    cannot move or remove a file itself, so this is how it puts a slip right. Never
+    overwrites: a name already taken there is reported, not replaced."""
     package = package.resolve()   # `<pkg>/video/..` names the package, not a folder in it
     if not package.is_dir():
         raise EvidenceError(f'no package folder {package}')
-    moved, video = [], package / 'video'
+    moved = []
     # The folders the run fills, made here since the testbench has no `mkdir`.
     for folder in ROOT_DIRS:
         _own_dir(package / folder, '`collect`')
         (package / folder).mkdir(exist_ok=True)
-    for entry in sorted(package.iterdir()):
-        if not entry.is_file() or entry.is_symlink() or not (
-                entry.suffix.lower() == '.mp4' or entry.name.endswith('.gesture-telemetry.json')):
+    places = [package, *(package / folder for folder in ROOT_DIRS)]
+    for entry in sorted(p for place in places for p in place.iterdir()):
+        home = _home(entry)
+        if not entry.is_file() or entry.is_symlink() or not home or entry.parent == package / home:
             continue
-        target = video / entry.name
+        where = entry.relative_to(package).as_posix()
+        target = package / home / entry.name
         if target.exists():
-            moved.append(f'{entry.name}: left where it is, video/{entry.name} already exists')
+            moved.append(f'{where}: left where it is, {home}/{entry.name} already exists')
             continue
         entry.rename(target)
-        moved.append(f'{entry.name} → video/{entry.name}')
-    return moved or ['nothing to collect: no recording at the package\'s root']
+        moved.append(f'{where} → {home}/{entry.name}')
+    return moved or ['nothing to collect: every recording, screenshot and log excerpt is in '
+                     'its folder']
 
 
 def _run(args: list[str]) -> str:

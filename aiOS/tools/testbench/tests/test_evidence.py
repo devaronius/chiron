@@ -483,7 +483,52 @@ class GivenWhatTheDryRunLeft(PackageCase):
         (self.pkg / 'screenshots/12-AC1.png').unlink()
         (self.pkg / 'screenshots/12-AC1.png').symlink_to(real)
         self.assertEqual(self.found(), ['screenshots/12-AC1.png is a symlink, which the upload '
-                                        'leaves out: put the file itself there'])
+                                        'leaves out: put the file itself there, or start a '
+                                        'fresh package (`tb-evidence-<flow>-2`)'])
+
+    def test_when_a_screenshot_or_excerpt_is_out_of_place_then_collect_moves_it_home(self):
+        # QA on chiron PR 155: the testbench has no `mv`, so a screenshot taken without its
+        # folder left a package it could not fix.
+        (self.pkg / '12-AC2.png').write_bytes(b'x')
+        (self.pkg / '11-AC3.txt').write_text('x')
+        (self.pkg / 'screenshots' / '12-AC3.txt').write_text('x')
+        self.assertIn('12-AC2.png is outside the package\'s layout (manifest.json, report.md, '
+                      'timings.json, video/, screenshots/, logs/): `collect` moves it into '
+                      'screenshots/', self.found())
+        self.assertIn('screenshots/12-AC3.txt is not what screenshots/ holds (.png, directly in '
+                      'it): `collect` moves it into logs/', self.found())
+        self.assertEqual(evidence.collect(self.pkg), ['11-AC3.txt → logs/11-AC3.txt',
+                                                      '12-AC2.png → screenshots/12-AC2.png',
+                                                      'screenshots/12-AC3.txt → logs/12-AC3.txt'])
+        self.assertEqual(self.found(), [])
+
+    def test_when_collect_would_overwrite_a_screenshot_then_it_leaves_both(self):
+        (self.pkg / '11-AC1.png').write_bytes(b'new')
+        self.assertEqual(evidence.collect(self.pkg), [
+            '11-AC1.png: left where it is, screenshots/11-AC1.png already exists'])
+        self.assertEqual((self.pkg / 'screenshots' / '11-AC1.png').read_bytes(), b'x')
+
+    def test_when_collect_cannot_fix_it_then_check_says_to_start_afresh(self):
+        outside = self.pkg.parent / 'outside.png'
+        outside.write_bytes(b'x')
+        (self.pkg / '12-AC2.png').symlink_to(outside)      # a link: moving it moves nothing
+        (self.pkg / 'shots.png').mkdir()                   # a folder, whatever its name
+        (self.pkg / 'logs' / 'sub').mkdir(parents=True)
+        (self.pkg / 'logs' / 'sub' / '11-AC3.txt').write_text('x')   # nested
+        fresh = 'start a fresh package (`tb-evidence-<flow>-2`)'
+        found = self.found()
+        self.assertEqual(len(found), 3)
+        self.assertTrue(all(fresh in line and 'collect' not in line for line in found), found)
+        self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
+        self.assertTrue((self.pkg / '12-AC2.png').is_symlink())
+
+    def test_when_a_stray_is_no_layout_kind_then_check_says_to_start_afresh(self):
+        (self.pkg / 'notes.md').write_text('x')
+        self.assertEqual(self.found(), [
+            'notes.md is outside the package\'s layout (manifest.json, report.md, timings.json, '
+            'video/, screenshots/, logs/): move it out of the package, or start a fresh package '
+            '(`tb-evidence-<flow>-2`)'])
+        self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
 
     def test_when_nothing_is_at_the_root_then_collect_says_so(self):
         self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
@@ -506,11 +551,12 @@ class GivenWhatTheDryRunLeft(PackageCase):
         (self.pkg / 'video').rename(outside / 'video')
         (self.pkg / 'video').symlink_to(outside / 'gone')
         found = self.found()
+        fresh = ', or start a fresh package (`tb-evidence-<flow>-2`)'
         for line in ("frames is a symlink, which the upload leaves out; remove it",
                      "logs is a symlink, which the upload leaves out; put the real folder there",
                      "report.md is a symlink, which the upload leaves out; put the real file there",
                      "video is a symlink, which the upload leaves out; put the real folder there"):
-            self.assertIn(line, found)
+            self.assertIn(line + fresh, found)
 
     def test_when_a_working_note_or_another_folder_is_at_the_root_then_it_is_named(self):
         (self.pkg / 'notes.md').write_text('x')
