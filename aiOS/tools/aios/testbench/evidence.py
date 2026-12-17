@@ -1,7 +1,9 @@
 """evidence — the testbench's client: check a flow's evidence package, then attach it.
 
-    python3 aiOS/tools/testbench/evidence.py check  --package <scratchpad>/tb-evidence-<flow>
-    python3 aiOS/tools/testbench/evidence.py attach --package <scratchpad>/tb-evidence-<flow>
+    python3 aiOS/tools/testbench/evidence.py collect --package <scratchpad>/tb-evidence-<flow>
+    python3 aiOS/tools/testbench/evidence.py frames  --package <scratchpad>/tb-evidence-<flow>
+    python3 aiOS/tools/testbench/evidence.py check   --package <scratchpad>/tb-evidence-<flow>
+    python3 aiOS/tools/testbench/evidence.py attach  --package <scratchpad>/tb-evidence-<flow>
 
 A package is a folder the testbench fills while it records one flow:
 
@@ -9,12 +11,21 @@ A package is a folder the testbench fills while it records one flow:
     report.md            the testbench's report, read by the owner
     video/<name>.mp4     the flow end to end
     screenshots/<ticket>-<ac>.png   one per acceptance criterion
+    logs/<name>.txt      log and network excerpts, tokens redacted; `logs/<ticket>-<ac>.txt`
+                         shows a criterion the screen cannot
     timings.json         frame timings, when measured
 
+`collect` moves a recording the device CLI left at the package's root into `video/`: a
+remote `record stop` writes where its own request names, else into the folder it runs in
+(agent-device#4518). `frames` cuts every video into sheets of one frame a second, in
+`<package>-frames/` beside the package and never in it, for the testbench to read.
+
 `check` names everything the package fails to show: a ticket's criterion with neither a
-screenshot nor a stated gap, a missing video, timings without the build and device they
-were taken on. `attach` runs the same check, refuses on any problem, then zips the
-folder once and puts it on every ticket in the flow with one comment each.
+screenshot, a log excerpt nor a stated gap, no `video/*.mp4`, timings without the build and
+device they were taken on, a file outside the package's layout, and a token: a bearer
+token, a JWT or a refresh token with a value (redact it as `<redacted>`). `attach` runs the
+same check, refuses on any problem, then zips the folder once and puts it on every ticket
+in the flow with one comment each.
 
 **No code path moves a ticket.** The testbench records; the effort's owner gives the
 verdict. Nothing here changes a work item's state or an issue's labels: on Azure DevOps it
@@ -64,6 +75,22 @@ NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 # PR 153). The timings' `build` and `device` go in too, and are held to the same.
 FLOW = re.compile(r'(?!.*<!--)(?!.*-->)[^\x00-\x1f\x7f-\x9f\u2028\u2029`]+')
 BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]*')
+#: What may sit at a package's root: the manifest, the report, the timings, and the three
+#: folders. Anything else is something the device CLI or the agent left there, and it would
+#: be uploaded with the rest (a recording's gesture telemetry, a working note).
+ROOT_FILES = ('manifest.json', 'report.md', 'timings.json')
+ROOT_DIRS = ('video', 'screenshots', 'logs')
+#: Secrets a log excerpt carries, the value redacted to `<redacted>`. A session token in a
+#: package goes to every ticket in the flow. A development account's typed access code or PIN
+#: is not one of these: it signs in nothing outside development.
+SECRETS = (
+    ('a bearer token', re.compile(r'(?i)\bbearer\s+(?!<redacted>)[A-Za-z0-9._~+/=-]{8,}')),
+    ('a JWT', re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+')),
+    ('a refresh token', re.compile(
+        r'(?i)refresh_?token["\']?\s*[:=]\s*["\']?(?!<redacted>)[A-Za-z0-9._~+/=-]{8,}')),
+)
+#: A frame sheet's grid: one frame a second, so a sheet covers this many seconds.
+SHEET_COLUMNS, SHEET_ROWS = 4, 3
 
 
 class EvidenceError(Exception):
@@ -87,6 +114,10 @@ def shot(ticket: str, ac: str) -> str:
     return f'screenshots/{ticket}-{ac}.png'
 
 
+def excerpt(ticket: str, ac: str) -> str:
+    return f'logs/{ticket}-{ac}.txt'
+
+
 def _gap_for(gaps: list, ticket: str, ac: str) -> bool:
     return any(isinstance(g, str) and g.startswith(f'{ticket}-{ac}:') for g in gaps)
 
@@ -101,8 +132,9 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
       tickets  — [{"id": "50822", "acs": ["AC1", "AC2"]}, …]; at least one
       videos   — package-relative paths; at least one, each a file in the package
       timings  — null when none were taken, else {"file": …, "build": …, "device": …}
-      gaps     — what could not be shown, one line each; a criterion with no screenshot
-                 needs a line starting `<ticket>-<ac>:` that says why
+      gaps     — what could not be shown, one line each; a criterion with neither a
+                 screenshot nor a log excerpt `logs/<ticket>-<ac>.txt` needs a line
+                 starting `<ticket>-<ac>:` that says why
     """
     found = []
     flow = manifest.get('flow')
@@ -132,8 +164,11 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
         for ac in acs:
             if not isinstance(ac, str) or not NAME.fullmatch(ac):
                 found.append(f'ticket {tid} has a criterion id that cannot name a file: {ac!r}')
-            elif not (package / shot(tid, ac)).is_file() and not _gap_for(gaps, tid, ac):
-                found.append(f'{shot(tid, ac)} is missing and no gap starts `{tid}-{ac}:`')
+            elif (not (package / shot(tid, ac)).is_file()
+                  and not (package / excerpt(tid, ac)).is_file()
+                  and not _gap_for(gaps, tid, ac)):
+                found.append(f'{shot(tid, ac)} is missing, so is {excerpt(tid, ac)}, and no '
+                             f'gap starts `{tid}-{ac}:`')
     videos = manifest.get('videos')
     if not isinstance(videos, list) or not videos:
         found.append('`videos` must name at least one recording of the flow')
@@ -141,6 +176,9 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
     for video in videos:
         if not isinstance(video, str) or not _inside(package, video):
             found.append(f'video {video!r} is not a file inside the package')
+    if not any((package / 'video').glob('*.mp4')):
+        found.append('video/ holds no .mp4: a recording left at the package\'s root is moved '
+                     'there by `collect`')
     timings = manifest.get('timings')
     if timings is not None:
         if not isinstance(timings, dict):
@@ -158,7 +196,44 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
     if any(True for _ in package.rglob('.git')):
         found.append('the package holds a `.git` (a checkout or worktree); it is uploaded '
                      'whole, so it holds only what was recorded')
+    found += _strays(package)
+    found += _secrets(package)
     return found
+
+
+def _strays(package: pathlib.Path) -> list[str]:
+    """Every entry at the package's root outside its layout, named so it can be moved."""
+    out = []
+    for entry in sorted(package.iterdir()):
+        if entry.is_dir() and not entry.is_symlink() and entry.name in ROOT_DIRS:
+            continue
+        if entry.is_file() and not entry.is_symlink() and entry.name in ROOT_FILES:
+            continue
+        hint = ('`collect` moves it into video/' if entry.is_file() and (
+            entry.suffix.lower() == '.mp4' or entry.name.endswith('.gesture-telemetry.json'))
+            else 'move it out of the package')
+        out.append(f'{entry.name} is outside the package\'s layout (manifest.json, report.md, '
+                   f'timings.json, video/, screenshots/, logs/): {hint}')
+    return out
+
+
+def _secrets(package: pathlib.Path) -> list[str]:
+    """Each file and line holding a token, never the token: this output is read back."""
+    out = []
+    for path in sorted(package.rglob('*')):
+        if not path.is_file() or path.is_symlink() or path.suffix.lower() in (
+                '.png', '.jpg', '.jpeg', '.mp4', '.mov', '.webm', '.zip'):
+            continue
+        try:
+            text = path.read_text(encoding='utf-8', errors='replace')
+        except OSError:
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            for kind, pattern in SECRETS:
+                if pattern.search(line):
+                    out.append(f'{path.relative_to(package).as_posix()}:{number} holds {kind}; '
+                               f'write it as `<redacted>`')
+    return out
 
 
 def _inside(package: pathlib.Path, path: str) -> bool:
@@ -379,6 +454,65 @@ def adapter_from_config(config: dict):
 # ---------------------------------------------------------------- verbs
 
 
+def collect(package: pathlib.Path) -> list[str]:
+    """Move each recording at the package's root, and the gesture telemetry beside it, into
+    `video/`. Never overwrites: a name already taken there is reported, not replaced."""
+    if not package.is_dir():
+        raise EvidenceError(f'no package folder {package}')
+    moved, video = [], package / 'video'
+    for entry in sorted(package.iterdir()):
+        if not entry.is_file() or entry.is_symlink() or not (
+                entry.suffix.lower() == '.mp4' or entry.name.endswith('.gesture-telemetry.json')):
+            continue
+        video.mkdir(exist_ok=True)
+        target = video / entry.name
+        if target.exists():
+            moved.append(f'{entry.name}: left where it is, video/{entry.name} already exists')
+            continue
+        entry.rename(target)
+        moved.append(f'{entry.name} → video/{entry.name}')
+    return moved or ['nothing to collect: no recording at the package\'s root']
+
+
+def _run(args: list[str]) -> str:
+    try:
+        done = subprocess.run(args, capture_output=True, text=True)
+    except FileNotFoundError:
+        raise EvidenceError(f'`frames` needs `{args[0]}` on PATH (it comes with ffmpeg)') from None
+    if done.returncode != 0:
+        raise EvidenceError(f'{args[0]} failed: {done.stderr.strip()[:300]}')
+    return done.stdout
+
+
+def frames(package: pathlib.Path, run=_run) -> list[str]:
+    """Cut every `video/*.mp4` into sheets of one frame a second, SHEET_COLUMNS ×
+    SHEET_ROWS each, in `<package>-frames/`: beside the package, so nothing here is
+    uploaded. Returns one line per video: its frames, its sheets and the seconds each
+    sheet covers. Reading every sheet is the testbench's; this only cuts them."""
+    videos = sorted((package / 'video').glob('*.mp4'))
+    if not videos:
+        raise EvidenceError(f'no video/*.mp4 in {package}; run `collect` first')
+    into = package.parent / f'{package.name}-frames'
+    into.mkdir(exist_ok=True)
+    per_sheet = SHEET_COLUMNS * SHEET_ROWS
+    lines = []
+    for video in videos:
+        for old in into.glob(f'{video.stem}-*.png'):
+            old.unlink()
+        seconds = float(run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+                             '-of', 'csv=p=0', str(video)]).strip() or 0)
+        count = int(seconds) + 1
+        run(['ffmpeg', '-v', 'error', '-y', '-i', str(video), '-vf',
+             f'fps=1,scale=360:-2,tile={SHEET_COLUMNS}x{SHEET_ROWS}',
+             str(into / f'{video.stem}-%02d.png')])
+        sheets = sorted(into.glob(f'{video.stem}-*.png'))
+        lines.append(f'{video.name}: {count} frames over {seconds:.0f} s, {len(sheets)} '
+                     f'sheet(s) in {into}, each {per_sheet} s left to right, top to bottom')
+        lines += [f'  {sheet.name}: {i * per_sheet}–{(i + 1) * per_sheet - 1} s'
+                  for i, sheet in enumerate(sheets)]
+    return lines
+
+
 def check(package: pathlib.Path) -> tuple[dict, list[str]]:
     manifest = load(package)
     return manifest, problems(package, manifest)
@@ -409,10 +543,14 @@ def attach(package: pathlib.Path, client) -> list[str]:
 def main(argv: list[str] | None = None, client=None, config: dict | None = None) -> int:
     parser = argparse.ArgumentParser(prog='evidence.py', description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='verb', required=True)
-    for verb in ('check', 'attach'):
+    for verb in ('collect', 'frames', 'check', 'attach'):
         sub.add_parser(verb).add_argument('--package', required=True, type=pathlib.Path)
     args = parser.parse_args(argv)
     try:
+        if args.verb in ('collect', 'frames'):
+            for line in (collect if args.verb == 'collect' else frames)(args.package):
+                print(line)
+            return 0
         if args.verb == 'check':
             _, found = check(args.package)
             for line in found:

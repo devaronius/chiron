@@ -15,6 +15,7 @@ import tempfile
 import unittest
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
 
@@ -69,7 +70,8 @@ class GivenAPackageThatFallsShort(PackageCase):
     def test_when_a_screenshot_is_missing_then_the_criterion_is_named(self):
         (self.pkg / 'screenshots/12-AC1.png').unlink()
         self.assertEqual(self.found(),
-                         ['screenshots/12-AC1.png is missing and no gap starts `12-AC1:`'])
+                         ['screenshots/12-AC1.png is missing, so is logs/12-AC1.txt, and no '
+                          'gap starts `12-AC1:`'])
 
     def test_when_a_gap_explains_the_missing_screenshot_then_it_passes(self):
         (self.pkg / 'screenshots/12-AC1.png').unlink()
@@ -416,6 +418,117 @@ class GivenTheGitHubTracker(PackageCase):
         fake = FakeGh(comments=[f'testbench-key: Sign in@{SHA}'])
         evidence.attach(self.pkg, evidence.GitHub(run=fake))
         self.assertEqual([a[0] for a, _ in fake.calls], ['api'] * 4)
+
+
+class GivenWhatTheDryRunLeft(PackageCase):
+    """What the first run on a phone left out of place (chiron#154): a recording at the
+    root, a working note, a token in a log excerpt."""
+
+    def test_when_the_video_sits_at_the_root_then_check_refuses_until_collect_moves_it(self):
+        (self.pkg / 'video/flow.mp4').rename(self.pkg / 'flow.mp4')
+        (self.pkg / 'recording-1.gesture-telemetry.json').write_text('{}')
+        (self.pkg / 'video').rmdir()
+        found = ' '.join(self.found())
+        self.assertIn('video/ holds no .mp4', found)
+        self.assertIn('flow.mp4 is outside the package', found)
+        self.assertIn('`collect` moves it', found)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(evidence.main(['collect', '--package', str(self.pkg)]), 0)
+        self.assertIn('flow.mp4 → video/flow.mp4', out.getvalue())
+        self.assertTrue((self.pkg / 'video/recording-1.gesture-telemetry.json').is_file())
+        self.assertEqual(self.found(), [])
+
+    def test_when_collect_meets_a_taken_name_then_it_replaces_nothing(self):
+        (self.pkg / 'flow.mp4').write_bytes(b'new')
+        self.assertIn('already exists', evidence.collect(self.pkg)[0])
+        self.assertEqual((self.pkg / 'video/flow.mp4').read_bytes(), b'x')
+        self.assertTrue((self.pkg / 'flow.mp4').is_file())
+
+    def test_when_nothing_is_at_the_root_then_collect_says_so(self):
+        self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
+
+    def test_when_a_working_note_or_another_folder_is_at_the_root_then_it_is_named(self):
+        (self.pkg / 'notes.md').write_text('x')
+        (self.pkg / 'frames').mkdir()
+        found = self.found()
+        self.assertEqual(len(found), 2)
+        self.assertTrue(all('move it out of the package' in line for line in found))
+
+    def test_when_a_log_excerpt_shows_a_criterion_then_it_needs_no_screenshot(self):
+        (self.pkg / 'screenshots/12-AC1.png').unlink()
+        (self.pkg / 'logs').mkdir()
+        (self.pkg / 'logs/12-AC1.txt').write_text('POST /auth/code 429 Too Many Requests')
+        self.assertEqual(self.found(), [])
+
+    def test_when_an_excerpt_holds_a_token_then_check_names_the_line_not_the_token(self):
+        (self.pkg / 'logs').mkdir()
+        token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig'
+        for name, line in (('a.txt', 'Authorization: Bearer abcdef0123456789'),
+                           ('b.txt', f'token={token}'),
+                           ('c.txt', '{"refresh_token": "r1r2r3r4r5r6r7"}')):
+            (self.pkg / 'logs' / name).write_text(f'ok\n{line}\n')
+        found = self.found()
+        self.assertEqual(found, ['logs/a.txt:2 holds a bearer token; write it as `<redacted>`',
+                                 'logs/b.txt:2 holds a JWT; write it as `<redacted>`',
+                                 'logs/c.txt:2 holds a refresh token; write it as `<redacted>`'])
+        self.assertNotIn(token, ' '.join(found))
+
+    def test_when_the_tokens_are_redacted_then_it_passes(self):
+        (self.pkg / 'logs').mkdir()
+        (self.pkg / 'logs/a.txt').write_text(
+            'Authorization: Bearer <redacted>\n{"refresh_token": "<redacted>"}\n'
+            'access code K7P2Q9XM, PIN 1357\n')
+        self.assertEqual(self.found(), [])
+
+    def test_when_the_report_holds_a_token_then_it_is_refused_too(self):
+        (self.pkg / 'report.md').write_text('Bearer abcdef0123456789')
+        self.assertEqual(len(self.found()), 1)
+
+
+class GivenFrames(PackageCase):
+    """`frames` cuts sheets beside the package, never in it. ffmpeg is faked: what is
+    asserted is what it is asked for and where the sheets land."""
+
+    def fake(self, seconds='25.4', sheets=3):
+        calls = []
+
+        def run(args):
+            calls.append(args)
+            if args[0] == 'ffprobe':
+                return seconds
+            pattern = pathlib.Path(args[-1])
+            for i in range(1, sheets + 1):
+                (pattern.parent / pattern.name.replace('%02d', f'{i:02d}')).write_bytes(b'p')
+            return ''
+        return run, calls
+
+    def test_when_cut_then_the_sheets_land_beside_the_package_and_are_listed(self):
+        run, calls = self.fake()
+        lines = evidence.frames(self.pkg, run=run)
+        into = self.pkg.parent / 'tb-evidence-sign-in-frames'
+        self.assertEqual(sorted(p.name for p in into.iterdir()),
+                         ['flow-01.png', 'flow-02.png', 'flow-03.png'])
+        self.assertIn('26 frames over 25 s, 3 sheet(s)', lines[0])
+        self.assertEqual(lines[1:], ['  flow-01.png: 0–11 s', '  flow-02.png: 12–23 s',
+                                     '  flow-03.png: 24–35 s'])
+        self.assertIn('fps=1,scale=360:-2,tile=4x3', calls[1])
+        self.assertEqual(self.found(), [])
+
+    def test_when_cut_again_then_old_sheets_are_replaced(self):
+        evidence.frames(self.pkg, run=self.fake(sheets=3)[0])
+        evidence.frames(self.pkg, run=self.fake(sheets=1)[0])
+        into = self.pkg.parent / 'tb-evidence-sign-in-frames'
+        self.assertEqual([p.name for p in into.iterdir()], ['flow-01.png'])
+
+    def test_when_there_is_no_video_then_it_says_to_collect(self):
+        (self.pkg / 'video/flow.mp4').unlink()
+        with self.assertRaisesRegex(EvidenceError, 'collect'):
+            evidence.frames(self.pkg, run=self.fake()[0])
+
+    def test_when_ffmpeg_is_missing_then_it_says_so(self):
+        with mock.patch.object(evidence.subprocess, 'run', side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(EvidenceError, 'ffmpeg'):
+                evidence.frames(self.pkg)
 
 
 if __name__ == '__main__':

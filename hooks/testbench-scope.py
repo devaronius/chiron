@@ -27,8 +27,9 @@ Two rules:
   Bash  — an ALLOWLIST: the inspector's read-only heads, held to the same options;
           `cd`; `set -o pipefail` first on a line; `timeout <duration> <allowed command>`;
           git's read-only verbs and `git worktree add|list|remove` under the inspector's
-          rules; the configured client; the project's toolchain (`buildCommands`); and the
-          device CLI (`deviceCli`).
+          rules; the configured client; the project's setup scripts (`setupScripts`); the
+          project's toolchain (`buildCommands`); the device CLI (`deviceCli`); and adb in
+          three fixed forms.
   Write — the session scratchpad only, never inside a `.git` directory, and never inside
           a worktree, where the toolchain would run what was written. A `>` redirect and
           every path the device CLI writes get the same rule; `git worktree add` and
@@ -40,12 +41,23 @@ the scratchpad rules are copied from `inspector-scope.py`, unchanged but for wor
 hook that cannot import its sibling crashes, and each hook stands alone. Read that file's
 docstring for why each rule is shaped as it is (#20, #23, #26, #40, #66, #67).
 
-The client (`agents.testbench.scripts`). Run as `python3 <script> check --package <dir>`
-or `python3 <script> attach --package <dir>`, or with `-h`/`--help`, and nothing else:
+The client (`agents.testbench.scripts`). Run as `python3 <script> <verb> --package <dir>`,
+the verb `collect`, `frames`, `check` or `attach`, or with `-h`/`--help`, and nothing else:
 the script must be this repository's own file (not a copy in a worktree or the
 scratchpad), and `<dir>` must land in the session scratchpad, since `attach` uploads it.
 `attach` is the one sanctioned route to the tracker; it adds files to a ticket and moves
 nothing. With no script configured, the testbench can record but not attach.
+
+The setup scripts (`agents.testbench.setupScripts`). Each entry is a whole command line
+after `python3` — a script of this repository and its exact words, such as a tool that
+creates a sign-in code for a named test account — and runs only as written: another option,
+value or script is refused (chiron#154).
+
+adb, in three fixed forms and no others, each `adb -s <serial> …` so no option points it at
+another host: `shell settings get global zen_mode` and `shell cmd notification set_dnd
+<state>` (Do Not Disturb, which no device CLI verb sets yet), and `uninstall <app id>` on a
+serial listed in `agents.testbench.wipeSerials`: an uninstall wipes the app's data, so only a
+phone a person named as a test device is wiped (chiron#154).
 
 The toolchain (`agents.testbench.buildCommands`). Each entry is a command prefix
 (`flutter build`, `flutter pub get`): only a command starting with a listed prefix runs.
@@ -1148,7 +1160,7 @@ SCRIPTS = _names(_AGENTS.get('scripts'))
 # The client's whole interface: the verb, then `--package <dir>`. `-h`/`--help` alone or
 # after the verb. Every other word is refused, so an abbreviation or a flag the client
 # gains later stays out until it is named here.
-CLIENT_VERBS = {'check', 'attach'}
+CLIENT_VERBS = {'collect', 'frames', 'check', 'attach'}
 HELP = ('-h', '--help')
 
 
@@ -1162,12 +1174,32 @@ def _package_dir(words: list[str]) -> str | None:
     return None
 
 
+#: The project's setup scripts, `agents.testbench.setupScripts`: each entry a whole command
+#: line after `python3`, the script this repository's own file, run with exactly the words
+#: written there and no others (chiron#154). A sign-in code tool is listed with its driver
+#: and output options, so its `--setup`, which writes the Keychain, stays out.
+SETUP_SCRIPTS = tuple(' '.join(entry.split()) for entry in _names(_AGENTS.get('setupScripts'))
+                      if entry.split())
+
+
+def _setup_script(words: list[str], cwd: pathlib.Path) -> bool:
+    """[words] are `python3` and one listed setup script's line, word for word."""
+    for entry in SETUP_SCRIPTS:
+        listed = entry.split()
+        if (len(words) == len(listed) + 1 and words[2:] == listed[1:]
+                and _land(words[1], cwd) == _land(listed[0], REPO_ROOT)):
+            return True
+    return False
+
+
 def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
     """None if this is the configured client, given a verb and a package in the scratchpad.
 
     The words are what the shell will pass: `commands()` has already refused `$(…)`,
     globs and every shape it could not read as plain words."""
     named = ', '.join(SCRIPTS) or 'nothing (no evidence client is configured for this repo)'
+    if _setup_script(words, cwd):
+        return None
     if any(pathlib.PurePath(word.split('=', 1)[-1]).name == 'pr.py' for word in words[1:]):
         return ('`pr.py` is the inspector\'s pull-request client, and what it posts is signed '
                 'as the Inspector. The testbench never posts as the Inspector and never '
@@ -1175,17 +1207,20 @@ def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
                 'to the Inspector and the human.')
     if len(words) < 2 or not any(_land(words[1], cwd) == _land(script, REPO_ROOT)
                                  for script in SCRIPTS):
+        setups = '; '.join(f'`python3 {entry}`' for entry in SETUP_SCRIPTS)
         return (f'python3 runs only the evidence client ({named}), as `python3 <client> '
-                'check|attach --package <dir in your scratchpad>`. `-c`, `-m`, a heredoc and '
-                'every other script are refused: an interpreter reopens every route this '
-                'scope closes. Use jq / wc / sort / uniq for computation.')
+                'collect|frames|check|attach --package <dir in your scratchpad>`, and the '
+                f'project\'s setup scripts exactly as listed ({setups or "none listed"}). `-c`, '
+                '`-m`, a heredoc and every other script or option are refused: an interpreter '
+                'reopens every route this scope closes. Use jq / wc / sort / uniq for '
+                'computation.')
     script, rest = words[1], words[2:]
     if rest in ([h] for h in HELP) or (len(rest) == 2 and rest[0] in CLIENT_VERBS
                                        and rest[1] in HELP):
         return None
     if not rest or rest[0] not in CLIENT_VERBS:
-        return (f'Give {script} a verb, `check` or `attach`, then `--package <dir>`; '
-                f'`{rest[0] if rest else ""}` is not one of them.')
+        return (f'Give {script} a verb, `collect`, `frames`, `check` or `attach`, then '
+                f'`--package <dir>`; `{rest[0] if rest else ""}` is not one of them.')
     package = _package_dir(rest[1:])
     if package is None:
         return (f'Run `{script} {rest[0]} --package <dir>` and nothing more — '
@@ -1310,6 +1345,52 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
     return None
 
 
+#: The phones whose app the testbench may uninstall, by adb serial:
+#: `agents.testbench.wipeSerials`. An uninstall wipes the app's data, so it runs only on a
+#: phone a person listed as a test device (chiron#154); on any other phone holding the app,
+#: the run stops and reports.
+WIPE_SERIALS = _names(_AGENTS.get('wipeSerials'))
+ADB_SERIAL = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]*$')
+ADB_PACKAGE = re.compile(r'^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$')
+#: Do Not Disturb, which no device CLI verb sets yet (agent-device#5661): read the state,
+#: set it, put it back. `set_dnd` takes every state `zen_mode` reads back, so the run can
+#: restore whatever it found.
+ADB_DND_READ = ['shell', 'settings', 'get', 'global', 'zen_mode']
+ADB_DND_SET = ['shell', 'cmd', 'notification', 'set_dnd']
+ADB_DND_STATES = ('on', 'priority', 'alarms', 'none', 'off')
+
+
+def adb_form(words: list[str]) -> str | None:
+    """Which fixed adb form [words] are — `dnd` or `uninstall` — else None. Each starts
+    `adb -s <serial>`, so no adb option can point it at another host or device."""
+    if len(words) < 4 or words[:2] != ['adb', '-s'] or not ADB_SERIAL.match(words[2]):
+        return None
+    rest = words[3:]
+    if rest == ADB_DND_READ or (len(rest) == 5 and rest[:4] == ADB_DND_SET
+                                and rest[4] in ADB_DND_STATES):
+        return 'dnd'
+    if len(rest) == 2 and rest[0] == 'uninstall' and ADB_PACKAGE.match(rest[1]):
+        return 'uninstall'
+    return None
+
+
+def refuse_adb(words: list[str]) -> str | None:
+    form = adb_form(words)
+    if form == 'dnd':
+        return None
+    if form == 'uninstall':
+        if words[2] in WIPE_SERIALS:
+            return None
+        return (f'{words[2]} is not a phone listed in `agents.testbench.wipeSerials`, and an '
+                'uninstall wipes the app\'s data on it. Leave the app as it is, stop, and '
+                'report that the phone holds it.')
+    return ('adb runs here only in fixed forms: `adb -s <serial> shell settings get global '
+            'zen_mode`, `adb -s <serial> shell cmd notification set_dnd '
+            f'{"|".join(ADB_DND_STATES)}`, and `adb -s <serial> uninstall <app id>` on a '
+            'serial listed in `agents.testbench.wipeSerials`. Drive the device with the device '
+            'CLI.')
+
+
 #: `timeout <duration> <command>`: a number of seconds, or with GNU's s/m/h/d suffix.
 TIMEOUT_DURATION = re.compile(r'^\d+(?:\.\d+)?[smhd]?$')
 
@@ -1399,6 +1480,11 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
                     f'({", ".join(SCRIPTS) or "none configured"}): `attach --package <dir>` '
                     'uploads the package, and nothing moves a ticket\'s state — that stays '
                     'with the human.')
+        if head == 'adb' and (adb_form(words) or head not in BUILD_HEADS | DEVICE_HEADS):
+            reason = refuse_adb(words)
+            if reason:
+                return reason
+            continue
         if head == 'rm':
             return ('`rm` is refused. Remove a worktree you made with `git worktree remove '
                     '<scratchpad>/<name>`; leave the rest of the scratchpad as it is.')

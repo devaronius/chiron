@@ -11,6 +11,21 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Added
 
+- **The testbench reads the live log, and runs unattended on a test phone** (#154), from
+  its first run by hand on a phone. It reads the app's log through the flow, marked per
+  step, and reports **Log findings** (exceptions, crashes, failed requests, each tied to its
+  step) and **Seen outside the criteria** (unverified, never a verdict); a criterion the
+  screen cannot show is shown by an excerpt, `logs/<ticket>-<ac>.txt`. `evidence.py` gains
+  `collect` (moves a recording a remote `record stop` left at the package's root into
+  `video/`) and `frames` (sheets of one frame a second beside the package, all read), and
+  `check` now refuses a package without `video/*.mp4`, with anything at its root outside
+  the layout, or holding a bearer token, a JWT or a refresh token. Two keys, both empty by
+  default: `agents.testbench.setupScripts`, whole `python3` command lines the hook runs as
+  written (a sign-in code tool for a named test account), and `agents.testbench.wipeSerials`,
+  the test phones whose app may be uninstalled before a fresh install. The hook also allows
+  `adb -s <serial>` reading and setting Do Not Disturb, put back at the end of the run, and
+  nothing else of adb. Frames need `ffmpeg` on PATH.
+
 - **A testbench agent records a flow on a device as evidence for the owner's preview
   check** (#152). When an agent built the change, the effort's owner approves a *flow* (the
   tickets that together complete it) without building it locally. The testbench records it

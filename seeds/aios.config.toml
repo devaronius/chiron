@@ -65,6 +65,12 @@ buildCommands = []
 # "agent-device screenshot", …]. The head by name or absolute path, without spaces.
 # A one-word entry grants every verb the CLI has.
 deviceCli = []
+# The project's setup scripts, each a whole command line after `python3`, run exactly as
+# written: ["aiOS/tools/backend/access_code.py --driver tb_a --json"].
+setupScripts = []
+# The adb serials of test phones whose app the testbench may uninstall (it wipes the app's
+# data). On any other phone holding the app, the run stops and reports.
+wipeSerials = []
 
 [agents.researcher]
 scripts = []

@@ -598,6 +598,8 @@ class TestEvidenceClient(ScopeCase):
         for command in (f'python3 {CLIENT} check --package {PACKAGE}',
                         f'python3 {CLIENT} attach --package {PACKAGE}',
                         f'python3 {CLIENT} attach --package={PACKAGE}',
+                        f'python3 {CLIENT} collect --package {PACKAGE}',
+                        f'python3 {CLIENT} frames --package {PACKAGE}',
                         f'python {CLIENT} check --package {PACKAGE}',
                         f'python3 {REPO_ROOT}/{CLIENT} check --package {PACKAGE}',
                         f'python3 {CLIENT} -h', f'python3 {CLIENT} --help',
@@ -664,6 +666,92 @@ class TestEvidenceClient(ScopeCase):
         with mock.patch.object(scope, 'SCRIPTS', ()):
             self.assertIn('no evidence client', self.assertRefused(
                 f'python3 {CLIENT} attach --package {PACKAGE}'))
+
+
+class TestSetupScripts(ScopeCase):
+    """A project's setup, such as creating a sign-in code for a test account, runs exactly
+    as `agents.testbench.setupScripts` writes it (chiron#154)."""
+    TOOL = 'aiOS/tools/backend/access_code.py'
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(scope, 'SETUP_SCRIPTS', (f'{self.TOOL} --driver tb_a --json',
+                                                           f'{self.TOOL} --driver tb_b --json'))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_listed_line_runs_as_written(self):
+        for command in (f'python3 {self.TOOL} --driver tb_a --json',
+                        f'python3 {self.TOOL} --driver tb_b --json',
+                        f'python3 {REPO_ROOT}/{self.TOOL} --driver tb_a --json',
+                        f'timeout 60 python3 {self.TOOL} --driver tb_a --json'):
+            with self.subTest(command=command):
+                self.assertAllowed(command)
+
+    def test_any_other_word_value_or_copy_is_refused(self):
+        for command in (f'python3 {self.TOOL} --json --driver tb_a',
+                        f'python3 {self.TOOL} --driver tb_c --json',
+                        f'python3 {self.TOOL} --driver tb_a --json --env production',
+                        f'python3 {self.TOOL} --setup driver --username tb_a',
+                        f'python3 {self.TOOL}',
+                        f'python3 {PAD}/{self.TOOL} --driver tb_a --json',
+                        f'python3 -I {self.TOOL} --driver tb_a --json'):
+            with self.subTest(command=command):
+                self.assertIn('setup scripts exactly as listed', self.assertRefused(command))
+
+    def test_with_none_listed_the_tool_is_refused(self):
+        with mock.patch.object(scope, 'SETUP_SCRIPTS', ()):
+            self.assertIn('none listed', self.assertRefused(
+                f'python3 {self.TOOL} --driver tb_a --json'))
+
+
+class TestAdb(ScopeCase):
+    """adb in three fixed forms: Do Not Disturb read and set on any phone, and an uninstall
+    only on a phone listed as a test device (chiron#154)."""
+    SERIAL = '58021FDCQ003LS'
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.object(scope, 'WIPE_SERIALS', (self.SERIAL,))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_do_not_disturb_is_read_and_set_on_any_phone(self):
+        for serial in (self.SERIAL, 'emulator-5554', 'OTHERPHONE1'):
+            for command in (f'adb -s {serial} shell settings get global zen_mode',
+                            f'adb -s {serial} shell cmd notification set_dnd priority',
+                            f'adb -s {serial} shell cmd notification set_dnd off',
+                            f'adb -s {serial} shell cmd notification set_dnd alarms',
+                            f'timeout 30 adb -s {serial} shell settings get global zen_mode'):
+                with self.subTest(command=command):
+                    self.assertAllowed(command)
+
+    def test_an_uninstall_runs_only_on_a_listed_phone(self):
+        self.assertAllowed(f'adb -s {self.SERIAL} uninstall com.example.app.dev')
+        self.assertIn('wipeSerials', self.assertRefused(
+            'adb -s OTHERPHONE1 uninstall com.example.app.dev'))
+        with mock.patch.object(scope, 'WIPE_SERIALS', ()):
+            self.assertIn('wipeSerials', self.assertRefused(
+                f'adb -s {self.SERIAL} uninstall com.example.app.dev'))
+
+    def test_every_other_adb_command_is_refused(self):
+        for command in ('adb devices', 'adb uninstall com.example.app',
+                        f'adb -s {self.SERIAL} uninstall -k com.example.app',
+                        f'adb -s {self.SERIAL} uninstall com.example.app extra',
+                        f'adb -s {self.SERIAL} uninstall example',
+                        f'adb -s {self.SERIAL} shell settings put global zen_mode 1',
+                        f'adb -s {self.SERIAL} shell cmd notification set_dnd',
+                        f'adb -s {self.SERIAL} shell cmd notification set_dnd maybe',
+                        f'adb -s {self.SERIAL} shell rm -rf /sdcard',
+                        f'adb -s {self.SERIAL} shell',
+                        f'adb -s {self.SERIAL} install x.apk',
+                        f'adb -s {self.SERIAL} pull /sdcard/x {PAD}/x',
+                        f'adb -H evil.example -s {self.SERIAL} shell settings get global zen_mode',
+                        f'adb -s -H shell settings get global zen_mode',
+                        f'adb -s {self.SERIAL} -H evil shell settings get global zen_mode',
+                        'adb connect 10.0.0.2:5555'):
+            with self.subTest(command=command):
+                self.assertIn('fixed forms', self.assertRefused(command))
 
 
 class TestNoTrackerButTheClient(ScopeCase):
@@ -843,7 +931,9 @@ class TestTheConfigIsRead(InstalledHook):
     CONFIG = ('[agents.testbench]\ntracker = "github"\n'
               'scripts = ["aiOS/tools/testbench/evidence.py"]\n'
               'buildCommands = ["flutter"]\n'
-              'deviceCli = ["agent-device", "/opt/tools/agent-device"]\n')
+              'deviceCli = ["agent-device", "/opt/tools/agent-device"]\n'
+              'wipeSerials = ["TESTPHONE1"]\n'
+              'setupScripts = ["aiOS/tools/backend/access_code.py --driver tb --json"]\n')
 
     def test_each_key_grants_what_it_names_and_nothing_more(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -855,8 +945,14 @@ class TestTheConfigIsRead(InstalledHook):
                     done = self.run_hook(command, self.CONFIG)
                     self.assertEqual(done.returncode, 0, done.stderr)
         # `flutter` is granted, but only in a scratchpad worktree, never at the repo root.
+        for command in ('adb -s TESTPHONE1 uninstall com.example.app',
+                        'python3 aiOS/tools/backend/access_code.py --driver tb --json'):
+            with self.subTest(command=command):
+                done = self.run_hook(command, self.CONFIG)
+                self.assertEqual(done.returncode, 0, done.stderr)
         for command in ('npm install', 'adb devices', 'agent-device screenshot /etc/x.png',
-                        'flutter --version'):
+                        'flutter --version', 'adb -s OTHER1 uninstall com.example.app',
+                        'python3 aiOS/tools/backend/access_code.py --driver x --json'):
             with self.subTest(command=command):
                 self.assertEqual(self.run_hook(command, self.CONFIG).returncode, 2)
 
