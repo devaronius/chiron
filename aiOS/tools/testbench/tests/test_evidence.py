@@ -522,6 +522,15 @@ class GivenWhatTheDryRunLeft(PackageCase):
             '99-AC1.png: left where it is, screenshots/99-AC1.png already exists'])
         self.assertTrue((self.pkg / 'screenshots' / '99-AC1.png').is_symlink())
 
+    def test_when_a_layout_folder_is_a_file_then_no_stray_is_promised_to_collect(self):
+        (self.pkg / '13-AC1.png').write_bytes(b'x')
+        (self.pkg / 'logs').write_text('not a folder')
+        stray = [line for line in self.found() if line.startswith('13-AC1.png')]
+        self.assertEqual(len(stray), 1)
+        self.assertIn('start a fresh package', stray[0])
+        with self.assertRaises(evidence.EvidenceError):
+            evidence.collect(self.pkg)
+
     def test_when_a_layout_folder_is_a_link_then_no_stray_is_promised_to_collect(self):
         (self.pkg / '13-AC1.png').write_bytes(b'x')
         outside = self.pkg.parent / 'outside-logs'
