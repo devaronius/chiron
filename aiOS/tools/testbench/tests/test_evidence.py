@@ -494,6 +494,18 @@ class GivenWhatTheDryRunLeft(PackageCase):
         evidence.collect(new)
         self.assertEqual(sorted(p.name for p in new.iterdir()), ['logs', 'screenshots', 'video'])
 
+    def test_when_a_root_entry_is_a_symlink_then_it_is_named(self):
+        outside = self.pkg.parent / 'outside'
+        (outside / 'logs').mkdir(parents=True)
+        (outside / 'logs' / '11-AC1.txt').write_text('x')
+        (outside / 'report.md').write_text('x')
+        (self.pkg / 'report.md').unlink()
+        (self.pkg / 'report.md').symlink_to(outside / 'report.md')
+        (self.pkg / 'logs').symlink_to(outside / 'logs')
+        self.assertEqual(self.found(), [
+            "logs is a symlink, which the upload leaves out; put the real folder there",
+            "report.md is a symlink, which the upload leaves out; put the real file there"])
+
     def test_when_a_working_note_or_another_folder_is_at_the_root_then_it_is_named(self):
         (self.pkg / 'notes.md').write_text('x')
         (self.pkg / 'frames').mkdir()
@@ -580,6 +592,7 @@ class GivenWhatTheDryRunLeft(PackageCase):
         (self.pkg / 'report.md').write_text(
             'The request went out without a Bearer authorization header.\n'
             'Bearer authentication/authorization is required, the server said.\n'
+            'The server wants Bearer v2 tokens, not OAuth1.\n'
             'A refresh token was not sent.\n')
         self.assertEqual(self.found(), [])
 

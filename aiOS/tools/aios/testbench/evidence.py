@@ -93,7 +93,7 @@ SECRETS = (
     # A value, not a word: sixteen characters or more, a digit among them, so prose that
     # names "a Bearer authorization header" passes (QA on chiron PR 155).
     ('a bearer token', re.compile(
-        r'(?i)(?<![A-Za-z])bearer(?::?\s+|%(?:25)*20|\+)(?!<redacted>)(?=[A-Za-z0-9._~+/=-]*\d)'
+        r'(?i)(?<![A-Za-z])bearer(?::?\s+|%(?:25)*20|\+)(?=[A-Za-z0-9._~+/=-]*\d)'
         r'[A-Za-z0-9._~+/=-]{16,}')),
     # Not `\b`: a percent escape at any depth (`%22eyJ…`, `%25253DeyJ…`) or a JSON escape
     # (`\neyJ…`, Gson's `\u003deyJ…`, `\x3deyJ…`) ends in a letter or digit, so neither
@@ -107,7 +107,7 @@ SECRETS = (
     ('a refresh token', re.compile(
         r'(?i)refresh[-_]?token(?:\\*["\']|(?:%(?:25)*5C)*%(?:25)*22)?\s*'
         r'(?::|=|%(?:25)*3D|%(?:25)*3A)\s*(?:\\*["\']|%(?:25)*22)?'
-        r'(?!<redacted>)[A-Za-z0-9._~+/=%-]{8,}')),
+        r'[A-Za-z0-9._~+/=%-]{8,}')),
 )
 #: A frame sheet's grid: one frame a second, so a sheet covers this many seconds.
 SHEET_COLUMNS, SHEET_ROWS = 4, 3
@@ -248,6 +248,10 @@ def _strays(package: pathlib.Path) -> list[str]:
         if entry.is_dir() and not entry.is_symlink() and entry.name in ROOT_DIRS:
             continue
         if entry.is_file() and not entry.is_symlink() and entry.name in ROOT_FILES:
+            continue
+        if entry.is_symlink():
+            out.append(f'{entry.name} is a symlink, which the upload leaves out; put the '
+                       f'real {"folder" if entry.is_dir() else "file"} there')
             continue
         hint = ('`collect` moves it into video/' if entry.is_file() and (
             entry.suffix.lower() == '.mp4' or entry.name.endswith('.gesture-telemetry.json'))

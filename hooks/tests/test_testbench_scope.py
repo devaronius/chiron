@@ -776,21 +776,27 @@ class TestAdb(ScopeCase):
 
     def test_listing_adb_in_the_config_grants_nothing_more(self):
         # QA on chiron PR 155: a listed adb allowed `uninstall -k` and `pm clear` anywhere.
-        with mock.patch.object(scope, 'DEVICE_HEADS', {'adb', DEVICE}), \
-                mock.patch.object(scope, 'DEVICE_PREFIXES', [('adb',), (DEVICE,)]), \
+        # `/usr/bin/adb` listed too, so its refusal is the adb check's, not the allowlist's.
+        with mock.patch.object(scope, 'DEVICE_HEADS', {'adb', '/usr/bin/adb', DEVICE}), \
+                mock.patch.object(scope, 'DEVICE_PREFIXES',
+                                  [('adb',), ('/usr/bin/adb',), (DEVICE,)]), \
                 mock.patch.object(scope, 'BUILD_HEADS', {'adb', 'flutter'}), \
                 mock.patch.object(scope, 'BUILD_PREFIXES', [('adb',), ('flutter',)]):
             for command in (f'adb -s OTHER1 uninstall -k com.example.app.dev',
                             f'adb -s OTHER1 shell pm uninstall com.example.app.dev',
                             f'adb -s OTHER1 shell pm clear com.example.app.dev',
                             f'cd {PAD} && adb -s OTHER1 uninstall com.example.app.dev',
-                            '/usr/bin/adb -s OTHER1 shell pm clear x.y'):
+                            '/usr/bin/adb -s OTHER1 shell pm clear x.y',
+                            '/usr/bin/adb -s OTHER1 uninstall -k com.example.app.dev'):
                 with self.subTest(command=command):
                     self.assertRefused(command)
             self.assertAllowed(f'adb -s {self.SERIAL} shell settings get global zen_mode')
 
     def test_every_other_adb_command_is_refused(self):
         for command in ('adb devices', 'adb uninstall com.example.app',
+                        'adb -H evil.example shell settings get global zen_mode',
+                        'adb -P 5038 shell cmd notification set_dnd off',
+                        f'adb -t 3 -s {self.SERIAL} shell cmd notification set_dnd none',
                         f'adb -s {self.SERIAL} uninstall -k com.example.app',
                         f'adb -s {self.SERIAL} uninstall com.example.app extra',
                         f'adb -s {self.SERIAL} uninstall example',
