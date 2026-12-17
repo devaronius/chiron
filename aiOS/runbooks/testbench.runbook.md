@@ -27,7 +27,7 @@ Every rule below protects one thing: that the owner can trust the package enough
 - **A connected phone first, else a simulator.** When the device CLI lists a physical device on this machine, record on it: its rendering, timings and system dialogs are the real ones. Otherwise an iOS Simulator or Android Emulator. On a phone, open only the app under test and the system screens it raises: the phone may be someone's own, and every screenshot and the video go to the tracker. Never a production build, account or backend.
 - **Say what you could not show.** A criterion without a screenshot, a step you could not reach, timings you could not take: each is a stated gap. An omission reads as a pass.
 
-## What it may not do
+## Non-negotiables
 
 | It never | Because |
 |---|---|
