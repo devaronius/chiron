@@ -728,7 +728,11 @@ class TestSetupScripts(ScopeCase):
         with tempfile.TemporaryDirectory() as tmp:
             link = pathlib.Path(tmp).resolve() / 'setup.py'
             link.symlink_to(REPO_ROOT / 'aiOS/tools/inspector/pr.py')
-            for line in ('aiOS/tools/inspector/PR.py sync --pr 1', f'{link} sync --pr 1'):
+            # And by the name typed, whatever a link so named points at.
+            named = pathlib.Path(tmp).resolve() / 'pr.py'
+            named.symlink_to(link.parent / 'elsewhere.py')
+            for line in ('aiOS/tools/inspector/PR.py sync --pr 1', f'{link} sync --pr 1',
+                         f'{named} sync --pr 1'):
                 with self.subTest(line=line), \
                         mock.patch.object(scope, 'SETUP_SCRIPTS', (line,)):
                     self.assertIn('Inspector', self.assertRefused(f'python3 {line}'))
@@ -757,6 +761,8 @@ class TestAdb(ScopeCase):
                             f'adb -s {serial} shell cmd notification set_dnd priority',
                             f'adb -s {serial} shell cmd notification set_dnd off',
                             f'adb -s {serial} shell cmd notification set_dnd alarms',
+                            f'adb -s {serial} shell cmd notification set_dnd none',
+                            f'adb -s {serial} shell cmd notification set_dnd on',
                             f'timeout 30 adb -s {serial} shell settings get global zen_mode'):
                 with self.subTest(command=command):
                     self.assertAllowed(command)
@@ -793,7 +799,8 @@ class TestAdb(ScopeCase):
             self.assertAllowed(f'adb -s {self.SERIAL} shell settings get global zen_mode')
 
     def test_every_other_adb_command_is_refused(self):
-        for command in ('adb devices', 'adb uninstall com.example.app',
+        for command in ('adb devices', 'adb uninstall com.example.app', 'adb -s',
+                        f'adb -s {self.SERIAL}',
                         'adb -H evil.example shell settings get global zen_mode',
                         'adb -P 5038 shell cmd notification set_dnd off',
                         f'adb -t 3 -s {self.SERIAL} shell cmd notification set_dnd none',
@@ -1001,6 +1008,13 @@ class TestTheConfigIsRead(InstalledHook):
               'setupScripts = ["aiOS/tools/backend/access_code.py --driver tb --json"]\n')
 
     SETUP = ('aiOS/tools/backend/access_code.py',)
+
+    def test_a_blank_setup_entry_is_skipped(self):
+        config = '[agents.testbench]\ntracker = "github"\nsetupScripts = ["", "  "]\n'
+        done = self.run_hook('python3 tool.py', config)
+        self.assertEqual(done.returncode, 2, done.stderr)
+        self.assertIn('setup scripts exactly as listed', done.stderr)
+        self.assertNotIn('Traceback', done.stderr)
 
     def test_each_key_grants_what_it_names_and_nothing_more(self):
         with tempfile.TemporaryDirectory() as tmp:
