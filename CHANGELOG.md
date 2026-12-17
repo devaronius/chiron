@@ -38,7 +38,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `aiOS/runbooks/local/testbench.md`, without which it stops. Two things differ from the
   issue: **frame timings come from a profile build on a phone**, or from a debug build on a
   simulator, labelled there as not real performance in the package and each comment,
-  because profile mode does not run on a simulator; and on **GitHub**, which cannot attach a file to an issue, the package is the
+  because profile mode does not run on an iOS Simulator and an Android Emulator's
+  numbers are the host's; and on **GitHub**, which cannot attach a file to an issue, the package is the
   asset of a draft release tagged `testbench/<flow>-<sha7>`. A vault upgrading gets the new
   `[agents.testbench]` table listed as missing config keys, and the hook listed under
   `HOOKS` until `.claude/settings.json` wires it (README, *Wiring the hooks*).
