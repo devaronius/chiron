@@ -96,10 +96,11 @@ SECRETS = (
         r'(?i)(?<![A-Za-z])bearer(?::?\s+|%(?:25)*20|\+)(?!<redacted>)(?=[A-Za-z0-9._~+/=-]*\d)'
         r'[A-Za-z0-9._~+/=-]{16,}')),
     # Not `\b`: a percent escape at any depth (`%22eyJ…`, `%25253DeyJ…`) or a JSON escape
-    # (`\neyJ…`) ends in a letter or digit, so neither leaves a word boundary. The prefix
-    # is matched, not looked behind, since a lookbehind cannot take any depth.
+    # (`\neyJ…`, Gson's `\u003deyJ…`, `\x3deyJ…`) ends in a letter or digit, so neither
+    # leaves a word boundary. The prefix is matched, not looked behind, since a lookbehind
+    # cannot take any depth.
     ('a JWT', re.compile(
-        r'(?:^|[^A-Za-z_]|%(?:25)*[0-9A-Fa-f]{2}|\\[bfnrt])'
+        r'(?:^|[^A-Za-z_]|%(?:25)*[0-9A-Fa-f]{2}|\\[bfnrt]|\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2})'
         r'eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+')),
     # As a JSON key (escaped once or more inside a log line, or URL-encoded), a header
     # (`X-Refresh-Token:`) or a form or query value (`refresh_token=`, `%3D`).

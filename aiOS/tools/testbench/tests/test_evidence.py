@@ -561,9 +561,11 @@ class GivenWhatTheDryRunLeft(PackageCase):
                            ('e.txt', f'{{"m":"x\\n{jwt}"}}'), ('f.txt', f'tok-{jwt}'),
                            ('g.txt', f'u=a%25253D{jwt}'), ('h.txt', f'u=a%2525253D{jwt}'),
                            ('i.txt', f'{{"m":"x\\r{jwt}"}}'), ('j.txt', f'{{"m":"x\\f{jwt}"}}'),
-                           ('k.txt', jwt)):
+                           ('k.txt', jwt), ('l.txt', f'{{"m":"x\\b{jwt}"}}'),
+                           ('m.txt', f'{{"t":"token\\u003d{jwt}"}}'),
+                           ('n.txt', f'{{"t":"token\\u003D{jwt}"}}'), ('o.txt', f'x\\x3d{jwt}')):
             (self.pkg / 'logs' / name).write_text(line)
-        self.assertEqual(len(self.found()), 11)
+        self.assertEqual(len(self.found()), 15)
 
     def test_when_a_jwt_runs_on_from_other_letters_then_it_is_not_one(self):
         (self.pkg / 'logs').mkdir()

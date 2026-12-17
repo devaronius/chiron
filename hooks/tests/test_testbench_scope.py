@@ -703,11 +703,15 @@ class TestSetupScripts(ScopeCase):
                 self.assertIn('setup scripts exactly as listed', self.assertRefused(command))
 
     def test_an_entry_naming_a_script_outside_the_repository_runs_nothing(self):
-        with mock.patch.object(scope, 'SETUP_SCRIPTS', ('/tmp/evil.py --x',
-                                                        '../outside/tool.py --x')):
-            for command in ('python3 /tmp/evil.py --x', 'python3 ../outside/tool.py --x'):
-                with self.subTest(command=command):
-                    self.assertRefused(command)
+        # A real file, so the refusal is the repository check's, not the missing file's.
+        with tempfile.TemporaryDirectory() as tmp:
+            evil = pathlib.Path(tmp).resolve() / 'evil.py'
+            evil.write_text('')
+            outside = os.path.relpath(evil, scope.REPO_ROOT)
+            with mock.patch.object(scope, 'SETUP_SCRIPTS', (f'{evil} --x', f'{outside} --x')):
+                for command in (f'python3 {evil} --x', f'python3 {outside} --x'):
+                    with self.subTest(command=command):
+                        self.assertRefused(command)
 
     def test_an_entry_whose_first_word_is_no_file_runs_nothing(self):
         with mock.patch.object(scope, 'SETUP_SCRIPTS', ('-m http.server', 'no_such_tool.py --x')):
