@@ -330,8 +330,7 @@ commands (profile for a phone, debug for a simulator), its app id, how a test ac
 for opening the app, recording, screenshots and frame timings, and optionally its known
 flows. The runbook's *What `local/testbench.md` holds* lists the sections. It records on a connected phone when
 one is listed, else on a simulator. Timings from a phone come from a profile build; on a
-simulator, where profile mode does not run, the package says they come from a debug build
-and are not the app's real performance.
+simulator or emulator the package says they are not the app's real performance.
 
 And the vault tools':
 

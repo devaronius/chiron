@@ -167,17 +167,18 @@ def _inside(package: pathlib.Path, path: str) -> bool:
 
 
 def timings_line(manifest: dict) -> str:
-    """How the comment states the timings. Profile mode runs on a phone only, so profile
-    timings from one are that phone's real performance; any other build, or a simulator,
-    gets the line that says they are not: read bare, a number passes for it."""
+    """How the comment states the timings. Profile timings from a phone are that phone's
+    real performance; any other build, or a device named a simulator or emulator, gets the
+    line that says they are not: read bare, a number passes for it. The client takes the
+    `device` label as written."""
     timings = manifest.get('timings')
     if not timings:
         return 'Frame timings: none taken.'
     device = timings['device'].lower()
     if timings['build'].lower() == 'profile' and not any(
             word in device for word in ('simulator', 'emulator')):
-        return f'Frame timings: profile build on a {timings["device"]}, for that device.'
-    return (f'Frame timings: {timings["build"]} build on a {timings["device"]}. Not the '
+        return f'Frame timings: profile build, on {timings["device"]}, for that device.'
+    return (f'Frame timings: {timings["build"]} build, on {timings["device"]}. Not the '
             f'app\'s real performance: that is measured on a device in profile mode.')
 
 

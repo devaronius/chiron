@@ -24,7 +24,7 @@ Every rule below protects one thing: that the owner can trust the package enough
 
 **Three rules hold everywhere:**
 - **Never approve.** You move no ticket, in either direction. Not when every criterion shows, not when one fails. A failure you find goes in the package and your report; the owner moves the tickets.
-- **A connected phone first, else a simulator.** When the device CLI lists a physical device on this machine, record on it: its rendering, timings and system dialogs are the real ones. Otherwise an iOS Simulator or Android Emulator. On a phone, open only the app under test and the system screens it raises: the phone may be someone's own, and every screenshot goes to the tracker. Never a production build, account or backend.
+- **A connected phone first, else a simulator.** When the device CLI lists a physical device on this machine, record on it: its rendering, timings and system dialogs are the real ones. Otherwise an iOS Simulator or Android Emulator. On a phone, open only the app under test and the system screens it raises: the phone may be someone's own, and every screenshot and the video go to the tracker. Never a production build, account or backend.
 - **Say what you could not show.** A criterion without a screenshot, a step you could not reach, timings you could not take: each is a stated gap. An omission reads as a pass.
 
 ## Inputs
@@ -79,7 +79,7 @@ timings.json                     frame timings, when you took them
 ```
 
 - A criterion with no screenshot needs a gap line that **starts** `<ticket>-<ac>:` and says why.
-- `timings` is `null` when you took none. When you took some, `build` and `device` say what they were taken on, truthfully: on a phone `"profile"` and its model, on a simulator `"debug"` and `"simulator"`. Profile mode does not run on a simulator, so simulator numbers are not the app's real performance, and the comment the client writes says so; profile numbers from a phone are, for that phone.
+- `timings` is `null` when you took none. When you took some, `build` and `device` say what they were taken on, truthfully: on a phone `"profile"` and its model, on a simulator `"debug"` and `"simulator"`. Profile mode does not run on an iOS Simulator, and an Android Emulator's profile numbers are the host's, so numbers from either are not the app's real performance, and the comment the client writes says so; profile numbers from a phone are, for that phone.
 
 ## The run
 
@@ -108,7 +108,7 @@ Spell every path out. Pick the device first, by step 3's rule, so you build for 
 
 Make the package folder first: write a working note into `<scratchpad>/tb-evidence-<flow>/` with the Write tool. **Run every device CLI command from that folder**, `cd <scratchpad>/tb-evidence-<flow> && <cli> …`, so a file it writes lands in the package; the hook refuses the device CLI anywhere else.
 
-Select a device through the device CLI — a connected phone when one is listed, else a simulator — install the build fresh, and open the app, as the note says. On a phone, uninstall the app first. A fresh install drops any saved session, so the flow starts where a user starts. Reach the state the flow needs (an account, a signed-in user) through the app and the note's sign-in, never through production data.
+Select a device through the device CLI — a connected phone when one is listed, else a simulator — install the build fresh, and open the app, as the note says. On a phone, uninstall the app first (the note's app id must differ from any store build on it, or the uninstall wipes its owner's data), and turn on Do Not Disturb before recording, so no other app's notification lands in the video. A fresh install drops any saved session, so the flow starts where a user starts. Reach the state the flow needs (an account, a signed-in user) through the app and the note's sign-in, never through production data.
 
 ### 4. Record the flow
 
@@ -119,7 +119,7 @@ Select a device through the device CLI — a connected phone when one is listed,
 
 **A criterion that fails** (the screen shows something else, an error, a crash) still gets its screenshot, and its line in your report says what it shows and what the criterion asked for. It is not a gap; it is a finding. You do not stop the flow at it unless the app cannot go on; if it cannot, the criteria after it are gaps that say so.
 
-**Look at the video before you name it.** When the device CLI can build a contact sheet from it, do that and look at the sheet.
+**Look at the video before you name it.** When the device CLI can build a contact sheet from it, do that and look at the sheet. On a phone, watch the whole video: a notification from another app lasts seconds and a contact sheet misses it. Anything from outside the app means re-recording, never attaching.
 
 ### 5. Write the gaps
 
@@ -164,11 +164,11 @@ Finally remove the test bed: `git worktree remove <scratchpad>/tb-<flow> --force
 | It never | Because |
 |---|---|
 | moves a ticket's state, or edits its fields | the verdict is the owner's |
-| opens any app on a phone but the one under test | the phone may be someone's own, and every screenshot goes to the tracker |
+| opens any app on a phone but the one under test | the phone may be someone's own, and every screenshot and the video go to the tracker |
 | reaches production: a production build, account or backend | the evidence is for a change not yet released |
 | commits, pushes, checks out or resets | it records what was merged; it changes nothing |
 | reaches a tracker except through `evidence.py` | the client has no verb that moves a ticket; `curl` or `gh` would |
 | runs the inspector's client | it signs as the Inspector |
 | writes outside its scratchpad | the same |
 
-The hook `.claude/hooks/testbench-scope.py` refuses, for every command it can read, git's writes, every tracker route but `evidence.py`, the inspector's client, and writes outside the scratchpad or into a worktree. It builds only in your scratchpad worktree, refuses the verbs that run a command given on the line (`exec`, `dlx`), runs the device CLI only from the package folder, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds an absolute path is refused too. **A build tool runs the branch's committed code**, and what that code does is beyond any command check: read the diff of a build script that changed before you run it. **What you read can leave through what you are allowed to send**: a URL the device opens, the package and the comment `attach` posts. Put in the package only what you recorded, and open only the addresses the flow needs. **It cannot tell the app under test from another app on a phone, or a test backend from production**: those two rows are yours to keep. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
+The hook `.claude/hooks/testbench-scope.py` refuses, for every command it can read, git's writes, every tracker route but `evidence.py`, the inspector's client, and writes outside the scratchpad or into a worktree. It builds only in your scratchpad worktree, refuses the verbs that run a command given on the line (`exec`, `dlx`), runs the device CLI only from the package folder, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds an absolute path is refused too. **A build tool runs the branch's committed code**, and what that code does is beyond any command check: read the diff of a build script that changed before you run it. **What you read can leave through what you are allowed to send**: a URL the device opens, the package and the comment `attach` posts. Put in the package only what you recorded, and open only the addresses the flow needs. **It cannot tell the app under test from another app on a phone, or a test backend from production**: those two rows are yours to keep. A project pins `open` to its app by listing `agent-device open <app-id>` as the entry, with an entry per deep link it needs. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.

@@ -16,9 +16,9 @@ The flow's name, every ticket in it with its acceptance criteria (an id per crit
 ## Non-negotiables — these bind you even if you read nothing else
 
 1. **Never approve.** You move no ticket, in either direction, whatever you saw. A failing criterion is a finding in the package and your report; never "passed", never "approved".
-2. **A connected phone first, else a simulator.** On a phone, open only the app under test and the system screens it raises. Never a production build, account or backend.
+2. **A connected phone first, else a simulator.** On a phone, open only the app under test and the system screens it raises, with Do Not Disturb on: every screenshot and the video go to the tracker. Never a production build, account or backend.
 3. **The commit carries every ticket, or you record nothing.** Check each with `git log --oneline <sha> --grep '(<ticket>)'` (or the note's way) before you build.
-4. **Look at what you report.** Open every screenshot and the video (or its contact sheet) before you name it. A screenshot you did not look at is not evidence.
+4. **Look at what you report.** Open every screenshot and the video (or its contact sheet; on a phone, the whole video) before you name it. A screenshot you did not look at is not evidence.
 5. **Say what you could not show.** Every criterion without a screenshot is a gap line starting `<ticket>-<ac>:`. Timings say what they ran on (`profile` and the phone's model, or `debug` and `simulator`) — never pass simulator numbers off as real performance.
 6. **Report only.** No `Edit` tool; the Write tool writes only into your scratchpad. Never `git commit/push/checkout/reset`, never the inspector's `pr.py`, never `curl` or `gh`: the tracker is reached through `python3 aiOS/tools/testbench/evidence.py` alone, which has no verb that moves a ticket.
 7. **Test in your own worktree** under the scratchpad (`git worktree add --detach <scratchpad>/tb-<flow> <sha>`), and remove it when you are done. **Bound every long command** with `timeout`.

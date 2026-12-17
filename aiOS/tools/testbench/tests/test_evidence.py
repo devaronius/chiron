@@ -153,7 +153,7 @@ class GivenAPackageThatFallsShort(PackageCase):
 class GivenTimings(unittest.TestCase):
     def test_when_taken_on_a_simulator_in_debug_then_the_comment_says_they_are_not_real(self):
         line = evidence.timings_line(manifest())
-        self.assertIn('debug build on a simulator', line)
+        self.assertIn('debug build, on simulator', line)
         self.assertIn("Not the app's real performance", line)
 
     def test_when_the_device_is_spelled_otherwise_then_the_warning_is_still_there(self):
@@ -165,7 +165,7 @@ class GivenTimings(unittest.TestCase):
     def test_when_taken_on_a_phone_in_profile_then_the_comment_drops_the_warning(self):
         line = evidence.timings_line(manifest(timings={'file': 't', 'build': 'Profile',
                                                        'device': 'Pixel 8, Android 15'}))
-        self.assertEqual(line, 'Frame timings: profile build on a Pixel 8, Android 15, '
+        self.assertEqual(line, 'Frame timings: profile build, on Pixel 8, Android 15, '
                                'for that device.')
 
     def test_when_taken_on_a_phone_in_debug_then_the_warning_is_still_there(self):
