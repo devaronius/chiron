@@ -163,7 +163,7 @@ Write `manifest.json` and `report.md` (step 8) with the Write tool, then:
 python3 aiOS/tools/testbench/evidence.py check --package <scratchpad>/tb-evidence-<flow>
 ```
 
-It names every criterion with neither screenshot, excerpt nor gap, no video in `video/`, timings that do not say what they ran on, anything at the root outside the layout, and each file and line holding a token. Fix the package until it prints `ready to attach`. Never fix it by writing a gap for a screenshot you could have taken.
+It names every criterion with neither screenshot, excerpt nor gap, no video in `video/`, timings that do not say what they ran on, anything outside the layout (at the root, in a folder that is not its kind, a symlink), and each file and line holding a token. Fix the package until it prints `ready to attach`. Never fix it by writing a gap for a screenshot you could have taken.
 
 ### 7. Attach it
 

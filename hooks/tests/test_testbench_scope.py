@@ -711,6 +711,15 @@ class TestSetupScripts(ScopeCase):
         with mock.patch.object(scope, 'SETUP_SCRIPTS', (line,)):
             self.assertIn('Inspector', self.assertRefused(f'python3 {line}'))
 
+    def test_the_inspectors_client_is_known_by_any_case_and_through_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            link = pathlib.Path(tmp).resolve() / 'setup.py'
+            link.symlink_to(REPO_ROOT / 'aiOS/tools/inspector/pr.py')
+            for line in ('aiOS/tools/inspector/PR.py sync --pr 1', f'{link} sync --pr 1'):
+                with self.subTest(line=line), \
+                        mock.patch.object(scope, 'SETUP_SCRIPTS', (line,)):
+                    self.assertIn('Inspector', self.assertRefused(f'python3 {line}'))
+
     def test_with_none_listed_the_tool_is_refused(self):
         with mock.patch.object(scope, 'SETUP_SCRIPTS', ()):
             self.assertIn('none listed', self.assertRefused(

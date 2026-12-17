@@ -18,8 +18,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   screen cannot show is shown by an excerpt, `logs/<ticket>-<ac>.txt`. `evidence.py` gains
   `collect` (moves a recording a remote `record stop` left at the package's root into
   `video/`) and `frames` (sheets of one frame a second beside the package, all read), and
-  `check` now refuses a package without `video/*.mp4`, with anything at its root outside
-  the layout, or holding a bearer token, a JWT or a refresh token. Three keys, all empty by
+  `check` now refuses a package without `video/*.mp4`, with anything outside the layout
+  (at its root, in a folder holding another kind, a symlink the upload would skip), or holding a bearer token, a JWT or a refresh token. Three keys, all empty by
   default: `agents.testbench.setupScripts`, whole `python3` command lines of the repository's
   own scripts that the hook runs as written (a sign-in code tool for a named test account);
   `agents.testbench.wipeSerials`, the test phones whose app may be uninstalled before a fresh

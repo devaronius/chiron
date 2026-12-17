@@ -1202,7 +1202,11 @@ def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
     The words are what the shell will pass: `commands()` has already refused `$(…)`,
     globs and every shape it could not read as plain words."""
     named = ', '.join(SCRIPTS) or 'nothing (no evidence client is configured for this repo)'
-    if any(pathlib.PurePath(word.split('=', 1)[-1]).name == 'pr.py' for word in words[1:]):
+    # By the name typed and the file it lands on, in any case: `PR.py` is `pr.py` on a
+    # case-blind disk, and a link named otherwise can point at it (QA on chiron PR 155).
+    if any('pr.py' in (pathlib.PurePath(word.split('=', 1)[-1]).name.lower(),
+                       pathlib.Path(os.path.realpath(_land(word.split('=', 1)[-1], cwd))).name.lower())
+           for word in words[1:]):
         return ('`pr.py` is the inspector\'s pull-request client, and what it posts is signed '
                 'as the Inspector. The testbench never posts as the Inspector and never '
                 f'approves: attach the evidence package with {named}, and leave the verdict '

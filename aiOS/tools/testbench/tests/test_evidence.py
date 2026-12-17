@@ -470,6 +470,14 @@ class GivenWhatTheDryRunLeft(PackageCase):
                     'screenshots/x.md'):
             self.assertIn(f'{rel} is not what', found)
 
+    def test_when_a_screenshot_is_a_symlink_then_check_says_the_upload_leaves_it_out(self):
+        real = self.pkg.parent / 'real.png'
+        real.write_bytes(b'png')
+        (self.pkg / 'screenshots/12-AC1.png').unlink()
+        (self.pkg / 'screenshots/12-AC1.png').symlink_to(real)
+        self.assertEqual(self.found(), ['screenshots/12-AC1.png is a symlink, which the upload '
+                                        'leaves out: put the file itself there'])
+
     def test_when_nothing_is_at_the_root_then_collect_says_so(self):
         self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
 
@@ -518,6 +526,16 @@ class GivenWhatTheDryRunLeft(PackageCase):
                            ('h.txt', 'auth=Bearer+8f14e45fceea167a5b')):
             (self.pkg / 'logs' / name).write_text(line)
         self.assertEqual(len(self.found()), 8)
+
+    def test_when_a_header_is_url_encoded_then_its_token_is_found(self):
+        (self.pkg / 'logs').mkdir()
+        for name, line in (('a.txt', 'headers=Authorization%3A%20Bearer%208f14e45fceea167a5b2c'),
+                           ('b.txt', 'h=%7B%22Authorization%22%3A%22Bearer%208f14e45fceea167a5b2c'),
+                           ('c.txt', 'auth=%22Bearer+8f14e45fceea167a5b2c'),
+                           ('d.txt', 'x=%5C%22refresh_token%5C%22%3A%5C%228f14e45fceea167a'),
+                           ('e.txt', 'h=Bearer%25208f14e45fceea167a5b2c')):
+            (self.pkg / 'logs' / name).write_text(line)
+        self.assertEqual(len(self.found()), 5)
 
     def test_when_prose_names_a_bearer_header_then_it_passes(self):
         (self.pkg / 'report.md').write_text(

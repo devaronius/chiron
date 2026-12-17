@@ -22,7 +22,8 @@ remote `record stop` writes where its own request names, else into the folder it
 
 `check` names everything the package fails to show: a ticket's criterion with neither a
 screenshot, a log excerpt nor a stated gap, no `video/*.mp4`, timings without the build and
-device they were taken on, a file outside the package's layout, and a token: a bearer
+device they were taken on, anything outside the package's layout (at its root, a folder
+holding another kind than its own, a symlink), and a token: a bearer
 token, a JWT or a refresh token with a value (redact it as `<redacted>`). `attach` runs the
 same check, refuses on any problem, then zips the folder once and puts it on every ticket
 in the flow with one comment each.
@@ -91,13 +92,14 @@ SECRETS = (
     # A value, not a word: sixteen characters or more, a digit among them, so prose that
     # names "a Bearer authorization header" passes (QA on chiron PR 155).
     ('a bearer token', re.compile(
-        r'(?i)\bbearer(?::?\s+|%20|\+)(?!<redacted>)(?=[A-Za-z0-9._~+/=-]*\d)'
+        r'(?i)(?<![A-Za-z])bearer(?::?\s+|%20|%2520|\+)(?!<redacted>)(?=[A-Za-z0-9._~+/=-]*\d)'
         r'[A-Za-z0-9._~+/=-]{16,}')),
     ('a JWT', re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+')),
     # As a JSON key (escaped once or more inside a log line, or URL-encoded), a header
     # (`X-Refresh-Token:`) or a form or query value (`refresh_token=`, `%3D`).
     ('a refresh token', re.compile(
-        r'(?i)refresh[-_]?token(?:\\*["\']|%22)?\s*(?::|=|%3D|%3A)\s*(?:\\*["\']|%22)?'
+        r'(?i)refresh[-_]?token(?:\\*["\']|(?:%5C)*%22)?\s*(?::|=|%3D|%3A)\s*'
+        r'(?:\\*["\']|(?:%5C)*%22)?'
         r'(?!<redacted>)[A-Za-z0-9._~+/=%-]{8,}')),
 )
 #: A frame sheet's grid: one frame a second, so a sheet covers this many seconds.
@@ -246,8 +248,12 @@ def _strays(package: pathlib.Path) -> list[str]:
         for path in sorted((package / folder).rglob('*')):
             if path.is_dir() and not path.is_symlink():
                 continue
-            if path.is_symlink() or path.parent != package / folder \
-                    or not path.name.lower().endswith(kinds):
+            if path.is_symlink():
+                # `archive` skips a link, so the ticket would get a package without what
+                # `check` counted as shown (QA on chiron PR 155).
+                out.append(f'{path.relative_to(package).as_posix()} is a symlink, which the '
+                           f'upload leaves out: put the file itself there')
+            elif path.parent != package / folder or not path.name.lower().endswith(kinds):
                 out.append(f'{path.relative_to(package).as_posix()} is not what {folder}/ holds '
                            f'({", ".join(kinds)}, directly in it): move it out of the package')
     return out
