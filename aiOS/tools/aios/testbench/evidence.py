@@ -60,8 +60,9 @@ SHA = re.compile(r'[0-9a-f]{40}')
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 # A flow's name: one line of text. It goes into the comment verbatim, so nothing that could
 # make the comment pass for another agent's: no HTML comment (the inspector's `<!-- qa:… -->`
-# key), no code span (its signature), no second line (QA on chiron PR 153).
-FLOW = re.compile(r'(?!.*<!--)(?!.*-->)[^\x00-\x1f\x7f`]+')
+# key), no code span (its signature), no second line, Unicode breaks included (QA on chiron
+# PR 153). The timings' `build` and `device` go in too, and are held to the same.
+FLOW = re.compile(r'(?!.*<!--)(?!.*-->)[^\x00-\x1f\x7f-\x9f\u2028\u2029`]+')
 BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]*')
 
 
@@ -148,7 +149,8 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
             if not isinstance(timings.get('file'), str) or not _inside(package, timings['file']):
                 found.append('`timings.file` is not a file inside the package')
             for key in ('build', 'device'):
-                if not isinstance(timings.get(key), str) or not timings[key].strip():
+                if not isinstance(timings.get(key), str) or not FLOW.fullmatch(timings[key]) \
+                        or not timings[key].strip():
                     found.append(f'`timings.{key}` must say what the timings were taken on, '
                                  f'such as "debug" and "simulator"')
     if not (package / 'report.md').is_file():

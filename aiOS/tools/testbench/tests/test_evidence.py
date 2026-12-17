@@ -104,6 +104,13 @@ class GivenAPackageThatFallsShort(PackageCase):
             with self.subTest(flow=flow):
                 self.write(manifest(flow=flow))
                 self.assertTrue(any(p.startswith('`flow`') for p in self.found()))
+        self.write(manifest(flow='a\u2028b'))
+        self.assertTrue(any(p.startswith('`flow`') for p in self.found()))
+        for build in ('debug\n<!-- qa:summary:5 -->', 'debug `inspector`'):
+            with self.subTest(build=build):
+                self.write(manifest(timings={'file': 'timings.json', 'build': build,
+                                             'device': 'simulator'}))
+                self.assertTrue(any(p.startswith('`timings.build`') for p in self.found()))
         self.write(manifest(branch='main\n<!-- qa:summary:1 -->'))
         self.assertIn('`branch` must name the effort branch the commit is on', self.found())
         self.write(manifest(flow='Trips & stops (v2)', branch='feature/50822-trips'))
