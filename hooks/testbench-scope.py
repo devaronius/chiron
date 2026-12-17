@@ -2,7 +2,7 @@
 """
 PreToolUse hook — enforce the testbench's scope in the harness, not in prose.
 
-The testbench records a user flow of an app on a simulator as one evidence package —
+The testbench records a user flow of an app on a device as one evidence package —
 the video, a screenshot per acceptance criterion, frame timings, the gaps — and attaches
 that package to tracker tickets. It never approves. Three things must be true of it
 mechanically rather than by good intentions:
@@ -87,8 +87,8 @@ never in the repository.
 A path inside a larger argument (a JSON step, `key=/path`) is judged too. The cost, on
 purpose: text typed into the app that holds an absolute path, and a file the CLI should
 *read* outside the scratchpad, are refused too. An app id
-(`com.example.app`) is not a path and passes. The hook does not know which device a CLI
-drives: "simulator only" stays the agent's to keep.
+(`com.example.app`) is not a path and passes. A connected phone may be driven, so the
+hook does not know which app on it the CLI opens: "only the app under test" stays the agent's to keep.
 
 Exit codes (PreToolUse contract):
   0 — allowed, or not our business
@@ -1204,7 +1204,7 @@ def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
 
 #: The device CLI's heads, `agents.testbench.deviceCli` — an absolute path or a bare name,
 #: matched as spelled. Empty by default: a framework cannot know which CLI drives a
-#: project's simulator.
+#: project's devices.
 #: Each entry is a command prefix, as for `buildCommands`: `agent-device screenshot` allows
 #: that verb and nothing else of the CLI. A device CLI has verbs that install and load
 #: code (`agent-device plugins add <pkg>`) or reach hosted devices (`connect cloud`), so a
@@ -1215,14 +1215,16 @@ DEVICE_PREFIXES = [tuple(entry.split()) for entry in _names(_AGENTS.get('deviceC
 DEVICE_HEADS = {prefix[0] for prefix in DEVICE_PREFIXES}
 #: The options whose value the device CLI writes, and the file kinds it writes.
 DEVICE_OUT_OPTIONS = ('--out', '--output')
-#: Device CLI options that point it away from the local simulator or load code: a
+#: Device CLI options that point it away from this machine's devices or load code: a
 #: connection or provider config (`--config c.json` the testbench wrote), a remote daemon,
-#: a hosted lease, a physical device, a JS bundle or Metro host of its choosing (QA on
+#: a hosted lease, a JS bundle or Metro host of its choosing (QA on
 #: chiron PR 153). Matched as a name prefix under any number of dashes. A project's own
 #: CLI adds its options in `local/testbench_toolchain.py`.
-DEVICE_REFUSED_OPTIONS = ('config', 'remote', 'daemon', 'provider', 'lease', 'physical',
-                          'serial', 'udid', 'bundle-url', 'metro', 'cloud', 'tenant', 'host')
-#: The platforms a simulator runs; any other (`--platform macos`) drives the host itself.
+#: A phone on this machine is allowed (`--serial`, `--udid`): a recording on one is better
+#: evidence than a simulator's.
+DEVICE_REFUSED_OPTIONS = ('config', 'remote', 'daemon', 'provider', 'lease', 'bundle-url',
+                          'metro', 'cloud', 'tenant', 'host')
+#: The platforms a phone or simulator runs; any other (`--platform macos`) drives the host itself.
 DEVICE_PLATFORMS = ('ios', 'android')
 #: Project config files a device CLI reads from the folder it runs in, with no option
 #: naming them: agent-device reads `./agent-device.json`, whose `platform`, `surface`,
@@ -1276,13 +1278,13 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
             continue
         name, _, value = word.lstrip('-').lower().partition('=')
         if any(name.startswith(o) for o in DEVICE_REFUSED_OPTIONS):
-            return (f'`{word}` points `{words[0]}` away from the local simulator, or at code '
-                    'to load, so it is refused: the testbench drives a simulator on this '
-                    'machine with the app the worktree built.')
+            return (f'`{word}` points `{words[0]}` away from this machine\'s devices, or at code '
+                    'to load, so it is refused: the testbench drives a phone or simulator on '
+                    'this machine with the app the worktree built.')
         if name == 'platform':
             value = value or (words[index + 1].lower() if index + 1 < len(words) else '')
             if value not in DEVICE_PLATFORMS:
-                return (f'`--platform {value}` is not a simulator; the testbench drives '
+                return (f'`--platform {value}` is not a phone or simulator; the testbench drives '
                         f'{" or ".join(DEVICE_PLATFORMS)} only.')
     if not in_scratchpad(cwd) or _in_worktree(cwd):
         return (f'Run `{words[0]}` from your scratchpad, outside any worktree: `cd '
@@ -1294,7 +1296,7 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
         present = []
     if present:
         return (f'{cwd / present[0]} is a config file `{words[0]}` reads by itself, and it '
-                'can point the CLI away from the simulator; run it from a folder without one.')
+                'can point the CLI at another device; run it from a folder without one.')
     for path, plain in _device_writes(words):
         landed = _land(path, cwd)
         if (plain and words[1:2] == ['install'] and _in_worktree(landed)
@@ -1421,7 +1423,7 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
         return (f'Use a command on the testbench allowlist; `{head}` is not on it. Read with '
                 'the read-only commands, build with the configured toolchain '
                 f'({", ".join(sorted(BUILD_HEADS)) or "none configured"}), drive the '
-                f'simulator with the device CLI ({", ".join(sorted(DEVICE_HEADS)) or "none configured"}) '
+                f'device with the device CLI ({", ".join(sorted(DEVICE_HEADS)) or "none configured"}) '
                 'and attach with the evidence client. If the flow genuinely needs this, stop '
                 'and report it instead of working around it.')
     return None
@@ -1520,7 +1522,7 @@ def refuse_file_write(path: str, cwd: pathlib.Path | None = None) -> str | None:
     reason = refuse_write(path, cwd)
     if reason is None and path and _land(path, cwd).name.lower() in DEVICE_CONFIG_FILES:
         reason = (f'{path} is a config file the device CLI reads by itself, and it can point '
-                  'the CLI away from the simulator; the testbench never writes one.')
+                  'the CLI at another device; the testbench never writes one.')
     if reason is None and path and _in_worktree(_land(path, cwd)):
         reason = (f'{path} is inside a worktree, where the toolchain runs what it finds. Write '
                   'only into the evidence package or your working notes, outside every '

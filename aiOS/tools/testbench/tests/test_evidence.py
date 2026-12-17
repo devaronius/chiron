@@ -162,6 +162,17 @@ class GivenTimings(unittest.TestCase):
                                                        'device': 'iPhone 16 Simulator'}))
         self.assertIn("Not the app's real performance", line)
 
+    def test_when_taken_on_a_phone_in_profile_then_the_comment_drops_the_warning(self):
+        line = evidence.timings_line(manifest(timings={'file': 't', 'build': 'Profile',
+                                                       'device': 'Pixel 8, Android 15'}))
+        self.assertEqual(line, 'Frame timings: profile build on a Pixel 8, Android 15, '
+                               'for that device.')
+
+    def test_when_taken_on_a_phone_in_debug_then_the_warning_is_still_there(self):
+        line = evidence.timings_line(manifest(timings={'file': 't', 'build': 'debug',
+                                                       'device': 'Pixel 8'}))
+        self.assertIn("Not the app's real performance", line)
+
     def test_when_none_were_taken_then_the_comment_says_so(self):
         self.assertEqual(evidence.timings_line(manifest(timings=None)), 'Frame timings: none taken.')
 

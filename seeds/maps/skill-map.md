@@ -79,7 +79,7 @@ behaviour lives in a vendor-neutral runbook under `/aiOS/runbooks/`; the file in
 | Run the whole diagnose→fix loop; reconcile wiki drift; repair links/frontmatter; propose editorial cleanups | **librarian** | [librarian](/aiOS/runbooks/librarian.runbook.md) |
 | Answer one scoped question unattended and land it as one note, with a published change for a human to merge | **researcher** | [researcher](/aiOS/runbooks/researcher.runbook.md) |
 | QA a change — session code against the ask, or a pull request against its acceptance criteria | **inspector** | [inspector](/aiOS/runbooks/inspector.runbook.md) |
-| Record one flow on a simulator at a named commit as one evidence package and attach it to each ticket in the flow; never approves | **testbench** | [testbench](/aiOS/runbooks/testbench.runbook.md) |
+| Record one flow on a device (a phone first, else a simulator) at a named commit as one evidence package and attach it to each ticket in the flow; never approves | **testbench** | [testbench](/aiOS/runbooks/testbench.runbook.md) |
 
 **The testbench needs its project note before it can run at all**: `local/testbench.md`, beside
 its runbook, names the build, the app, the sign-in, the device CLI and the flows; without it the testbench

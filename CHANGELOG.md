@@ -11,7 +11,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Added
 
-- **A testbench agent records a flow on a simulator as evidence for the owner's preview
+- **A testbench agent records a flow on a device as evidence for the owner's preview
   check** (#152). When an agent built the change, the effort's owner approves a *flow* (the
   tickets that together complete it) without building it locally. The testbench records it
   at a named effort-branch commit that carries every ticket — a video end to end, a
@@ -32,12 +32,13 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   build runs what the branch holds; runs the device CLI only from the scratchpad and judges
   every argument of it that could be a path as a write; and takes as the package only a
   `tb-evidence-<flow>` folder directly in the scratchpad, holding no `.git`. A project
-  narrows it further in `.claude/hooks/local/testbench_toolchain.py`. It cannot tell a simulator from a
-  phone: "simulator only" stays the agent's to keep. A project's build, app, sign-in, device CLI and flows go in
+  narrows it further in `.claude/hooks/local/testbench_toolchain.py`. It records on a connected phone when
+  one is listed, else on a simulator; it cannot tell the app under test from another app on
+  a phone, so "only the app under test" stays the agent's to keep. A project's build, app, sign-in, device CLI and flows go in
   `aiOS/runbooks/local/testbench.md`, without which it stops. Two things differ from the
-  issue: **frame timings come from a debug build on the simulator**, labelled as not real
-  performance in the package and each comment, because profile mode does not run on a
-  simulator; and on **GitHub**, which cannot attach a file to an issue, the package is the
+  issue: **frame timings come from a profile build on a phone**, or from a debug build on a
+  simulator, labelled there as not real performance in the package and each comment,
+  because profile mode does not run on a simulator; and on **GitHub**, which cannot attach a file to an issue, the package is the
   asset of a draft release tagged `testbench/<flow>-<sha7>`. A vault upgrading gets the new
   `[agents.testbench]` table listed as missing config keys, and the hook listed under
   `HOOKS` until `.claude/settings.json` wires it (README, *Wiring the hooks*).

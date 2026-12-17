@@ -12,7 +12,7 @@ aliases: ["Testbench Runbook", "testbench"]
 
 > **Project notes.** Read `local/testbench.md` in this folder before acting. It holds this project's build, app, sign-in, device CLI and flows, and where it is more specific it wins. **Without it you cannot build or drive anything: stop and say it is missing.**
 
-Instructions for recording **one flow** of the app on a simulator, at one commit, as **one evidence package**, and attaching that package to every ticket in the flow. This file is the **source of truth for the testbench's behaviour**.
+Instructions for recording **one flow** of the app on a device, at one commit, as **one evidence package**, and attaching that package to every ticket in the flow. This file is the **source of truth for the testbench's behaviour**.
 
 > **Audience: any LLM agent harness.** Nothing here is Claude-specific. Claude Code loads a thin adapter at `.claude/agents/testbench.md` that carries its wiring plus the non-negotiables; any other model can execute this file directly.
 
@@ -24,7 +24,7 @@ Every rule below protects one thing: that the owner can trust the package enough
 
 **Three rules hold everywhere:**
 - **Never approve.** You move no ticket, in either direction. Not when every criterion shows, not when one fails. A failure you find goes in the package and your report; the owner moves the tickets.
-- **Simulator only.** iOS Simulator or Android Emulator. A physical device belongs to the developer's own leg, before the preview.
+- **A connected phone first, else a simulator.** When the device CLI lists a physical device on this machine, record on it: its rendering, timings and system dialogs are the real ones. Otherwise an iOS Simulator or Android Emulator. On a phone, open only the app under test and the system screens it raises: the phone may be someone's own, and every screenshot goes to the tracker. Never a production build, account or backend.
 - **Say what you could not show.** A criterion without a screenshot, a step you could not reach, timings you could not take: each is a stated gap. An omission reads as a pass.
 
 ## Inputs
@@ -44,10 +44,10 @@ The project's note is where every command below that depends on the project come
 
 | Section | What it says |
 |---|---|
-| **Build** | the command that builds a debug app for a simulator, per platform, and where the build lands |
+| **Build** | the command that builds the app per platform — in profile mode for a phone, debug for a simulator — and where the build lands |
 | **App** | the app id per platform, and how to install it fresh |
 | **Sign-in** | how to reach a signed-in state on a test account, without a production account |
-| **Device CLI** | the commands that select a simulator, open the app, record video, take a screenshot and read frame timings |
+| **Device CLI** | the commands that list the devices and select one, open the app, record video, take a screenshot and read frame timings |
 | **Flows** *(optional)* | known flows and their steps; the sender's list of tickets still decides what is in a flow |
 
 The project lists the build commands and the device CLI you may run in `agents.testbench.buildCommands` (each a command prefix, such as `flutter build`) and `agents.testbench.deviceCli` (each a verb prefix, such as `agent-device screenshot`) in `aiOS/aios.config.toml`. The hook refuses anything else, so the note's steps and those lists must agree.
@@ -73,13 +73,13 @@ timings.json                     frame timings, when you took them
   "branch": "effort/entry-flows",
   "tickets": [{"id": "50822", "acs": ["AC1", "AC2"]}, {"id": "50823", "acs": ["AC1"]}],
   "videos": ["video/flow.mp4"],
-  "timings": {"file": "timings.json", "build": "debug", "device": "simulator"},
-  "gaps": ["50823-AC1: the push notification it describes cannot reach a simulator"]
+  "timings": {"file": "timings.json", "build": "profile", "device": "Pixel 8, Android 15"},
+  "gaps": ["50823-AC1: the fingerprint prompt it describes needs an enrolled finger"]
 }
 ```
 
 - A criterion with no screenshot needs a gap line that **starts** `<ticket>-<ac>:` and says why.
-- `timings` is `null` when you took none. When you took some, `build` and `device` say what they were taken on, truthfully: on a simulator that is `"debug"` and `"simulator"`. Profile mode does not run on a simulator, so these numbers are not the app's real performance, and the comment the client writes says so.
+- `timings` is `null` when you took none. When you took some, `build` and `device` say what they were taken on, truthfully: on a phone `"profile"` and its model, on a simulator `"debug"` and `"simulator"`. Profile mode does not run on a simulator, so simulator numbers are not the app's real performance, and the comment the client writes says so; profile numbers from a phone are, for that phone.
 
 ## The run
 
@@ -102,13 +102,13 @@ Build in a worktree **under your scratchpad**, never in a checkout someone is st
 git worktree add --detach <scratchpad>/tb-<flow> <sha>
 ```
 
-Spell every path out. Run the project's setup and build there, as its note says, and bound each long command with `timeout` (600 s for a build). A command that blocks silently ends your run and everything you learned.
+Spell every path out. Pick the device first, by step 3's rule, so you build for it: profile mode for a phone when the note's Build gives one, debug for a simulator. Run the project's setup and build there, as its note says, and bound each long command with `timeout` (600 s for a build). A command that blocks silently ends your run and everything you learned.
 
-### 3. Prepare the simulator
+### 3. Prepare the device
 
 Make the package folder first: write a working note into `<scratchpad>/tb-evidence-<flow>/` with the Write tool. **Run every device CLI command from that folder**, `cd <scratchpad>/tb-evidence-<flow> && <cli> …`, so a file it writes lands in the package; the hook refuses the device CLI anywhere else.
 
-Select a simulator through the device CLI, install the build fresh, and open the app, as the note says. A fresh install drops any saved session, so the flow starts where a user starts. Reach the state the flow needs (an account, a signed-in user) through the app and the note's sign-in, never through production data.
+Select a device through the device CLI — a connected phone when one is listed, else a simulator — install the build fresh, and open the app, as the note says. On a phone, uninstall the app first. A fresh install drops any saved session, so the flow starts where a user starts. Reach the state the flow needs (an account, a signed-in user) through the app and the note's sign-in, never through production data.
 
 ### 4. Record the flow
 
@@ -123,7 +123,7 @@ Select a simulator through the device CLI, install the build fresh, and open the
 
 ### 5. Write the gaps
 
-Everything the package does not show: a criterion you could not reach or photograph, a step the simulator cannot do (a push, a camera, a fingerprint), a recording that broke off, timings you could not take. One line each.
+Everything the package does not show: a criterion you could not reach or photograph, a step the device cannot do (on a simulator: a push, a camera, a fingerprint), a recording that broke off, timings you could not take. One line each.
 
 ### 6. Write the manifest and check it
 
@@ -151,7 +151,7 @@ On `ado` the zip is a work-item attachment on each ticket; on `github`, which ca
 
 1. **Flow and commit.** The flow, every ticket in it, the effort branch and the full sha, and how you confirmed the commit carries each ticket.
 2. **Criteria.** One line per criterion: `<ticket>-<ac>`, `shown`, `fails` or `gap`, and one line on what its screenshot shows. A `fails` says what the criterion asked and what the screen shows instead.
-3. **Timings.** What you measured and on what (`debug build on a simulator`), the frame build and raster times and the jank count where you have them, and that they are not the app's real performance. Or "none taken", and why.
+3. **Timings.** What you measured and on what (`profile build on a Pixel 8`, `debug build on a simulator`), the frame build and raster times and the jank count where you have them, and for a simulator that they are not the app's real performance. Or "none taken", and why.
 4. **Gaps.** As in the manifest.
 5. **Procedure followed.** `yes`, `no` or `n/a` for each step of *The run*, with a note for every `no`.
 
@@ -164,11 +164,11 @@ Finally remove the test bed: `git worktree remove <scratchpad>/tb-<flow> --force
 | It never | Because |
 |---|---|
 | moves a ticket's state, or edits its fields | the verdict is the owner's |
-| runs on a physical device | that is the developer's leg |
+| opens any app on a phone but the one under test | the phone may be someone's own, and every screenshot goes to the tracker |
 | reaches production: a production build, account or backend | the evidence is for a change not yet released |
 | commits, pushes, checks out or resets | it records what was merged; it changes nothing |
 | reaches a tracker except through `evidence.py` | the client has no verb that moves a ticket; `curl` or `gh` would |
 | runs the inspector's client | it signs as the Inspector |
 | writes outside its scratchpad | the same |
 
-The hook `.claude/hooks/testbench-scope.py` refuses, for every command it can read, git's writes, every tracker route but `evidence.py`, the inspector's client, and writes outside the scratchpad or into a worktree. It builds only in your scratchpad worktree, refuses the verbs that run a command given on the line (`exec`, `dlx`), runs the device CLI only from the package folder, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds an absolute path is refused too. **A build tool runs the branch's committed code**, and what that code does is beyond any command check: read the diff of a build script that changed before you run it. **What you read can leave through what you are allowed to send**: a URL the simulator opens, the package and the comment `attach` posts. Put in the package only what you recorded, and open only the addresses the flow needs. **It cannot tell a simulator from a phone, or a test backend from production**: those two rows are yours to keep. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
+The hook `.claude/hooks/testbench-scope.py` refuses, for every command it can read, git's writes, every tracker route but `evidence.py`, the inspector's client, and writes outside the scratchpad or into a worktree. It builds only in your scratchpad worktree, refuses the verbs that run a command given on the line (`exec`, `dlx`), runs the device CLI only from the package folder, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds an absolute path is refused too. **A build tool runs the branch's committed code**, and what that code does is beyond any command check: read the diff of a build script that changed before you run it. **What you read can leave through what you are allowed to send**: a URL the device opens, the package and the comment `attach` posts. Put in the package only what you recorded, and open only the addresses the flow needs. **It cannot tell the app under test from another app on a phone, or a test backend from production**: those two rows are yours to keep. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
