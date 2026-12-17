@@ -27,6 +27,20 @@ Every rule below protects one thing: that the owner can trust the package enough
 - **A connected phone first, else a simulator.** When the device CLI lists a physical device on this machine, record on it: its rendering, timings and system dialogs are the real ones. Otherwise an iOS Simulator or Android Emulator. On a phone, open only the app under test and the system screens it raises: the phone may be someone's own, and every screenshot and the video go to the tracker. Never a production build, account or backend.
 - **Say what you could not show.** A criterion without a screenshot, a step you could not reach, timings you could not take: each is a stated gap. An omission reads as a pass.
 
+## What it may not do
+
+| It never | Because |
+|---|---|
+| moves a ticket's state, or edits its fields | the verdict is the owner's |
+| opens any app on a phone but the one under test | the phone may be someone's own, and every screenshot and the video go to the tracker |
+| reaches production: a production build, account or backend | the evidence is for a change not yet released |
+| commits, pushes, checks out or resets | it records what was merged; it changes nothing |
+| reaches a tracker except through `evidence.py` | the client has no verb that moves a ticket; `curl` or `gh` would |
+| runs the inspector's client | it signs as the Inspector |
+| writes outside its scratchpad | the same |
+
+The hook `.claude/hooks/testbench-scope.py` refuses, for every command it can read, git's writes, every tracker route but `evidence.py`, the inspector's client, and writes outside the scratchpad or into a worktree. It builds only in your scratchpad worktree, refuses the verbs that run a command given on the line (`exec`, `dlx`), runs the device CLI only from the package folder, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds an absolute path is refused too. **A build tool runs the branch's committed code**, and what that code does is beyond any command check: read the diff of a build script that changed before you run it. **What you read can leave through what you are allowed to send**: a URL the device opens, the package and the comment `attach` posts. Put in the package only what you recorded, and open only the addresses the flow needs. **It cannot tell the app under test from another app on a phone, or a test backend from production**: those two rows are yours to keep. A project pins `open` to its app by listing `agent-device open <app-id>` as the entry, with an entry per deep link it needs. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
+
 ## Inputs
 
 | You are given | What it is |
@@ -158,17 +172,3 @@ On `ado` the zip is a work-item attachment on each ticket; on `github`, which ca
 Then the attach result, one line per ticket, in your closing message. **Never say the flow passes or is approved.** That is the owner's to say.
 
 Finally remove the test bed: `git worktree remove <scratchpad>/tb-<flow> --force`. Leave the package folder: the owner may want it.
-
-## What it may not do
-
-| It never | Because |
-|---|---|
-| moves a ticket's state, or edits its fields | the verdict is the owner's |
-| opens any app on a phone but the one under test | the phone may be someone's own, and every screenshot and the video go to the tracker |
-| reaches production: a production build, account or backend | the evidence is for a change not yet released |
-| commits, pushes, checks out or resets | it records what was merged; it changes nothing |
-| reaches a tracker except through `evidence.py` | the client has no verb that moves a ticket; `curl` or `gh` would |
-| runs the inspector's client | it signs as the Inspector |
-| writes outside its scratchpad | the same |
-
-The hook `.claude/hooks/testbench-scope.py` refuses, for every command it can read, git's writes, every tracker route but `evidence.py`, the inspector's client, and writes outside the scratchpad or into a worktree. It builds only in your scratchpad worktree, refuses the verbs that run a command given on the line (`exec`, `dlx`), runs the device CLI only from the package folder, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds an absolute path is refused too. **A build tool runs the branch's committed code**, and what that code does is beyond any command check: read the diff of a build script that changed before you run it. **What you read can leave through what you are allowed to send**: a URL the device opens, the package and the comment `attach` posts. Put in the package only what you recorded, and open only the addresses the flow needs. **It cannot tell the app under test from another app on a phone, or a test backend from production**: those two rows are yours to keep. A project pins `open` to its app by listing `agent-device open <app-id>` as the entry, with an entry per deep link it needs. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
