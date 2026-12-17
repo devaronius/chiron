@@ -9,6 +9,41 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Added
+
+- **A testbench agent records a flow on a device as evidence for the owner's preview
+  check** (#152). When an agent built the change, the effort's owner approves a *flow* (the
+  tickets that together complete it) without building it locally. The testbench records it
+  at a named effort-branch commit that carries every ticket — a video end to end, a
+  screenshot per acceptance criterion named by ticket and criterion, frame timings, and
+  every gap — as one package, checks it with `aiOS/tools/testbench/evidence.py check`, and
+  attaches it to each ticket with `evidence.py attach`: uploaded once, one comment per
+  ticket naming the flow, commit and link, skipped on a ticket that already carries it.
+  It never approves: no code path moves a ticket. `agents.testbench.buildCommands` holds
+  command prefixes (`flutter build`, `flutter pub get`) and `agents.testbench.deviceCli` verb
+  prefixes (`agent-device screenshot`), allowlists: a denylist of verbs never closed. Ships as `aiOS/runbooks/testbench.runbook.md`,
+  the `.claude/agents/testbench.md` adapter, and `.claude/hooks/testbench-scope.py`, which
+  allows the toolchain in `agents.testbench.buildCommands`, the device CLI in
+  `agents.testbench.deviceCli`, `evidence.py`, git reads and worktrees, and writes only into
+  the session scratchpad. It builds only in a worktree under the scratchpad, never in the
+  checkout in place; refuses a head that runs another program by name (`xcrun`, `env`,
+  `npx`, a shell) as a build command or device CLI whatever is listed, and the verbs that run
+  a command given on the line (`exec`, `x`, `dlx`); refuses writes into a worktree, so the
+  build runs what the branch holds; runs the device CLI only from the scratchpad and judges
+  every argument of it that could be a path as a write; and takes as the package only a
+  `tb-evidence-<flow>` folder directly in the scratchpad, holding no `.git`. A project
+  narrows it further in `.claude/hooks/local/testbench_toolchain.py`. It records on a connected phone when
+  one is listed, else on a simulator; it cannot tell the app under test from another app on
+  a phone, so "only the app under test" stays the agent's to keep. A project's build, app, sign-in, device CLI and flows go in
+  `aiOS/runbooks/local/testbench.md`, without which it stops. Two things differ from the
+  issue: **frame timings come from a profile build on a phone**, or from a debug build on a
+  simulator, labelled there as not real performance in the package and each comment,
+  because profile mode does not run on an iOS Simulator and an Android Emulator's
+  numbers are the host's; and on **GitHub**, which cannot attach a file to an issue, the package is the
+  asset of a draft release tagged `testbench/<flow>-<sha7>`. A vault upgrading gets the new
+  `[agents.testbench]` table listed as missing config keys, and the hook listed under
+  `HOOKS` until `.claude/settings.json` wires it (README, *Wiring the hooks*).
+
 ### Fixed
 
 - **The effort branch's empty start commit is advised before its first push** (#146).

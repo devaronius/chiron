@@ -167,7 +167,7 @@ for skill in wayfinder writing-for-agents c4-diagrams; do
 done
 [ -f "$T/.claude/skills/pdf-builder/md2pdf.py" ] && ok "pdf-builder installed with its script" \
                                                  || bad "pdf-builder installed with its script"
-for agent in librarian researcher inspector; do
+for agent in librarian researcher inspector testbench; do
   [ -f "$T/.claude/agents/$agent.md" ] && ok "$agent adapter installed" \
                                        || bad "$agent adapter installed"
   [ -f "$T/aiOS/runbooks/$agent.runbook.md" ] && ok "$agent runbook installed" \
@@ -177,6 +177,8 @@ done
                                               || bad "researcher scope hook installed"
 [ -f "$T/.claude/hooks/inspector-scope.py" ]  && ok "inspector scope hook installed" \
                                               || bad "inspector scope hook installed"
+[ -f "$T/.claude/hooks/testbench-scope.py" ]  && ok "testbench scope hook installed" \
+                                              || bad "testbench scope hook installed"
 [ -f "$T/aiOS/runbooks/inspector/severity-rules.toml" ] && ok "severity rules seeded" \
                                                         || bad "severity rules seeded"
 # The payload ships its own suites so a consumer can verify their copy after an upgrade.
@@ -1081,7 +1083,7 @@ head1 "21. hook wiring — HOOKS lists what settings.json leaves unwired, and th
 # the README and bootstrap-vault give must actually wire every hook it ships.
 T42=$(new_repo hookwiring)
 out=$(inst --target "$T42" --apply --project-name "Wire" --base-branch main 2>&1)
-check "a fresh install lists all three hooks as unwired" "$(sect "$out" HOOKS 'not wired')" "3"
+check "a fresh install lists all four hooks as unwired" "$(sect "$out" HOOKS 'not wired')" "4"
 wiring=$(python3 - "$CHIRON" <<'PY21'
 import json, pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
@@ -1101,8 +1103,8 @@ check "with the documented entry, nothing is listed" "$(grep -c '^HOOKS' <<<"$ou
 check "and --json reports no unwired hook" \
   "$(inst --target "$T42" --plan --json | python3 -c 'import json,sys;print(len(json.load(sys.stdin)["unwiredHooks"]))')" "0"
 tests=$(cd "$T42" && python3 -m unittest discover -s .claude/hooks/tests -v 2>&1)
-check "the installed wiring tests run, and pass, for both scope hooks" \
-  "$(grep -c 'test_the_matcher_covers_every_tool_the_hook_polices .* ok$' <<<"$tests")" "2"
+check "the installed wiring tests run, and pass, for every scope hook" \
+  "$(grep -c 'test_the_matcher_covers_every_tool_the_hook_polices .* ok$' <<<"$tests")" "3"
 python3 - "$T42/.claude/settings.json" <<'PY21'
 import json, sys
 p = sys.argv[1]; d = json.load(open(p))
@@ -1110,9 +1112,9 @@ d["hooks"]["PreToolUse"][0]["matcher"] = "Bash|Write|NotebookEdit"
 json.dump(d, open(p, "w"))
 PY21
 out=$(inst --target "$T42" --plan 2>&1)
-check "a matcher without Edit is listed for both scope hooks" "$(sect "$out" HOOKS 'missing Edit ')" "2"
+check "a matcher without Edit is listed for every scope hook" "$(sect "$out" HOOKS 'missing Edit ')" "3"
 tests=$(cd "$T42" && python3 -m unittest discover -s .claude/hooks/tests 2>&1)
-check "and the installed wiring tests fail on it" "$(grep -c '^FAIL: test_the_matcher_covers' <<<"$tests")" "2"
+check "and the installed wiring tests fail on it" "$(grep -c '^FAIL: test_the_matcher_covers' <<<"$tests")" "3"
 
 # Edits the wired settings in place: `jset <file> <python expression over d>`.
 jset () { python3 - "$1" "$2" <<'PY21'

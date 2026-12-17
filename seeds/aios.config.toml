@@ -53,6 +53,19 @@ bodyCheck = ""
 # The list replaces this default: name every heading your tickets use.
 acHeadings = ["Acceptance", "Acceptance criteria"]
 
+[agents.testbench]
+tracker = "{{INSPECTOR_TRACKER}}"    # github or ado: where `evidence.py attach` puts a package
+scripts = ["aiOS/tools/testbench/evidence.py"]
+# The commands that set up and build the app, each a prefix:
+# ["flutter pub get", "flutter build"] allows only commands starting with those words.
+# A one-word entry grants the whole tool. Never a head that runs another program by
+# name ("xcrun", "env", "npx", "node"): the hook refuses those.
+buildCommands = []
+# The device CLI verbs that drive a phone or simulator, each a prefix: ["agent-device open",
+# "agent-device screenshot", …]. The head by name or absolute path, without spaces.
+# A one-word entry grants every verb the CLI has.
+deviceCli = []
+
 [agents.researcher]
 scripts = []
 curlHosts = []
