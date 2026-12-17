@@ -95,9 +95,11 @@ SECRETS = (
     ('a bearer token', re.compile(
         r'(?i)(?<![A-Za-z])bearer(?::?\s+|%(?:25)*20|\+)(?!<redacted>)(?=[A-Za-z0-9._~+/=-]*\d)'
         r'[A-Za-z0-9._~+/=-]{16,}')),
-    # Not `\b`: after a percent escape's hex digit (`%22eyJ…`) there is no word boundary.
+    # Not `\b`: a percent escape (`%22eyJ…`, `%3DeyJ…`) or a JSON escape (`\neyJ…`)
+    # ends in a letter or digit, so neither leaves a word boundary.
     ('a JWT', re.compile(
-        r'(?<![A-Za-z_-])eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+')),
+        r'(?:(?<![A-Za-z_])|(?<=%[0-9A-Fa-f]{2})|(?<=%25[0-9A-Fa-f]{2})|(?<=%2525[0-9A-Fa-f]{2})'
+        r'|(?<=\\[nt]))eyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+')),
     # As a JSON key (escaped once or more inside a log line, or URL-encoded), a header
     # (`X-Refresh-Token:`) or a form or query value (`refresh_token=`, `%3D`).
     ('a refresh token', re.compile(
@@ -192,6 +194,11 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
     for video in videos:
         if not isinstance(video, str) or not _inside(package, video):
             found.append(f'video {video!r} is not a file inside the package')
+    listed = {(package / v).resolve() for v in videos if isinstance(v, str)}
+    for part in _mp4s(package / 'video'):
+        if part.resolve() not in listed:
+            found.append(f'video/{part.name} is not in `videos`: a recording cut into parts '
+                         f'lists every part')
     if not _mp4s(package / 'video'):
         found.append('video/ holds no .mp4: a recording left at the package\'s root is moved '
                      'there by `collect`')
@@ -569,7 +576,8 @@ def frames(package: pathlib.Path, run=_run) -> list[str]:
             raise EvidenceError(f'ffmpeg cut no sheet from {video.name}; nothing to read, so '
                                 f'the video is unseen: record the flow again')
         lines.append(f'{video.name}: {count} frames over {seconds:.0f} s, {len(sheets)} '
-                     f'sheet(s) in {into}, each {per_sheet} s left to right, top to bottom')
+                     f'sheet(s) in {into}, each {per_sheet} s left to right, top to bottom, '
+                     f'in seconds from the start of {video.name}')
         lines += [f'  {sheet.name}: {i * per_sheet}–{(i + 1) * per_sheet - 1} s'
                   for i, sheet in enumerate(sheets)]
     return lines

@@ -121,12 +121,19 @@ class GivenAPackageThatFallsShort(PackageCase):
     def test_when_a_video_points_outside_the_package_then_it_is_refused(self):
         outside = self.pkg.parent / 'elsewhere.mp4'
         outside.write_bytes(b'x')
-        self.write(manifest(videos=['../elsewhere.mp4']))
+        self.write(manifest(videos=['video/flow.mp4', '../elsewhere.mp4']))
         self.assertEqual(self.found(), ["video '../elsewhere.mp4' is not a file inside the package"])
 
     def test_when_there_are_no_videos_then_it_is_refused(self):
         self.write(manifest(videos=[]))
         self.assertIn('`videos` must name at least one recording of the flow', self.found())
+
+    def test_when_a_part_of_the_recording_is_not_listed_then_it_is_refused(self):
+        (self.pkg / 'video' / 'flow.part-002.mp4').write_bytes(b'x')
+        self.assertEqual(self.found(), ['video/flow.part-002.mp4 is not in `videos`: a recording '
+                                        'cut into parts lists every part'])
+        self.write(manifest(videos=['video/flow.mp4', 'video/flow.part-002.mp4']))
+        self.assertEqual(self.found(), [])
 
     def test_when_a_ticket_lists_no_criteria_then_it_is_refused(self):
         self.write(manifest(tickets=[{'id': '11', 'acs': []}]))
@@ -546,6 +553,21 @@ class GivenWhatTheDryRunLeft(PackageCase):
             (self.pkg / 'logs' / name).write_text(line)
         self.assertEqual(len(self.found()), 7)
 
+    def test_when_a_jwt_follows_an_escape_or_a_dash_then_it_is_found(self):
+        (self.pkg / 'logs').mkdir()
+        jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig'
+        for name, line in (('a.txt', f'u=id_token%3D{jwt}'), ('b.txt', f'u=x%3d{jwt}'),
+                           ('c.txt', f'u=a%3A{jwt}'), ('d.txt', f'u=a%253D{jwt}'),
+                           ('e.txt', f'{{"m":"x\\n{jwt}"}}'), ('f.txt', f'tok-{jwt}')):
+            (self.pkg / 'logs' / name).write_text(line)
+        self.assertEqual(len(self.found()), 6)
+
+    def test_when_a_jwt_runs_on_from_other_letters_then_it_is_not_one(self):
+        (self.pkg / 'logs').mkdir()
+        (self.pkg / 'logs' / 'a.txt').write_text(
+            'abceyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig')
+        self.assertEqual(self.found(), [])
+
     def test_when_prose_names_a_bearer_header_then_it_passes(self):
         (self.pkg / 'report.md').write_text(
             'The request went out without a Bearer authorization header.\n'
@@ -608,6 +630,7 @@ class GivenFrames(PackageCase):
 
     def test_when_the_video_is_named_in_capitals_then_it_counts(self):
         (self.pkg / 'video/flow.mp4').rename(self.pkg / 'video/FLOW.MP4')
+        self.write(manifest(videos=['video/FLOW.MP4']))
         self.assertEqual(self.found(), [])
         self.assertIn('FLOW.MP4', evidence.frames(self.pkg, run=self.fake()[0])[0])
 
