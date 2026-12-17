@@ -1189,9 +1189,11 @@ def _setup_script(words: list[str], cwd: pathlib.Path) -> bool:
     for entry in SETUP_SCRIPTS:
         listed = entry.split()
         script = _land(listed[0], REPO_ROOT)
-        # A script of this repository, never one an entry names elsewhere (QA on chiron PR 155).
+        # A script of this repository, never one an entry names elsewhere, nor an
+        # interpreter flag such as `-m` (QA on chiron PR 155).
         if (len(words) == len(listed) + 1 and words[2:] == listed[1:]
-                and _land(words[1], cwd) == script and _within(script, REPO_ROOT)):
+                and _land(words[1], cwd) == script and _within(script, REPO_ROOT)
+                and script.is_file()):
             return True
     return False
 

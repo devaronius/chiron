@@ -558,9 +558,12 @@ class GivenWhatTheDryRunLeft(PackageCase):
         jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig'
         for name, line in (('a.txt', f'u=id_token%3D{jwt}'), ('b.txt', f'u=x%3d{jwt}'),
                            ('c.txt', f'u=a%3A{jwt}'), ('d.txt', f'u=a%253D{jwt}'),
-                           ('e.txt', f'{{"m":"x\\n{jwt}"}}'), ('f.txt', f'tok-{jwt}')):
+                           ('e.txt', f'{{"m":"x\\n{jwt}"}}'), ('f.txt', f'tok-{jwt}'),
+                           ('g.txt', f'u=a%25253D{jwt}'), ('h.txt', f'u=a%2525253D{jwt}'),
+                           ('i.txt', f'{{"m":"x\\r{jwt}"}}'), ('j.txt', f'{{"m":"x\\f{jwt}"}}'),
+                           ('k.txt', jwt)):
             (self.pkg / 'logs' / name).write_text(line)
-        self.assertEqual(len(self.found()), 6)
+        self.assertEqual(len(self.found()), 11)
 
     def test_when_a_jwt_runs_on_from_other_letters_then_it_is_not_one(self):
         (self.pkg / 'logs').mkdir()

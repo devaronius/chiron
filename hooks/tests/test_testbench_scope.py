@@ -14,6 +14,7 @@ from __future__ import annotations
 import ast
 import io
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -671,7 +672,9 @@ class TestEvidenceClient(ScopeCase):
 class TestSetupScripts(ScopeCase):
     """A project's setup, such as creating a sign-in code for a test account, runs exactly
     as `agents.testbench.setupScripts` writes it (chiron#154)."""
-    TOOL = 'aiOS/tools/backend/access_code.py'
+    # A real file under the hook's repository root, wherever the hook is laid out: an
+    # entry must name one.
+    TOOL = os.path.relpath(pathlib.Path(__file__).resolve(), scope.REPO_ROOT)
 
     def setUp(self):
         super().setUp()
@@ -683,7 +686,7 @@ class TestSetupScripts(ScopeCase):
     def test_a_listed_line_runs_as_written(self):
         for command in (f'python3 {self.TOOL} --driver tb_a --json',
                         f'python3 {self.TOOL} --driver tb_b --json',
-                        f'python3 {REPO_ROOT}/{self.TOOL} --driver tb_a --json',
+                        f'python3 {scope.REPO_ROOT}/{self.TOOL} --driver tb_a --json',
                         f'timeout 60 python3 {self.TOOL} --driver tb_a --json'):
             with self.subTest(command=command):
                 self.assertAllowed(command)
@@ -703,6 +706,12 @@ class TestSetupScripts(ScopeCase):
         with mock.patch.object(scope, 'SETUP_SCRIPTS', ('/tmp/evil.py --x',
                                                         '../outside/tool.py --x')):
             for command in ('python3 /tmp/evil.py --x', 'python3 ../outside/tool.py --x'):
+                with self.subTest(command=command):
+                    self.assertRefused(command)
+
+    def test_an_entry_whose_first_word_is_no_file_runs_nothing(self):
+        with mock.patch.object(scope, 'SETUP_SCRIPTS', ('-m http.server', 'no_such_tool.py --x')):
+            for command in ('python3 -m http.server', 'python3 no_such_tool.py --x'):
                 with self.subTest(command=command):
                     self.assertRefused(command)
 
@@ -916,11 +925,14 @@ class InstalledHook(unittest.TestCase):
     and run as the harness runs it."""
 
     def run_hook(self, command, config: str | None = None, *, json_config=None,
-                 old_python=False):
+                 old_python=False, files=()):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             (root / '.claude' / 'hooks').mkdir(parents=True)
             (root / 'aiOS').mkdir()
+            for rel in files:
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text('')
             shutil.copy(HOOKS_DIR / 'testbench-scope.py',
                         root / '.claude' / 'hooks' / 'testbench-scope.py')
             if config is not None:
@@ -978,6 +990,8 @@ class TestTheConfigIsRead(InstalledHook):
               'appIds = ["com.example.app"]\n'
               'setupScripts = ["aiOS/tools/backend/access_code.py --driver tb --json"]\n')
 
+    SETUP = ('aiOS/tools/backend/access_code.py',)
+
     def test_each_key_grants_what_it_names_and_nothing_more(self):
         with tempfile.TemporaryDirectory() as tmp:
             pad = pathlib.Path(tmp).resolve() / 'scratchpad'
@@ -991,13 +1005,14 @@ class TestTheConfigIsRead(InstalledHook):
         for command in ('adb -s TESTPHONE1 uninstall com.example.app',
                         'python3 aiOS/tools/backend/access_code.py --driver tb --json'):
             with self.subTest(command=command):
-                done = self.run_hook(command, self.CONFIG)
+                done = self.run_hook(command, self.CONFIG, files=self.SETUP)
                 self.assertEqual(done.returncode, 0, done.stderr)
         for command in ('npm install', 'adb devices', 'agent-device screenshot /etc/x.png',
                         'flutter --version', 'adb -s OTHER1 uninstall com.example.app',
                         'python3 aiOS/tools/backend/access_code.py --driver x --json'):
             with self.subTest(command=command):
-                self.assertEqual(self.run_hook(command, self.CONFIG).returncode, 2)
+                self.assertEqual(
+                    self.run_hook(command, self.CONFIG, files=self.SETUP).returncode, 2)
 
 
 #: What `testbench-scope.py` copies, unchanged, from `inspector-scope.py`.
