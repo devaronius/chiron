@@ -250,8 +250,10 @@ def _strays(package: pathlib.Path) -> list[str]:
         if entry.is_file() and not entry.is_symlink() and entry.name in ROOT_FILES:
             continue
         if entry.is_symlink():
-            out.append(f'{entry.name} is a symlink, which the upload leaves out; put the '
-                       f'real {"folder" if entry.is_dir() else "file"} there')
+            real = ('folder' if entry.name in ROOT_DIRS else
+                    'file' if entry.name in ROOT_FILES else None)
+            out.append(f'{entry.name} is a symlink, which the upload leaves out; '
+                       + (f'put the real {real} there' if real else 'remove it'))
             continue
         hint = ('`collect` moves it into video/' if entry.is_file() and (
             entry.suffix.lower() == '.mp4' or entry.name.endswith('.gesture-telemetry.json'))

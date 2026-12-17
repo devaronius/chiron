@@ -737,6 +737,10 @@ class TestSetupScripts(ScopeCase):
                         mock.patch.object(scope, 'SETUP_SCRIPTS', (line,)):
                     self.assertIn('Inspector', self.assertRefused(f'python3 {line}'))
 
+    def test_a_bare_python_never_matches_a_one_word_entry(self):
+        with mock.patch.object(scope, 'SETUP_SCRIPTS', (self.TOOL,)):
+            self.assertIn('setup scripts exactly as listed', self.assertRefused('python3'))
+
     def test_with_none_listed_the_tool_is_refused(self):
         with mock.patch.object(scope, 'SETUP_SCRIPTS', ()):
             self.assertIn('none listed', self.assertRefused(
@@ -791,11 +795,12 @@ class TestAdb(ScopeCase):
             for command in (f'adb -s OTHER1 uninstall -k com.example.app.dev',
                             f'adb -s OTHER1 shell pm uninstall com.example.app.dev',
                             f'adb -s OTHER1 shell pm clear com.example.app.dev',
-                            f'cd {PAD} && adb -s OTHER1 uninstall com.example.app.dev',
                             '/usr/bin/adb -s OTHER1 shell pm clear x.y',
                             '/usr/bin/adb -s OTHER1 uninstall -k com.example.app.dev'):
                 with self.subTest(command=command):
-                    self.assertRefused(command)
+                    # The adb check's own refusal, not the device CLI's folder rule.
+                    self.assertIn('adb runs here only in fixed forms',
+                                  self.assertRefused(command))
             self.assertAllowed(f'adb -s {self.SERIAL} shell settings get global zen_mode')
 
     def test_every_other_adb_command_is_refused(self):

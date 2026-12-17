@@ -502,9 +502,15 @@ class GivenWhatTheDryRunLeft(PackageCase):
         (self.pkg / 'report.md').unlink()
         (self.pkg / 'report.md').symlink_to(outside / 'report.md')
         (self.pkg / 'logs').symlink_to(outside / 'logs')
-        self.assertEqual(self.found(), [
-            "logs is a symlink, which the upload leaves out; put the real folder there",
-            "report.md is a symlink, which the upload leaves out; put the real file there"])
+        (self.pkg / 'frames').symlink_to(outside / 'logs')
+        (self.pkg / 'video').rename(outside / 'video')
+        (self.pkg / 'video').symlink_to(outside / 'gone')
+        found = self.found()
+        for line in ("frames is a symlink, which the upload leaves out; remove it",
+                     "logs is a symlink, which the upload leaves out; put the real folder there",
+                     "report.md is a symlink, which the upload leaves out; put the real file there",
+                     "video is a symlink, which the upload leaves out; put the real folder there"):
+            self.assertIn(line, found)
 
     def test_when_a_working_note_or_another_folder_is_at_the_root_then_it_is_named(self):
         (self.pkg / 'notes.md').write_text('x')
@@ -536,6 +542,7 @@ class GivenWhatTheDryRunLeft(PackageCase):
         (self.pkg / 'logs').mkdir()
         (self.pkg / 'logs/a.txt').write_text(
             'Authorization: Bearer <redacted>\n{"refresh_token": "<redacted>"}\n'
+            '{"refresh_token": null}\nrefresh_token=none\n"refresh_token":"expired"\n'
             'access code K7P2Q9XM, PIN 1357\n')
         self.assertEqual(self.found(), [])
 
@@ -550,9 +557,10 @@ class GivenWhatTheDryRunLeft(PackageCase):
                            ('g.txt', 'Authorization=Bearer%208f14e45fceea167a5b'),
                            ('h.txt', 'auth=Bearer+8f14e45fceea167a5b'),
                            ('i.txt', 'grant_type=refresh_token&refresh_token=8f14e45fceea167a'),
-                           ('j.txt', "{'refresh_token': '8f14e45fceea167a'}")):
+                           ('j.txt', "{'refresh_token': '8f14e45fceea167a'}"),
+                           ('k.txt', 'refresh_token=abcd1234')):
             (self.pkg / 'logs' / name).write_text(line)
-        self.assertEqual(len(self.found()), 10)
+        self.assertEqual(len(self.found()), 11)
 
     def test_when_a_header_is_url_encoded_then_its_token_is_found(self):
         (self.pkg / 'logs').mkdir()
@@ -593,8 +601,13 @@ class GivenWhatTheDryRunLeft(PackageCase):
             'The request went out without a Bearer authorization header.\n'
             'Bearer authentication/authorization is required, the server said.\n'
             'The server wants Bearer v2 tokens, not OAuth1.\n'
+            'Bearer abcdefghij12345 is fifteen characters, below a token.\n'
             'A refresh token was not sent.\n')
         self.assertEqual(self.found(), [])
+
+    def test_when_a_bearer_value_reaches_sixteen_characters_then_it_is_found(self):
+        (self.pkg / 'report.md').write_text('Bearer abcdefghij123456')
+        self.assertEqual(len(self.found()), 1)
 
     def test_when_the_report_holds_a_token_then_it_is_refused_too(self):
         (self.pkg / 'report.md').write_text('Bearer abcdef0123456789xyz')
