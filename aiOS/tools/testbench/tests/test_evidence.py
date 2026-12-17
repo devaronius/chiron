@@ -444,6 +444,17 @@ class GivenWhatTheDryRunLeft(PackageCase):
         self.assertEqual((self.pkg / 'video/flow.mp4').read_bytes(), b'x')
         self.assertTrue((self.pkg / 'flow.mp4').is_file())
 
+    def test_when_video_is_a_link_or_a_file_then_collect_moves_nothing(self):
+        (self.pkg / 'flow-2.mp4').write_bytes(b'x')
+        (self.pkg / 'video/flow.mp4').unlink()
+        (self.pkg / 'video').rmdir()
+        for make in (lambda p: p.symlink_to(self.pkg.parent), lambda p: p.write_text('x')):
+            make(self.pkg / 'video')
+            with self.assertRaisesRegex(EvidenceError, 'not a plain folder'):
+                evidence.collect(self.pkg)
+            self.assertTrue((self.pkg / 'flow-2.mp4').is_file())
+            (self.pkg / 'video').unlink()
+
     def test_when_nothing_is_at_the_root_then_collect_says_so(self):
         self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
 
@@ -463,7 +474,7 @@ class GivenWhatTheDryRunLeft(PackageCase):
     def test_when_an_excerpt_holds_a_token_then_check_names_the_line_not_the_token(self):
         (self.pkg / 'logs').mkdir()
         token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig'
-        for name, line in (('a.txt', 'Authorization: Bearer abcdef0123456789'),
+        for name, line in (('a.txt', 'Authorization: Bearer abcdef0123456789xyz'),
                            ('b.txt', f'token={token}'),
                            ('c.txt', '{"refresh_token": "r1r2r3r4r5r6r7"}')):
             (self.pkg / 'logs' / name).write_text(f'ok\n{line}\n')
@@ -480,8 +491,23 @@ class GivenWhatTheDryRunLeft(PackageCase):
             'access code K7P2Q9XM, PIN 1357\n')
         self.assertEqual(self.found(), [])
 
+    def test_when_a_refresh_token_is_escaped_hyphenated_or_encoded_then_it_is_found(self):
+        (self.pkg / 'logs').mkdir()
+        for name, line in (('a.txt', 'body: {\\"refresh_token\\":\\"8f14e45fceea167a\\"}'),
+                           ('b.txt', 'X-Refresh-Token: 8f14e45fceea167a'),
+                           ('c.txt', 'GET /auth?refresh_token%3D8f14e45fceea167a'),
+                           ('d.txt', 'Authorization: Bearer: 8f14e45fceea167a5b')):
+            (self.pkg / 'logs' / name).write_text(line)
+        self.assertEqual(len(self.found()), 4)
+
+    def test_when_prose_names_a_bearer_header_then_it_passes(self):
+        (self.pkg / 'report.md').write_text(
+            'The request went out without a Bearer authorization header.\n'
+            'A refresh token was not sent.\n')
+        self.assertEqual(self.found(), [])
+
     def test_when_the_report_holds_a_token_then_it_is_refused_too(self):
-        (self.pkg / 'report.md').write_text('Bearer abcdef0123456789')
+        (self.pkg / 'report.md').write_text('Bearer abcdef0123456789xyz')
         self.assertEqual(len(self.found()), 1)
 
 
@@ -498,7 +524,7 @@ class GivenFrames(PackageCase):
                 return seconds
             pattern = pathlib.Path(args[-1])
             for i in range(1, sheets + 1):
-                (pattern.parent / pattern.name.replace('%02d', f'{i:02d}')).write_bytes(b'p')
+                (pattern.parent / pattern.name.replace('%03d', f'{i:03d}')).write_bytes(b'p')
             return ''
         return run, calls
 
@@ -507,10 +533,10 @@ class GivenFrames(PackageCase):
         lines = evidence.frames(self.pkg, run=run)
         into = self.pkg.parent / 'tb-evidence-sign-in-frames'
         self.assertEqual(sorted(p.name for p in into.iterdir()),
-                         ['flow-01.png', 'flow-02.png', 'flow-03.png'])
+                         ['flow-001.png', 'flow-002.png', 'flow-003.png'])
         self.assertIn('26 frames over 25 s, 3 sheet(s)', lines[0])
-        self.assertEqual(lines[1:], ['  flow-01.png: 0–11 s', '  flow-02.png: 12–23 s',
-                                     '  flow-03.png: 24–35 s'])
+        self.assertEqual(lines[1:], ['  flow-001.png: 0–11 s', '  flow-002.png: 12–23 s',
+                                     '  flow-003.png: 24–35 s'])
         self.assertIn('fps=1,scale=360:-2,tile=4x3', calls[1])
         self.assertEqual(self.found(), [])
 
@@ -518,7 +544,29 @@ class GivenFrames(PackageCase):
         evidence.frames(self.pkg, run=self.fake(sheets=3)[0])
         evidence.frames(self.pkg, run=self.fake(sheets=1)[0])
         into = self.pkg.parent / 'tb-evidence-sign-in-frames'
-        self.assertEqual([p.name for p in into.iterdir()], ['flow-01.png'])
+        self.assertEqual([p.name for p in into.iterdir()], ['flow-001.png'])
+
+    def test_when_two_videos_share_a_prefix_then_each_keeps_its_sheets(self):
+        (self.pkg / 'video/flow-2.mp4').write_bytes(b'x')
+        lines = evidence.frames(self.pkg, run=self.fake(sheets=2)[0])
+        into = self.pkg.parent / 'tb-evidence-sign-in-frames'
+        self.assertEqual(sorted(p.name for p in into.iterdir()),
+                         ['flow-001.png', 'flow-002.png', 'flow-2-001.png', 'flow-2-002.png'])
+        self.assertEqual(sum(line.startswith('  ') for line in lines), 4)
+
+    def test_when_the_video_is_named_in_capitals_then_it_counts(self):
+        (self.pkg / 'video/flow.mp4').rename(self.pkg / 'video/FLOW.MP4')
+        self.assertEqual(self.found(), [])
+        self.assertIn('FLOW.MP4', evidence.frames(self.pkg, run=self.fake()[0])[0])
+
+    def test_when_the_frames_folder_is_a_link_then_nothing_is_deleted_through_it(self):
+        elsewhere = self.pkg.parent / 'elsewhere'
+        elsewhere.mkdir()
+        (elsewhere / 'flow-001.png').write_bytes(b'keep')
+        (self.pkg.parent / 'tb-evidence-sign-in-frames').symlink_to(elsewhere)
+        with self.assertRaisesRegex(EvidenceError, 'not a plain folder'):
+            evidence.frames(self.pkg, run=self.fake()[0])
+        self.assertTrue((elsewhere / 'flow-001.png').is_file())
 
     def test_when_there_is_no_video_then_it_says_to_collect(self):
         (self.pkg / 'video/flow.mp4').unlink()

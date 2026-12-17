@@ -699,6 +699,13 @@ class TestSetupScripts(ScopeCase):
             with self.subTest(command=command):
                 self.assertIn('setup scripts exactly as listed', self.assertRefused(command))
 
+    def test_an_entry_naming_a_script_outside_the_repository_runs_nothing(self):
+        with mock.patch.object(scope, 'SETUP_SCRIPTS', ('/tmp/evil.py --x',
+                                                        '../outside/tool.py --x')):
+            for command in ('python3 /tmp/evil.py --x', 'python3 ../outside/tool.py --x'):
+                with self.subTest(command=command):
+                    self.assertRefused(command)
+
     def test_with_none_listed_the_tool_is_refused(self):
         with mock.patch.object(scope, 'SETUP_SCRIPTS', ()):
             self.assertIn('none listed', self.assertRefused(
@@ -712,9 +719,10 @@ class TestAdb(ScopeCase):
 
     def setUp(self):
         super().setUp()
-        patch = mock.patch.object(scope, 'WIPE_SERIALS', (self.SERIAL,))
-        patch.start()
-        self.addCleanup(patch.stop)
+        for patch in (mock.patch.object(scope, 'WIPE_SERIALS', (self.SERIAL,)),
+                      mock.patch.object(scope, 'APP_IDS', ('com.example.app.dev',))):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def test_do_not_disturb_is_read_and_set_on_any_phone(self):
         for serial in (self.SERIAL, 'emulator-5554', 'OTHERPHONE1'):
@@ -733,6 +741,26 @@ class TestAdb(ScopeCase):
         with mock.patch.object(scope, 'WIPE_SERIALS', ()):
             self.assertIn('wipeSerials', self.assertRefused(
                 f'adb -s {self.SERIAL} uninstall com.example.app.dev'))
+
+    def test_an_uninstall_names_only_the_app_under_test(self):
+        for app in ('com.whatsapp', 'com.google.android.apps.authenticator2'):
+            with self.subTest(app=app):
+                self.assertIn('appIds', self.assertRefused(f'adb -s {self.SERIAL} uninstall {app}'))
+
+    def test_listing_adb_in_the_config_grants_nothing_more(self):
+        # QA on chiron PR 155: a listed adb allowed `uninstall -k` and `pm clear` anywhere.
+        with mock.patch.object(scope, 'DEVICE_HEADS', {'adb', DEVICE}), \
+                mock.patch.object(scope, 'DEVICE_PREFIXES', [('adb',), (DEVICE,)]), \
+                mock.patch.object(scope, 'BUILD_HEADS', {'adb', 'flutter'}), \
+                mock.patch.object(scope, 'BUILD_PREFIXES', [('adb',), ('flutter',)]):
+            for command in (f'adb -s OTHER1 uninstall -k com.example.app.dev',
+                            f'adb -s OTHER1 shell pm uninstall com.example.app.dev',
+                            f'adb -s OTHER1 shell pm clear com.example.app.dev',
+                            f'cd {PAD} && adb -s OTHER1 uninstall com.example.app.dev',
+                            '/usr/bin/adb -s OTHER1 shell pm clear x.y'):
+                with self.subTest(command=command):
+                    self.assertRefused(command)
+            self.assertAllowed(f'adb -s {self.SERIAL} shell settings get global zen_mode')
 
     def test_every_other_adb_command_is_refused(self):
         for command in ('adb devices', 'adb uninstall com.example.app',
@@ -933,6 +961,7 @@ class TestTheConfigIsRead(InstalledHook):
               'buildCommands = ["flutter"]\n'
               'deviceCli = ["agent-device", "/opt/tools/agent-device"]\n'
               'wipeSerials = ["TESTPHONE1"]\n'
+              'appIds = ["com.example.app"]\n'
               'setupScripts = ["aiOS/tools/backend/access_code.py --driver tb --json"]\n')
 
     def test_each_key_grants_what_it_names_and_nothing_more(self):

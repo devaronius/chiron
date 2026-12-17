@@ -84,10 +84,16 @@ ROOT_DIRS = ('video', 'screenshots', 'logs')
 #: package goes to every ticket in the flow. A development account's typed access code or PIN
 #: is not one of these: it signs in nothing outside development.
 SECRETS = (
-    ('a bearer token', re.compile(r'(?i)\bbearer\s+(?!<redacted>)[A-Za-z0-9._~+/=-]{8,}')),
+    # A value, not a word: sixteen characters or more, a digit among them, so prose that
+    # names "a Bearer authorization header" passes (QA on chiron PR 155).
+    ('a bearer token', re.compile(
+        r'(?i)\bbearer:?\s+(?!<redacted>)(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}')),
     ('a JWT', re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+')),
+    # As a JSON key (escaped inside a log line or not), a header (`X-Refresh-Token:`) or a
+    # form or query value (`refresh_token=`, URL-encoded `%3D`).
     ('a refresh token', re.compile(
-        r'(?i)refresh_?token["\']?\s*[:=]\s*["\']?(?!<redacted>)[A-Za-z0-9._~+/=-]{8,}')),
+        r'(?i)refresh[-_]?token\\?["\']?\s*(?::|=|%3D)\s*\\?["\']?(?!<redacted>)'
+        r'[A-Za-z0-9._~+/=%-]{8,}')),
 )
 #: A frame sheet's grid: one frame a second, so a sheet covers this many seconds.
 SHEET_COLUMNS, SHEET_ROWS = 4, 3
@@ -176,7 +182,7 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
     for video in videos:
         if not isinstance(video, str) or not _inside(package, video):
             found.append(f'video {video!r} is not a file inside the package')
-    if not any((package / 'video').glob('*.mp4')):
+    if not _mp4s(package / 'video'):
         found.append('video/ holds no .mp4: a recording left at the package\'s root is moved '
                      'there by `collect`')
     timings = manifest.get('timings')
@@ -199,6 +205,21 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
     found += _strays(package)
     found += _secrets(package)
     return found
+
+
+def _mp4s(folder: pathlib.Path) -> list[pathlib.Path]:
+    """The recordings in [folder], `.mp4` in any case, sorted by name."""
+    if not folder.is_dir():
+        return []
+    return sorted(p for p in folder.iterdir() if p.is_file() and p.suffix.lower() == '.mp4')
+
+
+def _own_dir(folder: pathlib.Path, what: str) -> None:
+    """[folder] is a real directory, or absent: a symlink or a file in its place would send
+    a move or a delete somewhere else (QA on chiron PR 155)."""
+    if folder.is_symlink() or (folder.exists() and not folder.is_dir()):
+        raise EvidenceError(f'{folder} is not a plain folder; remove it, so {what} writes '
+                            f'only where it should')
 
 
 def _strays(package: pathlib.Path) -> list[str]:
@@ -460,6 +481,7 @@ def collect(package: pathlib.Path) -> list[str]:
     if not package.is_dir():
         raise EvidenceError(f'no package folder {package}')
     moved, video = [], package / 'video'
+    _own_dir(video, '`collect`')
     for entry in sorted(package.iterdir()):
         if not entry.is_file() or entry.is_symlink() or not (
                 entry.suffix.lower() == '.mp4' or entry.name.endswith('.gesture-telemetry.json')):
@@ -489,23 +511,27 @@ def frames(package: pathlib.Path, run=_run) -> list[str]:
     SHEET_ROWS each, in `<package>-frames/`: beside the package, so nothing here is
     uploaded. Returns one line per video: its frames, its sheets and the seconds each
     sheet covers. Reading every sheet is the testbench's; this only cuts them."""
-    videos = sorted((package / 'video').glob('*.mp4'))
+    videos = _mp4s(package / 'video')
     if not videos:
         raise EvidenceError(f'no video/*.mp4 in {package}; run `collect` first')
     into = package.parent / f'{package.name}-frames'
+    _own_dir(into, '`frames`')
     into.mkdir(exist_ok=True)
     per_sheet = SHEET_COLUMNS * SHEET_ROWS
     lines = []
     for video in videos:
-        for old in into.glob(f'{video.stem}-*.png'):
-            old.unlink()
+        # This video's sheets only: `flow-*` would match `flow-2`'s too (QA on chiron PR 155).
+        mine = re.compile(rf'{re.escape(video.stem)}-\d{{3}}\.png')
+        for old in into.iterdir():
+            if mine.fullmatch(old.name) and old.is_file():
+                old.unlink()
         seconds = float(run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
                              '-of', 'csv=p=0', str(video)]).strip() or 0)
         count = int(seconds) + 1
         run(['ffmpeg', '-v', 'error', '-y', '-i', str(video), '-vf',
              f'fps=1,scale=360:-2,tile={SHEET_COLUMNS}x{SHEET_ROWS}',
-             str(into / f'{video.stem}-%02d.png')])
-        sheets = sorted(into.glob(f'{video.stem}-*.png'))
+             str(into / f'{video.stem}-%03d.png')])
+        sheets = sorted(p for p in into.iterdir() if mine.fullmatch(p.name))
         lines.append(f'{video.name}: {count} frames over {seconds:.0f} s, {len(sheets)} '
                      f'sheet(s) in {into}, each {per_sheet} s left to right, top to bottom')
         lines += [f'  {sheet.name}: {i * per_sheet}–{(i + 1) * per_sheet - 1} s'

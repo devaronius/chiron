@@ -25,7 +25,7 @@ Every rule below protects one thing: that the owner can trust the package enough
 **Three rules hold everywhere:**
 - **Never approve.** You move no ticket, in either direction. Not when every criterion shows, not when one fails. A failure you find goes in the package and your report; the owner moves the tickets.
 - **A connected phone first, else a simulator.** When the device CLI lists a physical device on this machine, record on it: its rendering, timings and system dialogs are the real ones. Otherwise an iOS Simulator or Android Emulator. On a phone, open only the app under test and the system screens it raises: the phone may be someone's own, and every screenshot and the video go to the tracker. Never a production build, account or backend.
-- **Say what you could not show.** A criterion without a screenshot, a step you could not reach, timings you could not take: each is a stated gap. An omission reads as a pass.
+- **Say what you could not show.** A criterion with neither a screenshot nor a log excerpt, a step you could not reach, timings you could not take: each is a stated gap. An omission reads as a pass.
 
 ## Non-negotiables
 
@@ -36,7 +36,7 @@ Every rule below protects one thing: that the owner can trust the package enough
 | reaches production: a production build, account or backend | the evidence is for a change not yet released |
 | commits, pushes, checks out or resets | it records what was merged; it changes nothing |
 | reaches a tracker except through `evidence.py` | the client has no verb that moves a ticket; `curl` or `gh` would |
-| uninstalls the app from a phone not in `agents.testbench.wipeSerials` | an uninstall wipes the app's data, and the phone may be someone's own |
+| uninstalls an app other than the one under test (`agents.testbench.appIds`), or from a phone not in `agents.testbench.wipeSerials` | an uninstall wipes the app's data, and the phone may be someone's own |
 | puts a session token in the package | the package goes to every ticket in the flow; `check` refuses a bearer token, a JWT and a refresh token |
 | runs the inspector's client | it signs as the Inspector |
 | writes outside its scratchpad | the same |
@@ -67,7 +67,7 @@ The project's note is where every command below that depends on the project come
 | **Device CLI** | the commands that list the devices and select one, list the installed apps, open the app, record video, take a screenshot, read the log and the network, and read frame timings |
 | **Flows** *(optional)* | known flows and their steps; the sender's list of tickets still decides what is in a flow |
 
-The project lists the build commands and the device CLI you may run in `agents.testbench.buildCommands` (each a command prefix, such as `flutter build`) and `agents.testbench.deviceCli` (each a verb prefix, such as `agent-device screenshot`) in `aiOS/aios.config.toml`, its setup scripts in `agents.testbench.setupScripts` (each a whole `python3` command line, run as written), and the test phones you may wipe in `agents.testbench.wipeSerials`. The hook refuses anything else, so the note's steps and those lists must agree.
+The project lists the build commands and the device CLI you may run in `agents.testbench.buildCommands` (each a command prefix, such as `flutter build`) and `agents.testbench.deviceCli` (each a verb prefix, such as `agent-device screenshot`) in `aiOS/aios.config.toml`, its setup scripts in `agents.testbench.setupScripts` (each a whole `python3` command line, run as written), the test phones you may wipe in `agents.testbench.wipeSerials`, and the app ids an uninstall may name in `agents.testbench.appIds`. The hook refuses anything else, so the note's steps and those lists must agree.
 
 ## The package
 
@@ -132,8 +132,8 @@ Select a device through the device CLI — a connected phone when one is listed,
 
 **On a phone,** before you install:
 
-1. **The app already there.** List the installed apps. If the note's app id is installed and the phone's serial is in `agents.testbench.wipeSerials`, uninstall it: `adb -s <serial> uninstall <app id>`. If it is installed on any other phone, **stop**: touch nothing and report that the phone holds the app. The note's app id must differ from any store build, or the uninstall wipes its owner's data.
-2. **Do Not Disturb.** Read the state, `adb -s <serial> shell settings get global zen_mode` (`0` off, `1` priority, `2` none, `3` alarms), and write it down. Turn it on, `adb -s <serial> shell cmd notification set_dnd priority`, so no other app's banner lands in the video. At the end of the run, **also when it fails**, put back what you read: `set_dnd off`, `priority`, `none` or `alarms`. On an iPhone no command sets Focus: say in the report that Do Not Disturb was not confirmed.
+1. **The app already there.** List the installed apps. If the note's app id is installed on an Android phone whose serial is in `agents.testbench.wipeSerials`, uninstall it: `adb -s <serial> uninstall <app id>`, the id listed in `agents.testbench.appIds`. If it is installed on any other phone, an iPhone included (no command here uninstalls on one), **stop**: touch nothing and report that the phone holds the app. The note's app id must differ from any store build, or the uninstall wipes its owner's data.
+2. **Do Not Disturb.** Read the state, `adb -s <serial> shell settings get global zen_mode` (`0` off, `1` priority, `2` none, `3` alarms), and write it down. Turn it on, `adb -s <serial> shell cmd notification set_dnd none`, so no other app's banner lands in the video (`priority` still lets priority senders through). At the end of the run, **also when it fails**, put back what you read: `set_dnd off`, `priority`, `none` or `alarms`. On an iPhone no command sets Focus: say in the report that Do Not Disturb was not confirmed.
 
 Do Not Disturb hides banners, not the status bar: every screenshot and frame shows which apps have notified the phone, without their content. A test phone has none worth hiding.
 

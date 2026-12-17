@@ -56,8 +56,10 @@ value or script is refused (chiron#154).
 adb, in three fixed forms and no others, each `adb -s <serial> …` so no option points it at
 another host: `shell settings get global zen_mode` and `shell cmd notification set_dnd
 <state>` (Do Not Disturb, which no device CLI verb sets yet), and `uninstall <app id>` on a
-serial listed in `agents.testbench.wipeSerials`: an uninstall wipes the app's data, so only a
-phone a person named as a test device is wiped (chiron#154).
+serial listed in `agents.testbench.wipeSerials` for an app id in `agents.testbench.appIds`:
+an uninstall wipes the app's data, so only the app under test, on a phone a person named as
+a test device, is wiped (chiron#154). adb is never a build command or device CLI, whatever
+the config lists: listed, it would bring back every other adb verb.
 
 The toolchain (`agents.testbench.buildCommands`). Each entry is a command prefix
 (`flutter build`, `flutter pub get`): only a command starting with a listed prefix runs.
@@ -1186,8 +1188,10 @@ def _setup_script(words: list[str], cwd: pathlib.Path) -> bool:
     """[words] are `python3` and one listed setup script's line, word for word."""
     for entry in SETUP_SCRIPTS:
         listed = entry.split()
+        script = _land(listed[0], REPO_ROOT)
+        # A script of this repository, never one an entry names elsewhere (QA on chiron PR 155).
         if (len(words) == len(listed) + 1 and words[2:] == listed[1:]
-                and _land(words[1], cwd) == _land(listed[0], REPO_ROOT)):
+                and _land(words[1], cwd) == script and _within(script, REPO_ROOT)):
             return True
     return False
 
@@ -1350,6 +1354,9 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
 #: phone a person listed as a test device (chiron#154); on any other phone holding the app,
 #: the run stops and reports.
 WIPE_SERIALS = _names(_AGENTS.get('wipeSerials'))
+#: The app ids an uninstall may name, `agents.testbench.appIds`: the app under test, so a
+#: listed phone loses only that app, never another one installed on it (QA on chiron PR 155).
+APP_IDS = _names(_AGENTS.get('appIds'))
 ADB_SERIAL = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:-]*$')
 ADB_PACKAGE = re.compile(r'^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$')
 #: Do Not Disturb, which no device CLI verb sets yet (agent-device#5661): read the state,
@@ -1379,16 +1386,20 @@ def refuse_adb(words: list[str]) -> str | None:
     if form == 'dnd':
         return None
     if form == 'uninstall':
-        if words[2] in WIPE_SERIALS:
-            return None
-        return (f'{words[2]} is not a phone listed in `agents.testbench.wipeSerials`, and an '
-                'uninstall wipes the app\'s data on it. Leave the app as it is, stop, and '
-                'report that the phone holds it.')
+        if words[2] not in WIPE_SERIALS:
+            return (f'{words[2]} is not a phone listed in `agents.testbench.wipeSerials`, and an '
+                    'uninstall wipes the app\'s data on it. Leave the app as it is, stop, and '
+                    'report that the phone holds it.')
+        if words[4] not in APP_IDS:
+            return (f'{words[4]} is not an app id listed in `agents.testbench.appIds`: an '
+                    'uninstall removes only the app under test.')
+        return None
     return ('adb runs here only in fixed forms: `adb -s <serial> shell settings get global '
             'zen_mode`, `adb -s <serial> shell cmd notification set_dnd '
             f'{"|".join(ADB_DND_STATES)}`, and `adb -s <serial> uninstall <app id>` on a '
-            'serial listed in `agents.testbench.wipeSerials`. Drive the device with the device '
-            'CLI.')
+            'serial listed in `agents.testbench.wipeSerials`, for an app id in '
+            '`agents.testbench.appIds`. adb is never a build command or device CLI here, '
+            'whatever the config lists. Drive the device with the device CLI.')
 
 
 #: `timeout <duration> <command>`: a number of seconds, or with GNU's s/m/h/d suffix.
@@ -1480,7 +1491,9 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
                     f'({", ".join(SCRIPTS) or "none configured"}): `attach --package <dir>` '
                     'uploads the package, and nothing moves a ticket\'s state — that stays '
                     'with the human.')
-        if head == 'adb' and (adb_form(words) or head not in BUILD_HEADS | DEVICE_HEADS):
+        # Only the fixed forms, whatever `deviceCli` or `buildCommands` lists: a listed adb
+        # would allow `uninstall -k` or `shell pm clear` on any phone (QA on chiron PR 155).
+        if pathlib.PurePath(head).name == 'adb':
             reason = refuse_adb(words)
             if reason:
                 return reason
