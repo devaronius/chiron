@@ -536,9 +536,11 @@ class GivenWhatTheDryRunLeft(PackageCase):
                            ('e.txt', 'body: \\\\\\"refresh_token\\\\\\":\\\\\\"8f14e45fceea167a'),
                            ('f.txt', 'data=%22refresh_token%22%3A%228f14e45fceea167a%22'),
                            ('g.txt', 'Authorization=Bearer%208f14e45fceea167a5b'),
-                           ('h.txt', 'auth=Bearer+8f14e45fceea167a5b')):
+                           ('h.txt', 'auth=Bearer+8f14e45fceea167a5b'),
+                           ('i.txt', 'grant_type=refresh_token&refresh_token=8f14e45fceea167a'),
+                           ('j.txt', "{'refresh_token': '8f14e45fceea167a'}")):
             (self.pkg / 'logs' / name).write_text(line)
-        self.assertEqual(len(self.found()), 8)
+        self.assertEqual(len(self.found()), 10)
 
     def test_when_a_header_is_url_encoded_then_its_token_is_found(self):
         (self.pkg / 'logs').mkdir()
@@ -563,9 +565,10 @@ class GivenWhatTheDryRunLeft(PackageCase):
                            ('i.txt', f'{{"m":"x\\r{jwt}"}}'), ('j.txt', f'{{"m":"x\\f{jwt}"}}'),
                            ('k.txt', jwt), ('l.txt', f'{{"m":"x\\b{jwt}"}}'),
                            ('m.txt', f'{{"t":"token\\u003d{jwt}"}}'),
-                           ('n.txt', f'{{"t":"token\\u003D{jwt}"}}'), ('o.txt', f'x\\x3d{jwt}')):
+                           ('n.txt', f'{{"t":"token\\u003D{jwt}"}}'), ('o.txt', f'x\\x3d{jwt}'),
+                           ('p.txt', f'{{"m":"x\\t{jwt}"}}')):
             (self.pkg / 'logs' / name).write_text(line)
-        self.assertEqual(len(self.found()), 15)
+        self.assertEqual(len(self.found()), 16)
 
     def test_when_a_jwt_runs_on_from_other_letters_then_it_is_not_one(self):
         (self.pkg / 'logs').mkdir()
