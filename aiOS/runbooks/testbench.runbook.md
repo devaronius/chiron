@@ -82,7 +82,7 @@ logs/<name>.txt                  log and network excerpts, tokens as <redacted>
 timings.json                     frame timings, when you took them
 ```
 
-Nothing else sits at its root: `check` names any other file or folder, because the whole folder is uploaded. The full log and the frame sheets stay in the scratchpad beside it. A criterion the screen cannot show (a request that failed, a retry the app made) is shown by its excerpt, `logs/<ticket>-<ac>.txt`, in place of a screenshot.
+Nothing else sits at its root, and each folder holds only its kind (`.mp4` and its gesture telemetry, `.png`, `.txt`), directly in it: `check` names anything else, because the whole folder is uploaded and only text is read for tokens. The full log and the frame sheets stay in the scratchpad beside it. A criterion the screen cannot show (a request that failed, a retry the app made) is shown by its excerpt, `logs/<ticket>-<ac>.txt`, in place of a screenshot.
 
 `manifest.json`:
 

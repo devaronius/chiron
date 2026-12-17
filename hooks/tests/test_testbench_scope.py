@@ -706,6 +706,11 @@ class TestSetupScripts(ScopeCase):
                 with self.subTest(command=command):
                     self.assertRefused(command)
 
+    def test_the_inspectors_client_stays_refused_even_listed_as_setup(self):
+        line = 'aiOS/tools/inspector/pr.py sync --pr 1 --report r.json'
+        with mock.patch.object(scope, 'SETUP_SCRIPTS', (line,)):
+            self.assertIn('Inspector', self.assertRefused(f'python3 {line}'))
+
     def test_with_none_listed_the_tool_is_refused(self):
         with mock.patch.object(scope, 'SETUP_SCRIPTS', ()):
             self.assertIn('none listed', self.assertRefused(

@@ -80,6 +80,10 @@ BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]*')
 #: be uploaded with the rest (a recording's gesture telemetry, a working note).
 ROOT_FILES = ('manifest.json', 'report.md', 'timings.json')
 ROOT_DIRS = ('video', 'screenshots', 'logs')
+#: What each folder may hold, by name ending. The token scan reads text and skips media, so
+#: a zip, a `.mov` or a note in a folder would be uploaded unread (QA on chiron PR 155).
+FOLDER_KINDS = {'video': ('.mp4', '.gesture-telemetry.json'), 'screenshots': ('.png',),
+                'logs': ('.txt',)}
 #: Secrets a log excerpt carries, the value redacted to `<redacted>`. A session token in a
 #: package goes to every ticket in the flow. A development account's typed access code or PIN
 #: is not one of these: it signs in nothing outside development.
@@ -87,13 +91,14 @@ SECRETS = (
     # A value, not a word: sixteen characters or more, a digit among them, so prose that
     # names "a Bearer authorization header" passes (QA on chiron PR 155).
     ('a bearer token', re.compile(
-        r'(?i)\bbearer:?\s+(?!<redacted>)(?=[A-Za-z0-9._~+/=-]*\d)[A-Za-z0-9._~+/=-]{16,}')),
+        r'(?i)\bbearer(?::?\s+|%20|\+)(?!<redacted>)(?=[A-Za-z0-9._~+/=-]*\d)'
+        r'[A-Za-z0-9._~+/=-]{16,}')),
     ('a JWT', re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+')),
-    # As a JSON key (escaped inside a log line or not), a header (`X-Refresh-Token:`) or a
-    # form or query value (`refresh_token=`, URL-encoded `%3D`).
+    # As a JSON key (escaped once or more inside a log line, or URL-encoded), a header
+    # (`X-Refresh-Token:`) or a form or query value (`refresh_token=`, `%3D`).
     ('a refresh token', re.compile(
-        r'(?i)refresh[-_]?token\\?["\']?\s*(?::|=|%3D)\s*\\?["\']?(?!<redacted>)'
-        r'[A-Za-z0-9._~+/=%-]{8,}')),
+        r'(?i)refresh[-_]?token(?:\\*["\']|%22)?\s*(?::|=|%3D|%3A)\s*(?:\\*["\']|%22)?'
+        r'(?!<redacted>)[A-Za-z0-9._~+/=%-]{8,}')),
 )
 #: A frame sheet's grid: one frame a second, so a sheet covers this many seconds.
 SHEET_COLUMNS, SHEET_ROWS = 4, 3
@@ -235,6 +240,16 @@ def _strays(package: pathlib.Path) -> list[str]:
             else 'move it out of the package')
         out.append(f'{entry.name} is outside the package\'s layout (manifest.json, report.md, '
                    f'timings.json, video/, screenshots/, logs/): {hint}')
+    for folder, kinds in FOLDER_KINDS.items():
+        if not (package / folder).is_dir() or (package / folder).is_symlink():
+            continue
+        for path in sorted((package / folder).rglob('*')):
+            if path.is_dir() and not path.is_symlink():
+                continue
+            if path.is_symlink() or path.parent != package / folder \
+                    or not path.name.lower().endswith(kinds):
+                out.append(f'{path.relative_to(package).as_posix()} is not what {folder}/ holds '
+                           f'({", ".join(kinds)}, directly in it): move it out of the package')
     return out
 
 
@@ -525,13 +540,21 @@ def frames(package: pathlib.Path, run=_run) -> list[str]:
         for old in into.iterdir():
             if mine.fullmatch(old.name) and old.is_file():
                 old.unlink()
-        seconds = float(run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
-                             '-of', 'csv=p=0', str(video)]).strip() or 0)
+        probed = run(['ffprobe', '-v', 'error', '-show_entries', 'format=duration',
+                      '-of', 'csv=p=0', str(video)]).strip()
+        try:
+            seconds = float(probed)
+        except ValueError:
+            raise EvidenceError(f'ffprobe gave no duration for {video.name} ({probed!r}); '
+                                f'the recording may be broken: record the flow again') from None
         count = int(seconds) + 1
         run(['ffmpeg', '-v', 'error', '-y', '-i', str(video), '-vf',
              f'fps=1,scale=360:-2,tile={SHEET_COLUMNS}x{SHEET_ROWS}',
-             str(into / f'{video.stem}-%03d.png')])
+             str(into / f'{video.stem.replace("%", "%%")}-%03d.png')])
         sheets = sorted(p for p in into.iterdir() if mine.fullmatch(p.name))
+        if not sheets:
+            raise EvidenceError(f'ffmpeg cut no sheet from {video.name}; nothing to read, so '
+                                f'the video is unseen: record the flow again')
         lines.append(f'{video.name}: {count} frames over {seconds:.0f} s, {len(sheets)} '
                      f'sheet(s) in {into}, each {per_sheet} s left to right, top to bottom')
         lines += [f'  {sheet.name}: {i * per_sheet}–{(i + 1) * per_sheet - 1} s'

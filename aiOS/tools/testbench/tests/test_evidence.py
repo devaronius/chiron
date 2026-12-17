@@ -455,6 +455,21 @@ class GivenWhatTheDryRunLeft(PackageCase):
             self.assertTrue((self.pkg / 'flow-2.mp4').is_file())
             (self.pkg / 'video').unlink()
 
+    def test_when_a_recording_is_named_in_capitals_then_collect_moves_it(self):
+        (self.pkg / 'REC.MP4').write_bytes(b'x')
+        self.assertEqual(evidence.collect(self.pkg), ['REC.MP4 → video/REC.MP4'])
+
+    def test_when_a_folder_holds_what_it_should_not_then_it_is_named(self):
+        (self.pkg / 'logs').mkdir()
+        for rel in ('logs/net.har.zip', 'video/a.mov', 'video/notes.txt', 'logs/sub/a.txt',
+                    'screenshots/x.md'):
+            (self.pkg / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.pkg / rel).write_bytes(b'x')
+        found = ' '.join(self.found())
+        for rel in ('logs/net.har.zip', 'video/a.mov', 'video/notes.txt', 'logs/sub/a.txt',
+                    'screenshots/x.md'):
+            self.assertIn(f'{rel} is not what', found)
+
     def test_when_nothing_is_at_the_root_then_collect_says_so(self):
         self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
 
@@ -496,13 +511,18 @@ class GivenWhatTheDryRunLeft(PackageCase):
         for name, line in (('a.txt', 'body: {\\"refresh_token\\":\\"8f14e45fceea167a\\"}'),
                            ('b.txt', 'X-Refresh-Token: 8f14e45fceea167a'),
                            ('c.txt', 'GET /auth?refresh_token%3D8f14e45fceea167a'),
-                           ('d.txt', 'Authorization: Bearer: 8f14e45fceea167a5b')):
+                           ('d.txt', 'Authorization: Bearer: 8f14e45fceea167a5b'),
+                           ('e.txt', 'body: \\\\\\"refresh_token\\\\\\":\\\\\\"8f14e45fceea167a'),
+                           ('f.txt', 'data=%22refresh_token%22%3A%228f14e45fceea167a%22'),
+                           ('g.txt', 'Authorization=Bearer%208f14e45fceea167a5b'),
+                           ('h.txt', 'auth=Bearer+8f14e45fceea167a5b')):
             (self.pkg / 'logs' / name).write_text(line)
-        self.assertEqual(len(self.found()), 4)
+        self.assertEqual(len(self.found()), 8)
 
     def test_when_prose_names_a_bearer_header_then_it_passes(self):
         (self.pkg / 'report.md').write_text(
             'The request went out without a Bearer authorization header.\n'
+            'Bearer authentication/authorization is required, the server said.\n'
             'A refresh token was not sent.\n')
         self.assertEqual(self.found(), [])
 
@@ -567,6 +587,19 @@ class GivenFrames(PackageCase):
         with self.assertRaisesRegex(EvidenceError, 'not a plain folder'):
             evidence.frames(self.pkg, run=self.fake()[0])
         self.assertTrue((elsewhere / 'flow-001.png').is_file())
+
+    def test_when_ffmpeg_cuts_nothing_or_ffprobe_has_no_duration_then_it_refuses(self):
+        with self.assertRaisesRegex(EvidenceError, 'no sheet'):
+            evidence.frames(self.pkg, run=self.fake(sheets=0)[0])
+        with self.assertRaisesRegex(EvidenceError, 'no duration'):
+            evidence.frames(self.pkg, run=self.fake(seconds='N/A')[0])
+
+    def test_when_a_video_name_holds_a_percent_then_ffmpeg_is_given_it_escaped(self):
+        (self.pkg / 'video/flow.mp4').rename(self.pkg / 'video/run%d.mp4')
+        run, calls = self.fake()
+        with self.assertRaises(EvidenceError):   # the fake writes the escaped name as given
+            evidence.frames(self.pkg, run=run)
+        self.assertTrue(calls[1][-1].endswith('run%%d-%03d.png'))
 
     def test_when_there_is_no_video_then_it_says_to_collect(self):
         (self.pkg / 'video/flow.mp4').unlink()

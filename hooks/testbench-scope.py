@@ -1202,13 +1202,13 @@ def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
     The words are what the shell will pass: `commands()` has already refused `$(…)`,
     globs and every shape it could not read as plain words."""
     named = ', '.join(SCRIPTS) or 'nothing (no evidence client is configured for this repo)'
-    if _setup_script(words, cwd):
-        return None
     if any(pathlib.PurePath(word.split('=', 1)[-1]).name == 'pr.py' for word in words[1:]):
         return ('`pr.py` is the inspector\'s pull-request client, and what it posts is signed '
                 'as the Inspector. The testbench never posts as the Inspector and never '
                 f'approves: attach the evidence package with {named}, and leave the verdict '
                 'to the Inspector and the human.')
+    if _setup_script(words, cwd):
+        return None
     if len(words) < 2 or not any(_land(words[1], cwd) == _land(script, REPO_ROOT)
                                  for script in SCRIPTS):
         setups = '; '.join(f'`python3 {entry}`' for entry in SETUP_SCRIPTS)
