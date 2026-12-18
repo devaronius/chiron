@@ -329,8 +329,9 @@ The testbench's keys, and its project note:
 | `agents.testbench.appIds` | the app ids an uninstall may name: the app under test per platform (`com.example.app.dev`), so a listed phone loses only that app | `[]` |
 
 The testbench cannot run without `aiOS/runbooks/local/testbench.md`: the project's build
-commands (profile for a phone, debug for a simulator), its app id, how a test account signs in, the device CLI's commands
-for opening the app, recording, screenshots and frame timings, and optionally its known
+commands (profile for a phone, debug for a simulator), its app id, how a test account signs in, its test accounts by
+state, the device CLI's commands for listing the installed apps, opening the app, recording, screenshots, reading the
+log and the network, and frame timings, and optionally its known
 flows. The runbook's *What `local/testbench.md` holds* lists the sections. It records on a connected phone when
 one is listed, else on a simulator. Timings from a phone come from a profile build; on a
 simulator or emulator the package says they are not the app's real performance.
