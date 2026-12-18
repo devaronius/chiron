@@ -1,0 +1,92 @@
+"""What the librarian's spec-vs-code step reads: each active effort and the code it names.
+
+The judgment — does the code do what the note specifies? — is the model's, in the daily
+sweep (`librarian.runbook.md`, step 5). This module does the part a script can: which
+efforts are active, which of the paths each one names exist as code, which efforts the
+sweep must leave alone, and which disagreements a person already promoted to an open item
+that is still open, so the sweep does not propose them again.
+
+    spec-check.py            JSON: {"efforts": [...], "skipped": [...]}
+
+An effort is a note under `efforts/works/` with `status: active`. A note marked
+`[branch:: effort/<slug>]` is skipped: the copy on the base branch is stale by design, so
+judging it against the code would report the effort's own progress as drift.
+
+A promoted disagreement is an open item in the effort note whose description starts
+`Spec vs code:`; its `title::` is the proposal's title, which is how a rerun knows it.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+
+from aios.vault.open_items.items import (
+    BACKTICKED, PATHISH, bare_path_re, branch_of, path_roots, scan_notes)
+from aios.vault.vault_lib import Vault, parse_frontmatter
+
+# The prefix a promoted disagreement's description starts with.
+PREFIX = "Spec vs code:"
+WORKS = "efforts/works/"
+
+
+def named_paths(text: str, roots: tuple[str, ...]) -> list[str]:
+    """Every path the note names, in order, de-duplicated: backticked anywhere, bare only
+    under a known repo folder ([roots]). Whether it exists is the caller's question."""
+    out: list[str] = []
+    for m in BACKTICKED.finditer(text):
+        t = m.group(1).strip().rstrip(",;:.")
+        if PATHISH.match(t) and "/" in t and t not in out:
+            out.append(t)
+    bare = bare_path_re(roots)
+    if bare is not None:
+        for m in bare.finditer(BACKTICKED.sub(lambda m: " " * len(m.group()), text)):
+            t = m.group(1).rstrip(",;:.")
+            if t not in out:
+                out.append(t)
+    return out
+
+
+def _is_code(vault: Vault, rel: str) -> bool:
+    """A path inside the repo that exists and is not part of the vault."""
+    root = vault.repo_root.resolve()
+    path = (vault.repo_root / rel).resolve()
+    if not path.is_relative_to(root) or not path.exists():
+        return False
+    notes = ((vault.source, vault.wiki) if vault.config["vaultAtRepoRoot"]
+             else (vault.root,))
+    return not any(path.is_relative_to(n.resolve()) for n in notes)
+
+
+def survey(vault: Vault) -> dict:
+    """The active efforts, each with the code it names and the disagreements already
+    raised, and the efforts the sweep must leave alone, with why."""
+    roots = path_roots(vault)
+    notes = []
+    for path in sorted((vault.source / WORKS).glob("*.md")):
+        rel = path.relative_to(vault.source).as_posix()
+        notes.append((rel, path.read_text(encoding="utf-8")))
+    items = scan_notes(notes)
+    efforts, skipped = [], []
+    for rel, text in notes:
+        status = str(parse_frontmatter(text)[0].get("status") or "").strip().lower()
+        if status != "active":
+            continue
+        branch = branch_of(rel, text)
+        if branch:
+            skipped.append({"note": rel, "why": f"runs on {branch}; the copy here is stale"})
+            continue
+        code = [p for p in named_paths(text, roots) if _is_code(vault, p)]
+        raised = [i.title for i in items
+                  if i.src == rel and i.status != "done" and i.desc.startswith(PREFIX)]
+        efforts.append({"note": rel, "code": code, "raised": raised})
+    return {"efforts": efforts, "skipped": skipped}
+
+
+def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
+    ap = argparse.ArgumentParser(
+        description="List each active effort, the code it names and the spec-vs-code "
+                    "disagreements already raised on it, as JSON.")
+    ap.parse_args(argv)
+    vault = vault or Vault.default()
+    print(json.dumps(survey(vault), ensure_ascii=False, indent=2))
+    return 0

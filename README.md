@@ -159,6 +159,7 @@ is a compiled layer: short, single-purpose, source-traceable notes with a
 |---|---|
 | `vault-lint.py` | Is the vault well-formed? Broken links, orphans, duplicate basenames, frontmatter |
 | `contradiction-check.py` | Where does the vault disagree with itself or the code? |
+| `spec-check.py` | Which active efforts name which code, for the librarian's spec-vs-code proposals? |
 | `coverage-gap.py` | What does the vault not document at all — packages, API classes, missing calendar notes (per `calendar.cadence`)? |
 | `note-review.py` | Is *this one note* good? |
 | `wiki-sync.py` | Is the compiled wiki stale? (lives in `tools/wiki/`, with `wiki-find.py`, which searches the catalog) |

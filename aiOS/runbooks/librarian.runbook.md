@@ -3,7 +3,7 @@ up: ["[[vault-map]]"]
 tags: ["runbook", "agent", "vault"]
 related: ["[[vault-map]]", "[[skill-map]]", "[[open_item]]"]
 created: 2026-07-30
-updated: 2026-12-04
+updated: 2026-12-18
 sources: []
 aliases: ["Librarian Runbook", "librarian", "vault librarian runbook"]
 ---
@@ -119,6 +119,7 @@ Look for what no script can decide:
 - **Shipped efforts due for a stub** — the `[INFO] RETIRE` lines from `vault-lint`: an `efforts/works/` note that shipped more than 14 workdays ago and is not yet a stub. **Report only; never write the stub.** Distilling means re-verifying every claim against code and deciding which reversals become Decision blocks, which needs a human present. See [[vault-map]] → "Retiring a shipped effort".
 - **Misfiled notes** — content in the wrong atlas folder per [[vault-map]]'s taxonomy.
 - **Stale claims** — a note asserting something the code contradicts. Cite the code path; the code wins.
+- **Spec vs code** — whether each active effort's code does what its note specifies. Run `python3 aiOS/tools/vault/spec-check.py`. It prints, as JSON, each active effort with the code paths it names that exist (`code`) and the disagreements already promoted to an open item that is still open (`raised`), plus the efforts to leave alone (`skipped`: a note on its own effort branch, whose copy here is stale). For each effort with code, read what the note decided and the behaviour it states, then read those paths. Propose each disagreement on its own, titled `Spec vs code: <what differs>`, its **Why** quoting the note's line and naming the code path and what it does instead. Skip one whose `<what differs>` is already in `raised`. A path the note plans but the code lacks is no disagreement: the effort may not have built it yet. **Raise, never fix:** whether the code or the spec is wrong is a person's call, so you change neither. The project's `local/librarian.md` may narrow which paths and languages you read.
 
 Write each proposal in this shape, and keep the wording **stable between runs** so a human can tell a repeat from something new:
 
@@ -141,3 +142,4 @@ Invoked by a human rather than on a schedule, the same sweep applies with two ad
 
 - **Approved proposals.** If asked to apply a tier-2 proposal, do it — the human approval is what tier 2 was waiting for. Apply exactly what was approved and nothing adjacent. After any rename or move, re-run `vault-report.py` and confirm you did not open a coverage gap.
 - **Promotion to open items.** If a proposal should become tracked work rather than a one-off fix, add it as an [[open_item]] on the owning `efforts/` note following that concept's schema. Do not raise open items during an unattended sweep.
+  A `Spec vs code` proposal becomes an item on its effort, for the vault owner (`assignees.self`) and dated the day it is raised, so it reaches their digest: `- [ ] Spec vs code: <what differs>. <the note's line; the code path and what it does>. [title:: <what differs>] [status:: open] [assignee:: <owner>] [due:: <today>] [raised:: <today>]`. Its `title::` is what `spec-check.py` lists as `raised`, so the next sweep does not propose it again.
