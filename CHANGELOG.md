@@ -17,9 +17,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   An absolute head may now hold `*` within one path segment, never across `/` and never
   matching `.` or `..`, and a leading `~/` in the entry is the home directory, so a
   committed config holds no personal path. The command's head is matched as the shell
-  will run it: a quoted or escaped `~` is not the home directory. A globbed head gets every check a listed one
-  gets; a relative head with a `*` matches nothing, since the scratchpad the CLI runs from
-  is writable by the testbench.
+  will run it: a quoted or escaped `~` is not the home directory. A globbed head gets
+  every check a listed one gets; a relative head with a `*` matches nothing, since the
+  scratchpad the CLI runs from is writable by the testbench.
 
 ## [4.10.0] — 2026-12-18
 

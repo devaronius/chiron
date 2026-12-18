@@ -633,6 +633,19 @@ class TestDeviceCli(TempTree):
             with self.subTest(head=head):
                 self.assertRefused(f'{head} screenshot shot.png')
 
+    def test_a_home_entry_without_a_glob_matches_the_home_head_only(self):
+        # The entry's `~/` is the home directory, with or without a `*`.
+        home = mock.patch.dict(os.environ, {'HOME': str(self.base)})
+        home.start()
+        self.addCleanup(home.stop)
+        with mock.patch.object(scope, 'DEVICE_PREFIXES', [('~/bin/agent-device', 'open')]):
+            self.assertAllowed(f'{self.base}/bin/agent-device open x')
+            self.assertAllowed('~/bin/agent-device open x')
+            for head in ("'~/bin/agent-device'", '"~/bin/agent-device"',
+                         '\\~/bin/agent-device', f'{self.base}/other/agent-device'):
+                with self.subTest(head=head):
+                    self.assertRefused(f'{head} open x')
+
     def test_a_relative_glob_head_matches_nothing(self):
         # The CLI runs from the scratchpad, which the testbench writes into.
         with mock.patch.object(scope, 'DEVICE_PREFIXES', [('*/agent-device',)]):

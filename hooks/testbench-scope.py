@@ -1272,9 +1272,10 @@ def _head_matches(pattern: str, head: str) -> bool:
     A leading `~/` in the pattern is the home directory, so a committed config holds no
     personal path. The head is compared as the tokenizer gave it, which already expanded
     an unquoted `~`: a quoted or escaped `~` stays literal, as the shell leaves it, and
-    runs a relative path (#160, QA pass 1). Without a `*` the two must then be equal. With one, the pattern must be absolute and the head must have as many path
-    segments: each `*` matches within its segment, never across `/`, and a segment it
-    matches is never empty, `.` or `..`. A relative pattern with a `*` matches nothing,
+    runs a relative path (#160, QA pass 1). Without a `*` the two must then be equal.
+    With one, the pattern must be absolute and the head must have as many path segments:
+    each `*` matches within its segment, never across `/`, and a segment it matches is
+    never empty, `.` or `..`. A relative pattern with a `*` matches nothing,
     since the scratchpad the CLI runs from is a folder the testbench writes into (#160)."""
     pattern = os.path.expanduser(pattern)
     if '*' not in pattern:
@@ -1297,6 +1298,8 @@ def _head_matches(pattern: str, head: str) -> bool:
 def _is_device_head(head: str) -> bool:
     """Whether [head] is the device CLI: a head `agents.testbench.deviceCli` lists."""
     return any(_head_matches(prefix[0], head) for prefix in DEVICE_PREFIXES)
+
+
 #: The options whose value the device CLI writes, and the file kinds it writes.
 DEVICE_OUT_OPTIONS = ('--out', '--output')
 #: Device CLI options that point it away from this machine's devices or load code: a
