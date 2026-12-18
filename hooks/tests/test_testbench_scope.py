@@ -631,7 +631,7 @@ class TestDeviceCli(TempTree):
                      '"~/.t3/userdata/device/targets/t3-abc/agent-device"',
                      '\\~/.t3/userdata/device/targets/t3-abc/agent-device'):
             with self.subTest(head=head):
-                self.assertRefused(f'{head} screenshot shot.png')
+                self.assertIn('not on it', self.assertRefused(f'{head} screenshot shot.png'))
 
     def test_a_home_entry_without_a_glob_matches_the_home_head_only(self):
         # The entry's `~/` is the home directory, with or without a `*`.
@@ -644,7 +644,7 @@ class TestDeviceCli(TempTree):
             for head in ("'~/bin/agent-device'", '"~/bin/agent-device"',
                          '\\~/bin/agent-device', f'{self.base}/other/agent-device'):
                 with self.subTest(head=head):
-                    self.assertRefused(f'{head} open x')
+                    self.assertIn('not on it', self.assertRefused(f'{head} open x'))
 
     def test_a_relative_glob_head_matches_nothing(self):
         # The CLI runs from the scratchpad, which the testbench writes into.
