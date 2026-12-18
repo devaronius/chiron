@@ -18,8 +18,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   wrong is a person's call. It raises no open item unattended either; a person promotes a
   proposal on demand, and the runbook gives the item's shape (for the vault owner, dated the
   day raised). New `aiOS/tools/vault/spec-check.py` prints, as JSON, each active effort with
-  the code paths it names that exist and the disagreements already promoted and still open,
-  which the sweep does not propose again. A note on its own effort branch is skipped. The
+  the code paths it names that exist (narrower than a top-level folder, line references
+  dropped) and the disagreements already promoted and still open, which the sweep does not
+  propose again. A note on its own effort branch is skipped. The
   contradiction-check detectors are unchanged.
 
 - **A `plan` item type, so a person approves an agent's plan before it builds** (#150).

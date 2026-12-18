@@ -13,20 +13,38 @@ An effort is a note under `efforts/works/` with `status: active`. A note marked
 judging it against the code would report the effort's own progress as drift.
 
 A promoted disagreement is an open item in the effort note whose description starts
-`Spec vs code:`; its `title::` is the proposal's title, which is how a rerun knows it.
+`Spec vs code: <what differs>.`; its `title::`, else that `<what differs>`, is how a rerun
+knows it.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import re
 
 from aios.vault.open_items.items import (
     BACKTICKED, PATHISH, bare_path_re, branch_of, path_roots, scan_notes)
 from aios.vault.vault_lib import Vault, parse_frontmatter
 
-# The prefix a promoted disagreement's description starts with.
-PREFIX = "Spec vs code:"
+# The prefix a promoted disagreement's description starts with, any case, bold or not.
+PREFIX = "spec vs code:"
 WORKS = "efforts/works/"
+# A line reference after a path: `pin.dart:42`, `pin.dart:42-60`, `pin.dart#L42`.
+LINE_REF = re.compile(r"(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)$")
+
+
+def _path(token: str) -> str:
+    return LINE_REF.sub("", token.strip().rstrip(",;:."))
+
+
+def raised_key(desc: str) -> str | None:
+    """`<what differs>` of a promoted disagreement, from its description: the text after
+    the prefix up to the first full stop. None when the item is no promoted one."""
+    text = desc.strip().lstrip("*").strip()
+    if not text.lower().startswith(PREFIX):
+        return None
+    rest = text[len(PREFIX):].lstrip("*").strip()
+    return re.split(r"\.(?:\s|$)", rest, maxsplit=1)[0].strip()
 
 
 def named_paths(text: str, roots: tuple[str, ...]) -> list[str]:
@@ -34,13 +52,13 @@ def named_paths(text: str, roots: tuple[str, ...]) -> list[str]:
     under a known repo folder ([roots]). Whether it exists is the caller's question."""
     out: list[str] = []
     for m in BACKTICKED.finditer(text):
-        t = m.group(1).strip().rstrip(",;:.")
+        t = _path(m.group(1))
         if PATHISH.match(t) and "/" in t and t not in out:
             out.append(t)
     bare = bare_path_re(roots)
     if bare is not None:
         for m in bare.finditer(BACKTICKED.sub(lambda m: " " * len(m.group()), text)):
-            t = m.group(1).rstrip(",;:.")
+            t = _path(m.group(1))
             if t not in out:
                 out.append(t)
     return out
@@ -69,7 +87,6 @@ def survey(vault: Vault) -> dict:
     for path in sorted((vault.source / WORKS).glob("*.md")):
         rel = path.relative_to(vault.source).as_posix()
         notes.append((rel, path.read_text(encoding="utf-8")))
-    items = scan_notes(notes)
     efforts, skipped = [], []
     for rel, text in notes:
         status = str(parse_frontmatter(text)[0].get("status") or "").strip().lower()
@@ -80,8 +97,10 @@ def survey(vault: Vault) -> dict:
             skipped.append({"note": rel, "why": f"runs on {branch}; the copy here is stale"})
             continue
         code = [p for p in named_paths(text, roots) if _is_code(vault, p)]
-        raised = [i.title for i in items
-                  if i.src == rel and i.status != "done" and i.desc.startswith(PREFIX)]
+        # One note at a time: the scan de-duplicates descriptions across notes, which
+        # would hide one effort's item behind the same wording in another.
+        raised = [i.title or raised_key(i.desc) for i in scan_notes([(rel, text)])
+                  if i.status != "done" and raised_key(i.desc) is not None]
         efforts.append({"note": rel, "code": code, "raised": raised})
     return {"efforts": efforts, "skipped": skipped}
 

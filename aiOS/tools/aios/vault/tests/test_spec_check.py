@@ -107,6 +107,41 @@ class TestSurvey(unittest.TestCase):
                                  '- [ ] Pick the PIN copy [title:: PIN copy] [status:: open]\n'))
         self.assertEqual(self.entry('pin')['raised'], ['PIN length is six, not four'])
 
+    def test_an_item_promoted_without_a_title_is_known_by_its_description(self):
+        self.write('pin', effort('active',
+                                 'Built in `modules/auth/lib/pin.dart`.\n\n'
+                                 '- [ ] Spec vs code: PIN length is six, not four. The note '
+                                 'says four. [status:: open] [raised:: 2026-12-18]\n'
+                                 '- [ ] **spec vs code:** lock delay is 10 s [status:: open]\n'))
+        self.assertEqual(self.entry('pin')['raised'],
+                         ['PIN length is six, not four', 'lock delay is 10 s'])
+
+    def test_the_same_item_in_two_efforts_is_raised_in_both(self):
+        line = ('- [ ] Spec vs code: the pad allows six digits. [title:: PIN length] '
+                '[status:: open]\n')
+        for name in ('pin', 'lock'):
+            self.write(name, effort('active', f'Built in `modules/auth/lib/pin.dart`.\n\n{line}'))
+        self.assertEqual([self.entry(n)['raised'] for n in ('pin', 'lock')],
+                         [['PIN length'], ['PIN length']])
+
+    def test_a_line_reference_after_a_path_is_dropped(self):
+        for ref in (':42', ':42-60', '#L7', '#L7-L9'):
+            self.write('pin', effort('active', f'See `modules/auth/lib/pin.dart{ref}`.'))
+            self.assertEqual(self.entry('pin')['code'], ['modules/auth/lib/pin.dart'], ref)
+
+    def test_a_vault_at_the_repo_root_keeps_its_code(self):
+        # There `vault/` and `wiki/` are the notes, and everything else may be code.
+        config = {**DEFAULT_CONFIG, 'vaultAtRepoRoot': True, 'pathRoots': ['modules']}
+        vault = Vault(config, repo_root=self.repo, aios_dir=self.repo / 'aiOS')
+        works = vault.source / 'efforts' / 'works'
+        works.mkdir(parents=True)
+        (vault.wiki / 'topics').mkdir(parents=True)
+        (vault.wiki / 'topics' / 'pin.md').write_text('# pin\n')
+        (works / 'pin.md').write_text(effort('active', 'Built in `modules/auth/lib/pin.dart`; '
+                                                      'see `wiki/topics/pin.md`.'))
+        [only] = spec_check.survey(vault)['efforts']
+        self.assertEqual(only['code'], ['modules/auth/lib/pin.dart'])
+
     def test_a_rerun_with_nothing_changed_reads_the_same(self):
         self.write('pin', effort('active', 'Built in `modules/auth/lib/pin.dart`.'))
         self.assertEqual(self.survey(), self.survey())
