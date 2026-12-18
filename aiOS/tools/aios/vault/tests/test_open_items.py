@@ -1345,6 +1345,181 @@ class TestFrontier(unittest.TestCase):
         self.assertEqual(self.descs(claims), ['write the code copy'])
 
 
+class TestAPlanHoldsItsBuildUntilAPersonApproves(unittest.TestCase):
+    """`needs:: plan` (#150): an agent writes a plan, a person approves it, and the build
+    naming it in `after::` reaches the frontier only then. Approval is the line
+    `→ <date> approved: <person>` under the plan; done without it, the plan holds."""
+
+    PLAN = 'Plan the PIN screen build'
+
+    def scan(self, plan_status='open', approval=''):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        note = root / 'efforts' / 'works' / 'onboarding.md'
+        note.parent.mkdir(parents=True)
+        box = 'x' if plan_status == 'done' else ' '
+        note.write_text(
+            f'- [{box}] {self.PLAN} [needs:: plan] [status:: {plan_status}] [assignee:: stefan]\n'
+            + approval
+            + f'- [ ] Build the PIN screen [needs:: task] [after:: {oi.item_id(self.PLAN)}] '
+              '[status:: open] [assignee:: stefan]\n',
+            encoding='utf-8')
+        return oi.scan(TODAY, root)
+
+    def frontier(self, items):
+        return [i.desc for i in oi.frontier(items, 'onboarding', {}, TODAY, self_handle=SELF)]
+
+    def test_a_build_waiting_on_an_open_plan_is_not_on_the_frontier(self):
+        self.assertEqual(self.frontier(self.scan()), [self.PLAN])
+
+    def test_a_written_plan_waiting_on_its_approver_is_off_the_frontier(self):
+        # The plan session ends by blocking the plan on its approver (dispatch tells it
+        # to), so it is not dispatched again and its build still waits.
+        items = self.scan('blocked')
+        self.assertEqual(self.frontier(items), [])
+
+    def test_an_approved_plan_puts_the_build_on_the_frontier(self):
+        items = self.scan('done', '  → 2026-09-30 approved: stefan\n')
+        self.assertEqual(self.frontier(items), ['Build the PIN screen'])
+        self.assertEqual(next(i for i in items if i.desc == self.PLAN).approved, 'stefan')
+
+    def test_a_plan_done_without_approval_holds_the_build(self):
+        items = self.scan('done', '  → 2026-09-30 done: plan written\n')
+        self.assertEqual(self.frontier(items), [])
+        build = next(i for i in items if i.desc == 'Build the PIN screen')
+        self.assertFalse(oi.is_ready(build, TODAY, items))
+
+    def test_the_agent_cannot_approve(self):
+        items = self.scan('done', '  → 2026-09-30 approved: agent\n')
+        self.assertEqual(self.frontier(items), [])
+
+    def test_an_approval_under_another_item_does_not_count(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        note = root / 'efforts' / 'works' / 'onboarding.md'
+        note.parent.mkdir(parents=True)
+        note.write_text(
+            f'- [x] {self.PLAN} [needs:: plan] [status:: done] [assignee:: stefan]\n'
+            '- [x] Pick the PIN length [needs:: grill] [status:: done] [assignee:: stefan]\n'
+            '  → 2026-09-30 approved: stefan\n'
+            '\n'
+            '  → 2026-09-30 approved: stefan\n',
+            encoding='utf-8')
+        plan = next(i for i in oi.scan(TODAY, root) if i.desc == self.PLAN)
+        self.assertEqual(plan.approved, '')
+
+    def test_an_approval_after_the_item_has_ended_does_not_count(self):
+        # A blank line or a line of prose ends the item: an indented line after it is
+        # not the plan's, however it reads.
+        for gap in ('\n', '   \n', 'Some prose about the build.\n'):
+            tmp = tempfile.TemporaryDirectory()
+            self.addCleanup(tmp.cleanup)
+            root = pathlib.Path(tmp.name)
+            note = root / 'efforts' / 'works' / 'onboarding.md'
+            note.parent.mkdir(parents=True)
+            note.write_text(
+                f'- [x] {self.PLAN} [needs:: plan] [status:: done] [assignee:: stefan]\n'
+                + gap + '  → 2026-09-30 approved: stefan\n', encoding='utf-8')
+            plan = next(i for i in oi.scan(TODAY, root) if i.desc == self.PLAN)
+            self.assertEqual(plan.approved, '', repr(gap))
+
+    def test_the_type_is_read_whatever_its_case(self):
+        # `[needs:: Plan]` is a plan: a capital must not open the gate for the queue.
+        for needs in ('Plan', 'PLAN', ' plan'):
+            plan = item(self.PLAN, status='done')
+            plan.needs = needs
+            build = item('build the PIN screen')
+            build.after = [oi.item_id(self.PLAN)]
+            self.assertFalse(oi.blockers_done(build, [plan, build]), needs)
+
+    def test_an_approval_after_the_plan_text_is_read(self):
+        # The layout dispatch asks the plan session for: indented bullets under the item.
+        # The approver signs below them, with a checkbox-free plan in between.
+        items = self.scan('done', '  - Build the screen from the cca_ui_kit pad.\n'
+                                  '    - Reuse the PIN cubit.\n'
+                                  '  - Test it with a pumped widget tree.\n'
+                                  '  → 2026-09-30 approved: stefan\n')
+        self.assertEqual(next(i for i in items if i.desc == self.PLAN).approved, 'stefan')
+        self.assertEqual(self.frontier(items), ['Build the PIN screen'])
+
+    def test_a_nested_checkbox_ends_the_item(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        note = root / 'efforts' / 'works' / 'onboarding.md'
+        note.parent.mkdir(parents=True)
+        note.write_text(
+            f'- [x] {self.PLAN} [needs:: plan] [status:: done] [assignee:: stefan]\n'
+            '  - [ ] a step written as a checkbox\n'
+            '  → 2026-09-30 approved: stefan\n', encoding='utf-8')
+        plan = next(i for i in oi.scan(TODAY, root) if i.desc == self.PLAN)
+        self.assertEqual(plan.approved, '')
+
+    def test_a_written_plan_dated_today_reaches_the_approvers_digest(self):
+        plan = item(self.PLAN, status='blocked', assignee='stefan', due=TODAY.isoformat())
+        plan.needs = 'plan'
+        self.assertIn(self.PLAN, oi.render_lane([plan], 'mine', TODAY, show_all=False,
+                                                self_handle=SELF))
+        # A claim the plan session kept would withhold it, which is why dispatch tells
+        # the session to release it.
+        held = {oi.item_id(self.PLAN): 't3/plan-session'}
+        self.assertNotIn(self.PLAN, oi.render_lane([plan], 'mine', TODAY, show_all=False,
+                                                   claims=held, self_handle=SELF))
+
+    def test_a_code_fence_ends_the_item(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        note = root / 'efforts' / 'works' / 'onboarding.md'
+        note.parent.mkdir(parents=True)
+        note.write_text(
+            f'- [x] {self.PLAN} [needs:: plan] [status:: done] [assignee:: stefan]\n'
+            '  ```\n  example\n  ```\n'
+            '  → 2026-09-30 approved: stefan\n', encoding='utf-8')
+        plan = next(i for i in oi.scan(TODAY, root) if i.desc == self.PLAN)
+        self.assertEqual(plan.approved, '')
+
+    def test_the_task_flow_draws_an_unapproved_plan_as_blocked(self):
+        def states(items):
+            model = oi.flow_model(items, 'onboarding', {})
+            return {n['desc']: n['kind'] for n in model['nodes'] if 'desc' in n}
+        held = states(self.scan('done', '  → 2026-09-30 done: plan written\n'))
+        self.assertEqual(held[self.PLAN], 'blocked')
+        released = states(self.scan('done', '  → 2026-09-30 approved: stefan\n'))
+        self.assertEqual(released[self.PLAN], 'done')
+
+    def test_an_approval_line_leaves_the_id_alone(self):
+        items = self.scan('done', '  → 2026-09-30 approved: stefan\n')
+        self.assertIn(self.PLAN, [i.desc for i in items])
+
+    def test_only_a_plan_needs_approval(self):
+        done = item('pick the PIN length', status='done')
+        done.needs = 'grill'
+        build = item('build the PIN screen')
+        build.after = [oi.item_id('pick the PIN length')]
+        self.assertTrue(oi.blockers_done(build, [done, build]))
+
+    def _ledger_run(self, items):
+        out = io.StringIO()
+        with mock.patch.object(oi_cli, 'scan', return_value=items), \
+             mock.patch.object(oi_cli, 'release_claims', return_value=[]), \
+             contextlib.redirect_stdout(out):
+            self.assertEqual(oi.main([], vault=temp_vault(self)), 0)
+        return out.getvalue()
+
+    def test_the_ledger_names_a_plan_done_without_approval(self):
+        out = self._ledger_run(self.scan('done', '  → 2026-09-30 done: plan written\n'))
+        self.assertIn('⚠️', out)
+        self.assertIn('approved:', out)
+        self.assertIn(self.PLAN, out)
+
+    def test_the_ledger_is_quiet_about_an_approved_or_open_plan(self):
+        for items in (self.scan('done', '  → 2026-09-30 approved: stefan\n'), self.scan()):
+            self.assertNotIn(self.PLAN, self._ledger_run(items))
+
+
 class TestDanglingAfterIsSurfaced(unittest.TestCase):
     """A broken edge holds its item silently unless the digest says why."""
 

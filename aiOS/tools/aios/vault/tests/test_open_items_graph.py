@@ -195,7 +195,7 @@ class EdgeKindsAndTypes(unittest.TestCase):
         # word — which is how a new `needs::` value goes unnoticed on the shape. The
         # values are the wayfinder skill's table; flow maps them to a fill the same way.
         from aios.vault.open_items.flow import NEEDS_TO_TYPE  # noqa: PLC0415
-        for needs in ('research', 'review', 'grill', 'prototype', 'task'):
+        for needs in ('research', 'review', 'grill', 'prototype', 'plan', 'task'):
             self.assertIn(NEEDS_TO_TYPE.get(needs, needs), wg.TYPE_STYLES, f'{needs} has no fill')
 
 

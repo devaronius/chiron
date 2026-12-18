@@ -63,6 +63,26 @@ class TestTheRoutes(unittest.TestCase):
         self.assertIn(f'open-items.py --claim {item_id(GRILL)}', entry['prompt'])
         self.assertIn(f'{NOTES}/efforts/works/{EFFORT}.md', entry['prompt'])
 
+    def test_a_plan_session_hands_the_plan_to_its_approver(self):
+        # Left open, a written plan is back on the frontier once its claim lapses, and a
+        # second session could rewrite it before anyone approved it.
+        plan = 'Plan how the code screen is built'
+        entry = routed(f'{plan}. [needs:: plan] [status:: open] [assignee:: stefan]')[
+            item_id(plan)]
+        self.assertEqual(entry['route'], 'thread')
+        self.assertIn('[status:: blocked] [assignee:: stefan] [due:: <today, YYYY-MM-DD>]',
+                      entry['prompt'])
+        # Still claimed, the plan would be withheld from the approver's digest that day.
+        self.assertIn(f'open-items.py --release {item_id(plan)}', entry['prompt'])
+        self.assertIn(f'{plan}. Write the plan', entry['prompt'])
+        self.assertIn('indented bullet lines directly under the item', entry['prompt'])
+        self.assertIn('Never mark it done', entry['prompt'])
+
+    def test_only_a_plan_session_is_told_to_hand_it_over(self):
+        entry = routed(f'{GRILL}. [needs:: grill] [status:: open] [assignee:: stefan]')[
+            item_id(GRILL)]
+        self.assertNotIn('[status:: blocked]', entry['prompt'])
+
     def test_the_queues_item_stays_the_queues_and_a_colleagues_is_not_taken(self):
         plan = routed(f'{RESEARCH}. [needs:: task] [status:: open] [assignee:: agent]',
                       f'{GRILL}. [needs:: grill] [status:: open] [assignee:: willem]')

@@ -68,6 +68,7 @@ TYPE_STYLES = {
     'research': ('#8a6a12', '#4a3a0c', '#ffd166', 'amber'),
     'review': ('#8a3a52', '#4a1f2c', '#f2a0b6', 'rose'),
     'prototype': ('#6a3d7c', '#3d2449', '#d8b4e8', 'violet'),
+    'plan': ('#1f6f6a', '#123f3c', '#7fd1c7', 'teal'),
     'grilling': ('#2d6a4f', '#1a3f2f', '#95d5b2', 'green'),
     'task': ('#1d4e89', '#14304f', '#8ecae6', 'blue'),
     'build': ('#5a4632', '#332820', '#e0b088', 'bronze'),

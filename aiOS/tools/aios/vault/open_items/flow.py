@@ -11,7 +11,7 @@ from pathlib import Path
 
 from aios.vault.open_items import graph
 from aios.vault.open_items.claims import claims_dir, read_claims
-from aios.vault.open_items.items import (Item, blockers_done, efforts_done, item_id, scan,
+from aios.vault.open_items.items import (Item, approved, blockers_done, efforts_done, item_id, scan,
                                         seen_by, sort_key, ticket_of)
 
 
@@ -136,7 +136,8 @@ def flow_model(items, effort: str, claims: dict[str, str]) -> dict:
 
     def kind(i: Item) -> str:
         if i.status == "done":
-            return "done"
+            # A plan done without a person's approval still waits on that person.
+            return "done" if approved(i) else "blocked"
         if item_id(i.desc) in claims:
             return "claimed"
         if (i.status == "blocked" or not blockers_done(i, items)

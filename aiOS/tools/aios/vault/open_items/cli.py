@@ -19,7 +19,7 @@ from aios.vault.open_items.flow import (
     IDLE_SECONDS, make_server, panel, panel_file, show, render_coverage, render_flow,
     render_frontier, redraw_graphs, serve_until_idle)
 from aios.vault.open_items.items import (assignee_for, dangling_after, path_roots, scan,
-                                        unknown_efforts, untethered_stories)
+                                        unapproved_plans, unknown_efforts, untethered_stories)
 from aios.vault.open_items.ledger import lane_json, ledger_path, render, render_lane
 from aios.vault.vault_lib import Vault
 
@@ -205,6 +205,9 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
             print(f"  ⚠️  `after:: {ref}` names no item — {it.desc} [{it.src}]")
     for it, name in unknown_efforts(items):
         print(f"  ⚠️  `blocked-by:: [[{name}]]` names no effort note — {it.desc} [{it.src}]")
+    for it in unapproved_plans(items):
+        print(f"  ⚠️  plan done with no approval read (an indented `→ <date> approved: <person>` "
+              f"directly under it): what waits on it stays held — {it.desc} [{it.src}]")
     # Wayfinder's hand-off done-test: every handed-off story placed in the task flow.
     for it, missing in untethered_stories(items):
         print(f"  ⚠️  ticketed item lacks {', '.join(missing)}: the task flow cannot "
