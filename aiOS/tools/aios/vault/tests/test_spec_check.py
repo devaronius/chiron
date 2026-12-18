@@ -66,6 +66,11 @@ class TestSurvey(unittest.TestCase):
         (self.vault.source / 'atlas' / 'concepts' / 'pin.md').write_text('# pin\n')
         self.assertEqual(self.entry('pin')['code'], ['modules/auth/lib/pin.dart'])
 
+    def test_a_top_level_folder_is_a_pointer_not_code(self):
+        self.write('pin', effort('active', 'Nothing in `modules/` or `modules` or `./modules/` '
+                                           'yet; the pad is `modules/auth`.'))
+        self.assertEqual(self.entry('pin')['code'], ['modules/auth'])
+
     def test_a_bare_path_under_a_project_root_counts(self):
         self.write('pin', effort('active', 'The pad lives in modules/auth/lib/pin.dart today.'))
         self.assertEqual(self.entry('pin')['code'], ['modules/auth/lib/pin.dart'])

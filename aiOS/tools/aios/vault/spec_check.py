@@ -47,7 +47,11 @@ def named_paths(text: str, roots: tuple[str, ...]) -> list[str]:
 
 
 def _is_code(vault: Vault, rel: str) -> bool:
-    """A path inside the repo that exists and is not part of the vault."""
+    """A path inside the repo that exists, is not part of the vault, and is narrower than
+    a top-level folder: a note that says "everything under `apps/`" points at the whole
+    codebase, not at code to read."""
+    if len([p for p in rel.split("/") if p not in ("", ".")]) < 2:
+        return False
     root = vault.repo_root.resolve()
     path = (vault.repo_root / rel).resolve()
     if not path.is_relative_to(root) or not path.exists():
