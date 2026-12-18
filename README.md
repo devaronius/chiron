@@ -328,11 +328,9 @@ The testbench's keys, and its project note:
 | `agents.testbench.wipeSerials` | the adb serials of phones the testbench may uninstall the app from, before installing its build. An uninstall wipes the app's data, so list only test phones; on any other phone holding the app the run stops and reports. Beside it the hook allows only `adb -s <serial> shell settings get global zen_mode` and `… shell cmd notification set_dnd <state>`, for Do Not Disturb. adb is never a build command or device CLI, whatever `buildCommands` or `deviceCli` lists: listed, it would bring back every other adb verb | `[]` |
 | `agents.testbench.appIds` | the app ids an uninstall may name: the app under test per platform (`com.example.app.dev`), so a listed phone loses only that app | `[]` |
 
-The testbench cannot run without `aiOS/runbooks/local/testbench.md`: the project's build
-commands (profile for a phone, debug for a simulator), its app id, how a test account signs in, its test accounts by
-state, the device CLI's commands for listing the installed apps, opening the app, recording, screenshots, reading the
-log and the network, and frame timings, and optionally its known
-flows. The runbook's *What `local/testbench.md` holds* lists the sections. It records on a connected phone when
+The testbench cannot run without `aiOS/runbooks/local/testbench.md`: the project's build, app,
+sign-in, accounts, device CLI and, optionally, its known flows. The runbook's *What `local/testbench.md` holds*
+says what each section must name; a command the note lacks stops the run. It records on a connected phone when
 one is listed, else on a simulator. Timings from a phone come from a profile build; on a
 simulator or emulator the package says they are not the app's real performance.
 

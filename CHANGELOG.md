@@ -50,7 +50,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `tb-evidence-<flow>` folder directly in the scratchpad, holding no `.git`. A project
   narrows it further in `.claude/hooks/local/testbench_toolchain.py`. It records on a connected phone when
   one is listed, else on a simulator; it cannot tell the app under test from another app on
-  a phone, so "only the app under test" stays the agent's to keep. A project's build, app, sign-in, device CLI and flows go in
+  a phone, so "only the app under test" stays the agent's to keep. A project's build, app, sign-in, accounts, device CLI and flows go in
   `aiOS/runbooks/local/testbench.md`, without which it stops. Two things differ from the
   issue: **frame timings come from a profile build on a phone**, or from a debug build on a
   simulator, labelled there as not real performance in the package and each comment,

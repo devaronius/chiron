@@ -82,7 +82,7 @@ behaviour lives in a vendor-neutral runbook under `/aiOS/runbooks/`; the file in
 | Record one flow on a device (a phone first, else a simulator) at a named commit as one evidence package and attach it to each ticket in the flow; never approves | **testbench** | [testbench](/aiOS/runbooks/testbench.runbook.md) |
 
 **The testbench needs its project note before it can run at all**: `local/testbench.md`, beside
-its runbook, names the build, the app, the sign-in, the test accounts, the device CLI (installed apps, recording, screenshots, the log and the network) and the flows; without it the testbench
+its runbook, names the build, the app, the sign-in, the accounts, the device CLI and the flows, as the runbook's *What `local/testbench.md` holds* lists them; without it the testbench
 stops and says so. Inspector vs. testbench: the inspector reads a change and runs its tests;
 the testbench runs the app and records what a user would see, for the owner's verdict.
 

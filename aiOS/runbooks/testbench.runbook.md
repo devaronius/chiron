@@ -10,7 +10,7 @@ aliases: ["Testbench Runbook", "testbench"]
 
 # Testbench — Flow Evidence Runbook
 
-> **Project notes.** Read `local/testbench.md` in this folder before acting. It holds this project's build, app, sign-in, device CLI and flows, and where it is more specific it wins. **Without it you cannot build or drive anything: stop and say it is missing.**
+> **Project notes.** Read `local/testbench.md` in this folder before acting. It holds this project's build, app, sign-in, accounts, device CLI and flows, and where it is more specific it wins. **Without it you cannot build or drive anything: stop and say it is missing.**
 
 Instructions for recording **one flow** of the app on a device, at one commit, as **one evidence package**, and attaching that package to every ticket in the flow. This file is the **source of truth for the testbench's behaviour**.
 
