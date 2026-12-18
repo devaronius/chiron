@@ -112,9 +112,11 @@ class TestSurvey(unittest.TestCase):
                                  'Built in `modules/auth/lib/pin.dart`.\n\n'
                                  '- [ ] Spec vs code: PIN length is six, not four. The note '
                                  'says four. [status:: open] [raised:: 2026-12-18]\n'
-                                 '- [ ] **spec vs code:** lock delay is 10 s [status:: open]\n'))
+                                 '- [ ] **spec vs code:** lock delay is 10 s [status:: open]\n'
+                                 '- [ ] **Spec vs code**: copy says Retry. [status:: open]\n'
+                                 '- [ ] Spec versus code: not ours [status:: open]\n'))
         self.assertEqual(self.entry('pin')['raised'],
-                         ['PIN length is six, not four', 'lock delay is 10 s'])
+                         ['PIN length is six, not four', 'lock delay is 10 s', 'copy says Retry'])
 
     def test_the_same_item_in_two_efforts_is_raised_in_both(self):
         line = ('- [ ] Spec vs code: the pad allows six digits. [title:: PIN length] '
@@ -138,7 +140,8 @@ class TestSurvey(unittest.TestCase):
         (vault.wiki / 'topics').mkdir(parents=True)
         (vault.wiki / 'topics' / 'pin.md').write_text('# pin\n')
         (works / 'pin.md').write_text(effort('active', 'Built in `modules/auth/lib/pin.dart`; '
-                                                      'see `wiki/topics/pin.md`.'))
+                                                      'see `wiki/topics/pin.md` and '
+                                                      '`vault/efforts/works/pin.md`.'))
         [only] = spec_check.survey(vault)['efforts']
         self.assertEqual(only['code'], ['modules/auth/lib/pin.dart'])
 

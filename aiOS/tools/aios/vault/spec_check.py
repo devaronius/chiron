@@ -26,8 +26,9 @@ from aios.vault.open_items.items import (
     BACKTICKED, PATHISH, bare_path_re, branch_of, path_roots, scan_notes)
 from aios.vault.vault_lib import Vault, parse_frontmatter
 
-# The prefix a promoted disagreement's description starts with, any case, bold or not.
-PREFIX = "spec vs code:"
+# The prefix a promoted disagreement's description starts with, any case, bold or not,
+# the colon inside the bold or after it.
+PREFIX_RE = re.compile(r"^\s*\**\s*spec vs code\s*(?::\s*\**|\**\s*:)\s*(.*)$", re.I | re.S)
 WORKS = "efforts/works/"
 # A line reference after a path: `pin.dart:42`, `pin.dart:42-60`, `pin.dart#L42`.
 LINE_REF = re.compile(r"(?::\d+(?:-\d+)?|#L\d+(?:-L?\d+)?)$")
@@ -40,11 +41,10 @@ def _path(token: str) -> str:
 def raised_key(desc: str) -> str | None:
     """`<what differs>` of a promoted disagreement, from its description: the text after
     the prefix up to the first full stop. None when the item is no promoted one."""
-    text = desc.strip().lstrip("*").strip()
-    if not text.lower().startswith(PREFIX):
+    m = PREFIX_RE.match(desc)
+    if m is None:
         return None
-    rest = text[len(PREFIX):].lstrip("*").strip()
-    return re.split(r"\.(?:\s|$)", rest, maxsplit=1)[0].strip()
+    return re.split(r"\.(?:\s|$)", m.group(1), maxsplit=1)[0].strip()
 
 
 def named_paths(text: str, roots: tuple[str, ...]) -> list[str]:
