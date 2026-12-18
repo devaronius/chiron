@@ -616,6 +616,22 @@ class TestDeviceCli(TempTree):
         self.assertIn('from your scratchpad', self.assertRefused(f'{cli} open x', REPO_ROOT))
         self.assertIn('write rule', self.assertRefused(f'{cli} screenshot {self.outside}/x.png'))
         self.assertRefused(f'{cli} open x --remote-config r.json')
+        add = f'git worktree add --detach {self.pad}/tb abc'
+        self.assertIn('own command', self.assertRefused(f'{add} && {cli} open x'))
+        self.assertIn('reads by itself',
+                      self.assertRefused(f'{cli} screenshot --out agent-device.json'))
+        (self.pad / 'own' / 'agent-device.json').write_text('{"platform": "macos"}')
+        self.assertIn('reads by itself', self.assertRefused(f'{cli} open x'))
+
+    def test_a_quoted_tilde_is_not_the_home_directory(self):
+        # QA pass 1 on PR 161: the shell leaves a quoted or escaped `~` alone, so it runs
+        # `./~/…` from the scratchpad, which the testbench writes into.
+        self._session_glob('screenshot')
+        for head in ("'~/.t3/userdata/device/targets/t3-abc/agent-device'",
+                     '"~/.t3/userdata/device/targets/t3-abc/agent-device"',
+                     '\\~/.t3/userdata/device/targets/t3-abc/agent-device'):
+            with self.subTest(head=head):
+                self.assertRefused(f'{head} screenshot shot.png')
 
     def test_a_relative_glob_head_matches_nothing(self):
         # The CLI runs from the scratchpad, which the testbench writes into.
