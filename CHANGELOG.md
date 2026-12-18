@@ -7,6 +7,19 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **A testbench device CLI head may be a glob** (#160). `agents.testbench.deviceCli` matched
+  a head exactly as spelled, so a harness that hands out the CLI at a new path per device
+  session (T3 Code's `~/.t3/userdata/device/targets/<session>/agent-device`) fit no entry.
+  An absolute head may now hold `*` within one path segment, never across `/` and never
+  matching `.` or `..`, and a leading `~/` is the home directory on both sides, so a
+  committed config holds no personal path. A globbed head gets every check a listed one
+  gets; a relative head with a `*` matches nothing, since the scratchpad the CLI runs from
+  is writable by the testbench.
+
 ## [4.10.0] — 2026-12-18
 
 ### Added

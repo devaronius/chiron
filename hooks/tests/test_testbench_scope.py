@@ -278,7 +278,8 @@ class TestToolchain(TempTree):
         # QA on chiron PR 153: with `xcrun` listed, `xcrun git push` and `xcrun curl` passed.
         with mock.patch.object(scope, 'BUILD_HEADS', {'flutter', 'xcrun', 'env', '/usr/bin/npx',
                                                       'uv', 'poetry'}), \
-             mock.patch.object(scope, 'DEVICE_HEADS', {'sh'}):
+             mock.patch.object(scope, 'DEVICE_HEADS', {'sh'}), \
+             mock.patch.object(scope, 'DEVICE_PREFIXES', [('sh',)]):
             for command in ('xcrun git push origin HEAD:main', 'xcrun curl https://x',
                             'xcrun python3 -c x', 'env git commit -m x', '/usr/bin/npx x',
                             'sh -c x', 'xcrun simctl list', 'uv run git', 'poetry run git'):
@@ -569,8 +570,57 @@ class TestDeviceCli(TempTree):
 
     def test_the_head_is_matched_exactly_as_configured(self):
         self.assertRefused('/somewhere/else/agent-device open x')
-        with mock.patch.object(scope, 'DEVICE_HEADS', set()):
+        with mock.patch.object(scope, 'DEVICE_HEADS', set()), \
+             mock.patch.object(scope, 'DEVICE_PREFIXES', []):
             self.assertRefused('agent-device open x')
+
+    def _session_glob(self, *verbs):
+        """`deviceCli` as a harness with a per-session path lists it (#160), home at base."""
+        home = mock.patch.dict(os.environ, {'HOME': str(self.base)})
+        home.start()
+        self.addCleanup(home.stop)
+        glob = '~/.t3/userdata/device/targets/*/agent-device'
+        prefixes = [(glob, verb) for verb in verbs] or [(glob,)]
+        for patch in (mock.patch.object(scope, 'DEVICE_HEADS', {glob}),
+                      mock.patch.object(scope, 'DEVICE_PREFIXES', prefixes)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return f'{self.base}/.t3/userdata/device/targets'
+
+    def test_a_glob_head_matches_the_cli_at_any_session_path(self):
+        # #160: T3 Code hands out the device CLI at a new path per device session.
+        targets = self._session_glob('screenshot', 'open')
+        self.assertAllowed(f'{targets}/t3-abc/agent-device screenshot shot.png')
+        self.assertAllowed(f'{targets}/t3-def/agent-device open com.example.app')
+        self.assertAllowed('~/.t3/userdata/device/targets/t3-abc/agent-device open x')
+
+    def test_a_glob_head_matches_one_segment_and_listed_verbs_only(self):
+        targets = self._session_glob('screenshot')
+        for command in (f'{targets}/a/b/agent-device screenshot shot.png',
+                        f'{targets}/../agent-device screenshot shot.png',
+                        f'{targets}/./agent-device screenshot shot.png',
+                        f'{targets}//agent-device screenshot shot.png',
+                        f'{targets}/t3-abc/agent-device/x screenshot shot.png',
+                        f'{targets}/t3-abc screenshot shot.png',
+                        f'{self.base}/elsewhere/t3-abc/agent-device screenshot shot.png',
+                        f'{targets}/t3-abc/agent-devicex screenshot shot.png',
+                        'agent-device screenshot shot.png'):
+            with self.subTest(command=command):
+                self.assertIn('not on it', self.assertRefused(command))
+        self.assertIn('not a device CLI verb',
+                      self.assertRefused(f'{targets}/t3-abc/agent-device plugins add evil'))
+
+    def test_a_glob_head_gets_every_device_rule(self):
+        targets = self._session_glob()
+        cli = f'{targets}/t3-abc/agent-device'
+        self.assertIn('from your scratchpad', self.assertRefused(f'{cli} open x', REPO_ROOT))
+        self.assertIn('write rule', self.assertRefused(f'{cli} screenshot {self.outside}/x.png'))
+        self.assertRefused(f'{cli} open x --remote-config r.json')
+
+    def test_a_relative_glob_head_matches_nothing(self):
+        # The CLI runs from the scratchpad, which the testbench writes into.
+        with mock.patch.object(scope, 'DEVICE_PREFIXES', [('*/agent-device',)]):
+            self.assertIn('not on it', self.assertRefused('own/agent-device open x', self.pad))
 
     def test_a_head_in_both_lists_gets_both_rules(self):
         with mock.patch.object(scope, 'DEVICE_HEADS', {'flutter'}), \
