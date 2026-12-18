@@ -1434,6 +1434,35 @@ class TestAPlanHoldsItsBuildUntilAPersonApproves(unittest.TestCase):
             build.after = [oi.item_id(self.PLAN)]
             self.assertFalse(oi.blockers_done(build, [plan, build]), needs)
 
+    def test_an_approval_after_the_plan_text_is_read(self):
+        # The layout dispatch asks the plan session for: indented bullets under the item.
+        # The approver signs below them, with a checkbox-free plan in between.
+        items = self.scan('done', '  - Build the screen from the cca_ui_kit pad.\n'
+                                  '    - Reuse the PIN cubit.\n'
+                                  '  - Test it with a pumped widget tree.\n'
+                                  '  → 2026-09-30 approved: stefan\n')
+        self.assertEqual(next(i for i in items if i.desc == self.PLAN).approved, 'stefan')
+        self.assertEqual(self.frontier(items), ['Build the PIN screen'])
+
+    def test_a_nested_checkbox_ends_the_item(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        note = root / 'efforts' / 'works' / 'onboarding.md'
+        note.parent.mkdir(parents=True)
+        note.write_text(
+            f'- [x] {self.PLAN} [needs:: plan] [status:: done] [assignee:: stefan]\n'
+            '  - [ ] a step written as a checkbox\n'
+            '  → 2026-09-30 approved: stefan\n', encoding='utf-8')
+        plan = next(i for i in oi.scan(TODAY, root) if i.desc == self.PLAN)
+        self.assertEqual(plan.approved, '')
+
+    def test_a_written_plan_dated_today_reaches_the_approvers_digest(self):
+        plan = item(self.PLAN, status='blocked', assignee='stefan', due=TODAY.isoformat())
+        plan.needs = 'plan'
+        self.assertIn(self.PLAN, oi.render_lane([plan], 'mine', TODAY, show_all=False,
+                                                self_handle=SELF))
+
     def test_a_code_fence_ends_the_item(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

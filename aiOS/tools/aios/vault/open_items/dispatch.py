@@ -74,15 +74,19 @@ def thread_prompt(ref: str, it, source_rel: str) -> str:
 
     A plan session hands the item to its approver as it ends: left open, the plan would
     be back on the frontier once the claim lapses, and a second session could rewrite
-    it before anyone approved it."""
+    it before anyone approved it. Dated today, the blocked plan is ripe, so it reaches
+    the approver's digest; undated, nothing would ask them."""
     prompt = (f'Work open item {ref} ({it.needs}) in {source_rel}/{it.src}. '
               f'Claim it first: python3 aiOS/tools/vault/open-items.py --claim {ref}. '
               f'The item: {it.desc}')
     if not is_plan(it):
         return prompt
-    return (prompt + ' Write the plan into that note under the item, then set the item to '
-            f'[status:: blocked] [assignee:: {it.assignee or "<the approver>"}], so it waits '
-            'on that person\'s approval. Never mark it done or write its approval line.')
+    return (prompt + ' Write the plan as indented bullet lines directly under the item, with '
+            'no blank line, heading or checkbox among them: the approval is read only there. '
+            'Then set the item to [status:: blocked] '
+            f'[assignee:: {it.assignee or "<the approver>"}] [due:: <today>], so it waits on '
+            'that person\'s approval and reaches their digest. Never mark it done or write '
+            'its approval line.')
 
 
 ROUTE_LABEL = {

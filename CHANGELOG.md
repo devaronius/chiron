@@ -18,8 +18,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   that line holds its build, the task flow draws it blocked, and the ledger run names it with a
   `⚠️` line. The wayfinder
   skill's type table and the open_item note describe it, and the task flow draws it in teal.
-  `--dispatch` tells the session that writes a plan to end by blocking it on its approver, so a
-  written plan is not handed out again, and calls an `agent` plan misrouted, as it does every type but a task; the agent
+  `--dispatch` tells the session that writes a plan to write it as indented lines under the item
+  and end by blocking it on its approver, dated today, so it reaches their digest and is not
+  handed out again, and calls an `agent` plan misrouted, as it does every type but a task; the agent
   queue is unchanged.
 
 - **The testbench reads the live log, and runs unattended on a test phone** (#154), from

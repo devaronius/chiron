@@ -70,7 +70,8 @@ class TestTheRoutes(unittest.TestCase):
         entry = routed(f'{plan}. [needs:: plan] [status:: open] [assignee:: stefan]')[
             item_id(plan)]
         self.assertEqual(entry['route'], 'thread')
-        self.assertIn('[status:: blocked] [assignee:: stefan]', entry['prompt'])
+        self.assertIn('[status:: blocked] [assignee:: stefan] [due:: <today>]', entry['prompt'])
+        self.assertIn('indented bullet lines directly under the item', entry['prompt'])
         self.assertIn('Never mark it done', entry['prompt'])
 
     def test_only_a_plan_session_is_told_to_hand_it_over(self):
