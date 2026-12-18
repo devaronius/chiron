@@ -19,7 +19,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `⚠️` line. The wayfinder
   skill's type table and the open_item note describe it, and the task flow draws it in teal.
   `--dispatch` tells the session that writes a plan to write it as indented lines under the item
-  and end by blocking it on its approver, dated today, so it reaches their digest and is not
+  and end by blocking it on its approver, dated today, and releasing its claim, so it reaches their digest and is not
   handed out again, and calls an `agent` plan misrouted, as it does every type but a task; the agent
   queue is unchanged.
 

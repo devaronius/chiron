@@ -70,7 +70,11 @@ class TestTheRoutes(unittest.TestCase):
         entry = routed(f'{plan}. [needs:: plan] [status:: open] [assignee:: stefan]')[
             item_id(plan)]
         self.assertEqual(entry['route'], 'thread')
-        self.assertIn('[status:: blocked] [assignee:: stefan] [due:: <today>]', entry['prompt'])
+        self.assertIn('[status:: blocked] [assignee:: stefan] [due:: <today, YYYY-MM-DD>]',
+                      entry['prompt'])
+        # Still claimed, the plan would be withheld from the approver's digest that day.
+        self.assertIn(f'open-items.py --release {item_id(plan)}', entry['prompt'])
+        self.assertIn(f'{plan}. Write the plan', entry['prompt'])
         self.assertIn('indented bullet lines directly under the item', entry['prompt'])
         self.assertIn('Never mark it done', entry['prompt'])
 

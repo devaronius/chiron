@@ -81,12 +81,13 @@ def thread_prompt(ref: str, it, source_rel: str) -> str:
               f'The item: {it.desc}')
     if not is_plan(it):
         return prompt
-    return (prompt + ' Write the plan as indented bullet lines directly under the item, with '
+    return (prompt.rstrip('.') + '. Write the plan as indented bullet lines directly under the item, with '
             'no blank line, heading or checkbox among them: the approval is read only there. '
             'Then set the item to [status:: blocked] '
-            f'[assignee:: {it.assignee or "<the approver>"}] [due:: <today>], so it waits on '
-            'that person\'s approval and reaches their digest. Never mark it done or write '
-            'its approval line.')
+            f'[assignee:: {it.assignee or "<the approver>"}] [due:: <today, YYYY-MM-DD>], so it '
+            'waits on that person\'s approval and reaches their digest, and release your claim: '
+            f'python3 aiOS/tools/vault/open-items.py --release {ref}. Never mark it done or '
+            'write its approval line.')
 
 
 ROUTE_LABEL = {

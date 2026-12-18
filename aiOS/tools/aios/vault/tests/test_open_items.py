@@ -1462,6 +1462,11 @@ class TestAPlanHoldsItsBuildUntilAPersonApproves(unittest.TestCase):
         plan.needs = 'plan'
         self.assertIn(self.PLAN, oi.render_lane([plan], 'mine', TODAY, show_all=False,
                                                 self_handle=SELF))
+        # A claim the plan session kept would withhold it, which is why dispatch tells
+        # the session to release it.
+        held = {oi.item_id(self.PLAN): 't3/plan-session'}
+        self.assertNotIn(self.PLAN, oi.render_lane([plan], 'mine', TODAY, show_all=False,
+                                                   claims=held, self_handle=SELF))
 
     def test_a_code_fence_ends_the_item(self):
         tmp = tempfile.TemporaryDirectory()
