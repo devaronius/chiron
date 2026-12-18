@@ -1373,6 +1373,12 @@ class TestAPlanHoldsItsBuildUntilAPersonApproves(unittest.TestCase):
     def test_a_build_waiting_on_an_open_plan_is_not_on_the_frontier(self):
         self.assertEqual(self.frontier(self.scan()), [self.PLAN])
 
+    def test_a_written_plan_waiting_on_its_approver_is_off_the_frontier(self):
+        # The plan session ends by blocking the plan on its approver (dispatch tells it
+        # to), so it is not dispatched again and its build still waits.
+        items = self.scan('blocked')
+        self.assertEqual(self.frontier(items), [])
+
     def test_an_approved_plan_puts_the_build_on_the_frontier(self):
         items = self.scan('done', '  → 2026-09-30 approved: stefan\n')
         self.assertEqual(self.frontier(items), ['Build the PIN screen'])
@@ -1407,7 +1413,7 @@ class TestAPlanHoldsItsBuildUntilAPersonApproves(unittest.TestCase):
     def test_an_approval_after_the_item_has_ended_does_not_count(self):
         # A blank line or a line of prose ends the item: an indented line after it is
         # not the plan's, however it reads.
-        for gap in ('\n', 'Some prose about the build.\n'):
+        for gap in ('\n', '   \n', 'Some prose about the build.\n'):
             tmp = tempfile.TemporaryDirectory()
             self.addCleanup(tmp.cleanup)
             root = pathlib.Path(tmp.name)

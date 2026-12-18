@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import re
 
-from aios.vault.open_items.items import item_id, lane_of
+from aios.vault.open_items.items import is_plan, item_id, lane_of
 from aios.vault.vault_lib import RESEARCH_DIR
 
 SLUG_WORDS = 5
@@ -70,10 +70,19 @@ def slug_of(desc: str) -> str:
 
 
 def thread_prompt(ref: str, it, source_rel: str) -> str:
-    """What a new thread is told: the note, the item, and to claim it before anything."""
-    return (f'Work open item {ref} ({it.needs}) in {source_rel}/{it.src}. '
-            f'Claim it first: python3 aiOS/tools/vault/open-items.py --claim {ref}. '
-            f'The item: {it.desc}')
+    """What a new thread is told: the note, the item, and to claim it before anything.
+
+    A plan session hands the item to its approver as it ends: left open, the plan would
+    be back on the frontier once the claim lapses, and a second session could rewrite
+    it before anyone approved it."""
+    prompt = (f'Work open item {ref} ({it.needs}) in {source_rel}/{it.src}. '
+              f'Claim it first: python3 aiOS/tools/vault/open-items.py --claim {ref}. '
+              f'The item: {it.desc}')
+    if not is_plan(it):
+        return prompt
+    return (prompt + ' Write the plan into that note under the item, then set the item to '
+            f'[status:: blocked] [assignee:: {it.assignee or "<the approver>"}], so it waits '
+            'on that person\'s approval. Never mark it done or write its approval line.')
 
 
 ROUTE_LABEL = {

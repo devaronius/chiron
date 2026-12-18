@@ -174,11 +174,15 @@ def seen_by(waiter: Item, blocker: Item) -> str | None:
     return blocker.home
 
 
+def is_plan(it: Item) -> bool:
+    """`needs:: plan`, in any case."""
+    return it.needs.strip().lower() == "plan"
+
+
 def approved(it: Item) -> bool:
     """A plan counts as done for its build only once a person approved it: `agent`
     writes plans and never approves one. Every other type needs no approval."""
-    return (it.needs.strip().lower() != "plan"
-            or (bool(it.approved) and it.approved.lower() != AGENT))
+    return not is_plan(it) or (bool(it.approved) and it.approved.lower() != AGENT)
 
 
 def blockers_done(it: Item, items) -> bool:
@@ -618,7 +622,7 @@ def scan_notes(notes: list[tuple[str, str]],
                 approval = APPROVAL_RE.match(line)
                 if approval and last is not None:
                     last.approved = approval.group(1)
-                elif not line[:1].isspace():
+                elif not line.strip() or not line[0].isspace():
                     last = None                # a blank or unindented line ends the item
                 continue
             last = None
