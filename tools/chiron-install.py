@@ -674,7 +674,10 @@ CONFIG_KEY_HELP = {
     "agents.testbench": "the testbench agent: `tracker` where it attaches evidence, "
                         "`buildCommands` the command prefixes that build the app "
                         "(`flutter build`), "
-                        "`deviceCli` the device CLI verbs that drive a phone or simulator, each a prefix",
+                        "`deviceCli` the device CLI verbs that drive a phone or simulator, each a prefix, "
+                        "`setupScripts` whole `python3` command lines run exactly as written, "
+                        "`wipeSerials` the adb serials of test phones it may uninstall the app from, "
+                        "`appIds` the app ids that uninstall may name",
     "commits": "commit convention for commit_rules: `types` and a `scope` pattern "
                "(`\\d+` for a ticket number); empty means Conventional Commits, any scope",
 }

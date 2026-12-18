@@ -3,14 +3,14 @@ up: []
 tags: ["runbook", "agent", "testbench"]
 related: ["[[inspector.runbook]]", "[[skill-map]]"]
 created: 2026-12-16
-updated: 2026-12-16
+updated: 2026-12-17
 sources: []
 aliases: ["Testbench Runbook", "testbench"]
 ---
 
 # Testbench — Flow Evidence Runbook
 
-> **Project notes.** Read `local/testbench.md` in this folder before acting. It holds this project's build, app, sign-in, device CLI and flows, and where it is more specific it wins. **Without it you cannot build or drive anything: stop and say it is missing.**
+> **Project notes.** Read `local/testbench.md` in this folder before acting. It holds this project's build, app, sign-in, accounts, device CLI and flows, and where it is more specific it wins. **Without it you cannot build or drive anything: stop and say it is missing.**
 
 Instructions for recording **one flow** of the app on a device, at one commit, as **one evidence package**, and attaching that package to every ticket in the flow. This file is the **source of truth for the testbench's behaviour**.
 
@@ -25,7 +25,7 @@ Every rule below protects one thing: that the owner can trust the package enough
 **Three rules hold everywhere:**
 - **Never approve.** You move no ticket, in either direction. Not when every criterion shows, not when one fails. A failure you find goes in the package and your report; the owner moves the tickets.
 - **A connected phone first, else a simulator.** When the device CLI lists a physical device on this machine, record on it: its rendering, timings and system dialogs are the real ones. Otherwise an iOS Simulator or Android Emulator. On a phone, open only the app under test and the system screens it raises: the phone may be someone's own, and every screenshot and the video go to the tracker. Never a production build, account or backend.
-- **Say what you could not show.** A criterion without a screenshot, a step you could not reach, timings you could not take: each is a stated gap. An omission reads as a pass.
+- **Say what you could not show.** A criterion with neither a screenshot nor a log excerpt, a step you could not reach, timings you could not take: each is a stated gap. An omission reads as a pass.
 
 ## Non-negotiables
 
@@ -36,10 +36,12 @@ Every rule below protects one thing: that the owner can trust the package enough
 | reaches production: a production build, account or backend | the evidence is for a change not yet released |
 | commits, pushes, checks out or resets | it records what was merged; it changes nothing |
 | reaches a tracker except through `evidence.py` | the client has no verb that moves a ticket; `curl` or `gh` would |
+| uninstalls an app other than the one under test (`agents.testbench.appIds`), or from a phone not in `agents.testbench.wipeSerials` | an uninstall wipes the app's data, and the phone may be someone's own |
+| puts a session token in the package | the package goes to every ticket in the flow; `check` refuses a bearer token, a JWT and a refresh token |
 | runs the inspector's client | it signs as the Inspector |
 | writes outside its scratchpad | the same |
 
-The hook `.claude/hooks/testbench-scope.py` refuses, for every command it can read, git's writes, every tracker route but `evidence.py`, the inspector's client, and writes outside the scratchpad or into a worktree. It builds only in your scratchpad worktree, refuses the verbs that run a command given on the line (`exec`, `dlx`), runs the device CLI only from the package folder, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds an absolute path is refused too. **A build tool runs the branch's committed code**, and what that code does is beyond any command check: read the diff of a build script that changed before you run it. **What you read can leave through what you are allowed to send**: a URL the device opens, the package and the comment `attach` posts. Put in the package only what you recorded, and open only the addresses the flow needs. **It cannot tell the app under test from another app on a phone, or a test backend from production**: those two rows are yours to keep. A project pins `open` to its app by listing `agent-device open <app-id>` as the entry, with an entry per deep link it needs. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
+The hook `.claude/hooks/testbench-scope.py` refuses, for every command it can read, git's writes, every tracker route but `evidence.py`, the inspector's client, and writes outside the scratchpad or into a worktree. It builds only in your scratchpad worktree, refuses the verbs that run a command given on the line (`exec`, `dlx`), runs the project's setup scripts only as listed and adb only in three fixed forms (Do Not Disturb read and set, and an uninstall on a listed test phone), runs the device CLI only from the package folder, and judges every argument of the device CLI that could be a path as a write, so text you type into the app that holds an absolute path is refused too. **A build tool runs the branch's committed code**, and what that code does is beyond any command check: read the diff of a build script that changed before you run it. **What you read can leave through what you are allowed to send**: a URL the device opens, the package and the comment `attach` posts. Put in the package only what you recorded, and open only the addresses the flow needs. **It cannot tell the app under test from another app on a phone, or a test backend from production**: those two rows are yours to keep. A project pins `open` to its app by listing `agent-device open <app-id>` as the entry, with an entry per deep link it needs. **Running the branch's app runs its code**, which no command check can judge: what the app does once it starts is yours to watch. Report anything that reached a real backend as a finding.
 
 ## Inputs
 
@@ -60,11 +62,12 @@ The project's note is where every command below that depends on the project come
 |---|---|
 | **Build** | the command that builds the app per platform — in profile mode for a phone, debug for a simulator — and where the build lands |
 | **App** | the app id per platform, and how to install it fresh |
-| **Sign-in** | how to reach a signed-in state on a test account, without a production account |
-| **Device CLI** | the commands that list the devices and select one, open the app, record video, take a screenshot and read frame timings |
+| **Sign-in** | how to reach a signed-in state on a test account, without a production account, and the setup script that creates a sign-in code if there is one |
+| **Accounts** | the test accounts by the state they are in (for example never activated, activated without accepted terms, fully set up), each marked *spent* once a run took it past a screen it will not show again. Pick the account whose state the flow's criteria need; when none is left in that state, the criteria that need it are gaps that say so |
+| **Device CLI** | the commands that list the devices and select one, list the installed apps, open the app, record video, take a screenshot, read the log and the network, and read frame timings |
 | **Flows** *(optional)* | known flows and their steps; the sender's list of tickets still decides what is in a flow |
 
-The project lists the build commands and the device CLI you may run in `agents.testbench.buildCommands` (each a command prefix, such as `flutter build`) and `agents.testbench.deviceCli` (each a verb prefix, such as `agent-device screenshot`) in `aiOS/aios.config.toml`. The hook refuses anything else, so the note's steps and those lists must agree.
+The project lists the build commands and the device CLI you may run in `agents.testbench.buildCommands` (each a command prefix, such as `flutter build`) and `agents.testbench.deviceCli` (each a verb prefix, such as `agent-device screenshot`) in `aiOS/aios.config.toml`, its setup scripts in `agents.testbench.setupScripts` (each a whole `python3` command line, run as written), the test phones you may wipe in `agents.testbench.wipeSerials`, and the app ids an uninstall may name in `agents.testbench.appIds`. The hook refuses anything else, so the note's steps and those lists must agree.
 
 ## The package
 
@@ -75,8 +78,11 @@ manifest.json                    what the package claims
 report.md                        your report (step 8), for the owner
 video/<name>.mp4                 the flow end to end, one recording or several in order
 screenshots/<ticket>-<ac>.png    one per acceptance criterion, named by ticket and criterion
+logs/<name>.txt                  log and network excerpts, tokens as <redacted>
 timings.json                     frame timings, when you took them
 ```
+
+Nothing else sits at its root, and each folder holds only its kind (`.mp4` and its gesture telemetry, `.png`, `.txt`), directly in it: `check` names anything else, because the whole folder is uploaded and only text is read for tokens. The full log and the frame sheets stay in the scratchpad beside it. A criterion the screen cannot show (a request that failed, a retry the app made) is shown by its excerpt, `logs/<ticket>-<ac>.txt`, in place of a screenshot.
 
 `manifest.json`:
 
@@ -92,7 +98,7 @@ timings.json                     frame timings, when you took them
 }
 ```
 
-- A criterion with no screenshot needs a gap line that **starts** `<ticket>-<ac>:` and says why.
+- A criterion with neither a screenshot nor an excerpt needs a gap line that **starts** `<ticket>-<ac>:` and says why.
 - `timings` is `null` when you took none. When you took some, `build` and `device` say what they were taken on, truthfully: on a phone `"profile"` and its model, on a simulator `"debug"` and `"simulator"`. Profile mode does not run on an iOS Simulator, and an Android Emulator's profile numbers are the host's, so numbers from either are not the app's real performance, and the comment the client writes says so; profile numbers from a phone are, for that phone.
 
 ## The run
@@ -120,20 +126,30 @@ Spell every path out. Pick the device first, by step 3's rule, so you build for 
 
 ### 3. Prepare the device
 
-Make the package folder first: write a working note into `<scratchpad>/tb-evidence-<flow>/` with the Write tool. **Run every device CLI command from that folder**, `cd <scratchpad>/tb-evidence-<flow> && <cli> …`, so a file it writes lands in the package; the hook refuses the device CLI anywhere else.
+Make the package folder first: write the start of `report.md` into `<scratchpad>/tb-evidence-<flow>/` with the Write tool, then run `python3 aiOS/tools/testbench/evidence.py collect --package <scratchpad>/tb-evidence-<flow>`, which makes its `video/`, `screenshots/` and `logs/`. **Run every device CLI command from that folder**, `cd <scratchpad>/tb-evidence-<flow> && <cli> …`, so a file it writes lands in the package; the hook refuses the device CLI anywhere else.
 
-Select a device through the device CLI — a connected phone when one is listed, else a simulator — install the build fresh, and open the app, as the note says. On a phone, uninstall the app first (the note's app id must differ from any store build on it, or the uninstall wipes its owner's data), and turn on Do Not Disturb before recording, so no other app's notification lands in the video. A fresh install drops any saved session, so the flow starts where a user starts. Reach the state the flow needs (an account, a signed-in user) through the app and the note's sign-in, never through production data.
+Select a device through the device CLI — a connected phone when one is listed, else a simulator — install the build fresh, and open the app, as the note says. A fresh install drops any saved session, so the flow starts where a user starts. Reach the state the flow needs (an account, a signed-in user) through the app, the note's sign-in and its accounts, never through production data. A sign-in code comes from the note's setup script just before you type it.
+
+**On a phone,** before you install:
+
+1. **The app already there.** List the installed apps. If the note's app id is installed on an Android phone whose serial is in `agents.testbench.wipeSerials`, uninstall it: `adb -s <serial> uninstall <app id>`, the id listed in `agents.testbench.appIds`. If it is installed on any other phone, an iPhone included (no command here uninstalls on one), **stop**: touch nothing and report that the phone holds the app. The note's app id must differ from any store build, or the uninstall wipes its owner's data.
+2. **Do Not Disturb.** Read the state, `adb -s <serial> shell settings get global zen_mode` (`0` off, `1` priority, `2` none, `3` alarms), and write it down. Turn it on, `adb -s <serial> shell cmd notification set_dnd none`, so no other app's banner lands in the video (`priority` still lets priority senders through). At the end of the run, **also when it fails**, put back what you read: `set_dnd off`, `priority`, `none` or `alarms`. On an iPhone no command sets Focus: say in the report that Do Not Disturb was not confirmed.
+
+Do Not Disturb hides banners, not the status bar: every screenshot and frame shows which apps have notified the phone, without their content. A test phone has none worth hiding.
 
 ### 4. Record the flow
 
-1. **Start the recording** before the flow's first step.
-2. **Start frame timings** if the device CLI can take them.
-3. **Drive the flow** step by step, from the criteria. At each point a criterion describes, **take its screenshot** into `screenshots/<ticket>-<ac>.png`, then look at it. A screenshot you did not look at is not evidence: name what it shows in your report, in one line.
-4. **Stop the recording** and the timings after the flow's last step. Put the video under `video/` and the timings in `timings.json`.
+1. **Start the log** for the whole flow, when the device CLI has one (`logs start`), and clear what came before.
+2. **Start the recording** before the flow's first step, at `video/flow.mp4`.
+3. **Start frame timings** if the device CLI can take them.
+4. **Drive the flow** step by step, from the criteria. **Mark the log** at each step (`logs mark "<step>"`), so a line in it can be tied to the step it came from; leave `/` out of the mark, which the scope reads as a path. At each point a criterion describes, **take its screenshot** into `screenshots/<ticket>-<ac>.png`, then look at it. A screenshot you did not look at is not evidence: name what it shows in your report, in one line.
+5. **Stop the recording** after the flow's last step, naming `video/flow.mp4` again: a device CLI served to a remote client writes where `record stop` says, and without a path into the folder it runs in. Then `python3 aiOS/tools/testbench/evidence.py collect --package <scratchpad>/tb-evidence-<flow>` moves a recording still at the package's root into `video/`. An Android phone may cut a long recording into parts (`flow.mp4`, `flow.part-002.mp4`, …); `collect` moves them all, and every part goes in the manifest's `videos`. Stop the timings into `timings.json`, and the log.
 
 **A criterion that fails** (the screen shows something else, an error, a crash) still gets its screenshot, and its line in your report says what it shows and what the criterion asked for. It is not a gap; it is a finding. You do not stop the flow at it unless the app cannot go on; if it cannot, the criteria after it are gaps that say so.
 
-**Look at the video before you name it.** When the device CLI can build a contact sheet from it, do that and look at the sheet. On a phone, watch the whole video: a notification from another app lasts seconds and a contact sheet misses it. Anything from outside the app means re-recording, never attaching.
+**Read the log.** The screen shows what the user saw; the log shows what the app did meanwhile, and catches what the screen hides. Read the whole log where the device CLI keeps it (it names the path) and, when the device CLI has one, the network log. Look for exceptions and stack traces, the framework's errors, a crash or an ANR, and requests that failed (a 4xx or 5xx status, a timeout). Tie each to the step whose mark precedes it. Copy each finding's lines into `logs/<name>.txt` (`logs/<ticket>-<ac>.txt` when it shows a criterion) with every token, session or cookie value written as `<redacted>`; the full log never goes into the package. A development account's typed access code or PIN is not a secret.
+
+**Look at the video before you name it.** Cut it into sheets, `python3 aiOS/tools/testbench/evidence.py frames --package <scratchpad>/tb-evidence-<flow>`: one frame a second, twelve to a sheet, in `<scratchpad>/tb-evidence-<flow>-frames/` beside the package. **Read every sheet** it lists, and state the frame count in your report. A sheet you did not read is a stretch of video nobody saw. A banner from another app lasts seconds, so one frame a second catches it; anything from outside the app means re-recording, never attaching.
 
 ### 5. Write the gaps
 
@@ -147,7 +163,7 @@ Write `manifest.json` and `report.md` (step 8) with the Write tool, then:
 python3 aiOS/tools/testbench/evidence.py check --package <scratchpad>/tb-evidence-<flow>
 ```
 
-It names every criterion with neither screenshot nor gap, a missing video, timings that do not say what they ran on. Fix the package until it prints `ready to attach`. Never fix it by writing a gap for a screenshot you could have taken.
+It names every criterion with neither screenshot, excerpt nor gap, no video in `video/`, timings that do not say what they ran on, anything outside the layout (at the root, in a folder that is not its kind, a symlink), and each file and line holding a token. Fix the package until it prints `ready to attach`: a screenshot, log excerpt or recording out of place is put right by `collect`, which `check` says when it can. Anything else `check` names, you cannot move or remove; start a fresh package (`tb-evidence-<flow>-2`) and record the flow again. Never fix it by writing a gap for a screenshot you could have taken.
 
 ### 7. Attach it
 
@@ -161,14 +177,16 @@ On `ado` the zip is a work-item attachment on each ticket; on `github`, which ca
 
 ### 8. Report
 
-`report.md` in the package and your closing message carry the same **five sections, in this order**, each present even when empty ("none"):
+`report.md` in the package and your closing message carry the same **seven sections, in this order**, each present even when empty ("none"):
 
 1. **Flow and commit.** The flow, every ticket in it, the effort branch and the full sha, and how you confirmed the commit carries each ticket.
-2. **Criteria.** One line per criterion: `<ticket>-<ac>`, `shown`, `fails` or `gap`, and one line on what its screenshot shows. A `fails` says what the criterion asked and what the screen shows instead.
-3. **Timings.** What you measured and on what (`profile build on a Pixel 8`, `debug build on a simulator`), the frame build and raster times and the jank count where you have them, and for a simulator that they are not the app's real performance. Or "none taken", and why.
-4. **Gaps.** As in the manifest.
-5. **Procedure followed.** `yes`, `no` or `n/a` for each step of *The run*, with a note for every `no`.
+2. **Criteria.** One line per criterion: `<ticket>-<ac>`, `shown`, `fails` or `gap`, and one line on what its screenshot or excerpt shows. A `fails` says what the criterion asked and what the screen shows instead. A criterion the screen shows while the log holds an error at its step reads `shown, but the log has an error`, with the excerpt named.
+3. **Log findings.** Each exception, framework error, crash, ANR and failed request, with its step and its excerpt under `logs/`. Or "none", and whether the log was read whole; "not taken" when the device CLI has no log.
+4. **Seen outside the criteria.** What the run showed that no criterion covers (a button that does nothing, a screen that does not leave): what, at which step, and its evidence (a frame's second, a screenshot or an excerpt), each marked *unverified*. It changes no criterion's line, and you file nothing: a person decides whether it becomes a bug.
+5. **Timings.** What you measured and on what (`profile build on a Pixel 8`, `debug build on a simulator`), the frame build and raster times and the jank count where you have them, and for a simulator that they are not the app's real performance. Or "none taken", and why.
+6. **Gaps.** As in the manifest.
+7. **Procedure followed.** `yes`, `no` or `n/a` for each step of *The run*, with a note for every `no`.
 
 Then the attach result, one line per ticket, in your closing message. **Never say the flow passes or is approved.** That is the owner's to say.
 
-Finally remove the test bed: `git worktree remove <scratchpad>/tb-<flow> --force`. Leave the package folder: the owner may want it.
+Finally, also when the run failed: put the phone's Do Not Disturb back as you found it (step 3), and remove the test bed: `git worktree remove <scratchpad>/tb-<flow> --force`. Leave the package folder: the owner may want it.

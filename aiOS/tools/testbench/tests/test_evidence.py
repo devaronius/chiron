@@ -15,6 +15,7 @@ import tempfile
 import unittest
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
 
@@ -69,7 +70,8 @@ class GivenAPackageThatFallsShort(PackageCase):
     def test_when_a_screenshot_is_missing_then_the_criterion_is_named(self):
         (self.pkg / 'screenshots/12-AC1.png').unlink()
         self.assertEqual(self.found(),
-                         ['screenshots/12-AC1.png is missing and no gap starts `12-AC1:`'])
+                         ['screenshots/12-AC1.png is missing, so is logs/12-AC1.txt, and no '
+                          'gap starts `12-AC1:`'])
 
     def test_when_a_gap_explains_the_missing_screenshot_then_it_passes(self):
         (self.pkg / 'screenshots/12-AC1.png').unlink()
@@ -119,12 +121,19 @@ class GivenAPackageThatFallsShort(PackageCase):
     def test_when_a_video_points_outside_the_package_then_it_is_refused(self):
         outside = self.pkg.parent / 'elsewhere.mp4'
         outside.write_bytes(b'x')
-        self.write(manifest(videos=['../elsewhere.mp4']))
+        self.write(manifest(videos=['video/flow.mp4', '../elsewhere.mp4']))
         self.assertEqual(self.found(), ["video '../elsewhere.mp4' is not a file inside the package"])
 
     def test_when_there_are_no_videos_then_it_is_refused(self):
         self.write(manifest(videos=[]))
         self.assertIn('`videos` must name at least one recording of the flow', self.found())
+
+    def test_when_a_part_of_the_recording_is_not_listed_then_it_is_refused(self):
+        (self.pkg / 'video' / 'flow.part-002.mp4').write_bytes(b'x')
+        self.assertEqual(self.found(), ['video/flow.part-002.mp4 is not in `videos`: a recording '
+                                        'cut into parts lists every part'])
+        self.write(manifest(videos=['video/flow.mp4', 'video/flow.part-002.mp4']))
+        self.assertEqual(self.found(), [])
 
     def test_when_a_ticket_lists_no_criteria_then_it_is_refused(self):
         self.write(manifest(tickets=[{'id': '11', 'acs': []}]))
@@ -416,6 +425,360 @@ class GivenTheGitHubTracker(PackageCase):
         fake = FakeGh(comments=[f'testbench-key: Sign in@{SHA}'])
         evidence.attach(self.pkg, evidence.GitHub(run=fake))
         self.assertEqual([a[0] for a, _ in fake.calls], ['api'] * 4)
+
+
+class GivenWhatTheDryRunLeft(PackageCase):
+    """What the first run on a phone left out of place (chiron#154): a recording at the
+    root, a working note, a token in a log excerpt."""
+
+    def test_when_the_video_sits_at_the_root_then_check_refuses_until_collect_moves_it(self):
+        (self.pkg / 'video/flow.mp4').rename(self.pkg / 'flow.mp4')
+        (self.pkg / 'recording-1.gesture-telemetry.json').write_text('{}')
+        (self.pkg / 'video').rmdir()
+        found = ' '.join(self.found())
+        self.assertIn('video/ holds no .mp4', found)
+        self.assertIn('flow.mp4 is outside the package', found)
+        self.assertIn('`collect` moves it', found)
+        with redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(evidence.main(['collect', '--package', str(self.pkg)]), 0)
+        self.assertIn('flow.mp4 → video/flow.mp4', out.getvalue())
+        self.assertTrue((self.pkg / 'video/recording-1.gesture-telemetry.json').is_file())
+        self.assertEqual(self.found(), [])
+
+    def test_when_collect_meets_a_taken_name_then_it_replaces_nothing(self):
+        (self.pkg / 'flow.mp4').write_bytes(b'new')
+        self.assertIn('already exists', evidence.collect(self.pkg)[0])
+        self.assertEqual((self.pkg / 'video/flow.mp4').read_bytes(), b'x')
+        self.assertTrue((self.pkg / 'flow.mp4').is_file())
+
+    def test_when_video_is_a_link_or_a_file_then_collect_moves_nothing(self):
+        (self.pkg / 'flow-2.mp4').write_bytes(b'x')
+        (self.pkg / 'video/flow.mp4').unlink()
+        (self.pkg / 'video').rmdir()
+        for make in (lambda p: p.symlink_to(self.pkg.parent), lambda p: p.write_text('x')):
+            make(self.pkg / 'video')
+            with self.assertRaisesRegex(EvidenceError, 'not a plain folder'):
+                evidence.collect(self.pkg)
+            self.assertTrue((self.pkg / 'flow-2.mp4').is_file())
+            (self.pkg / 'video').unlink()
+
+    def test_when_a_recording_is_named_in_capitals_then_collect_moves_it(self):
+        (self.pkg / 'REC.MP4').write_bytes(b'x')
+        self.assertEqual(evidence.collect(self.pkg), ['REC.MP4 → video/REC.MP4'])
+
+    def test_when_a_folder_holds_what_it_should_not_then_it_is_named(self):
+        (self.pkg / 'logs').mkdir()
+        for rel in ('logs/net.har.zip', 'video/a.mov', 'video/notes.txt', 'logs/sub/a.txt',
+                    'screenshots/x.md'):
+            (self.pkg / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.pkg / rel).write_bytes(b'x')
+        found = ' '.join(self.found())
+        for rel in ('logs/net.har.zip', 'video/a.mov', 'video/notes.txt', 'logs/sub/a.txt',
+                    'screenshots/x.md'):
+            self.assertIn(f'{rel} is not what', found)
+
+    def test_when_a_screenshot_is_a_symlink_then_check_says_the_upload_leaves_it_out(self):
+        real = self.pkg.parent / 'real.png'
+        real.write_bytes(b'png')
+        (self.pkg / 'screenshots/12-AC1.png').unlink()
+        (self.pkg / 'screenshots/12-AC1.png').symlink_to(real)
+        self.assertEqual(self.found(), ['screenshots/12-AC1.png is a symlink, which the upload '
+                                        'leaves out: put the file itself there, or start a '
+                                        'fresh package (`tb-evidence-<flow>-2`)'])
+
+    def test_when_a_screenshot_or_excerpt_is_out_of_place_then_collect_moves_it_home(self):
+        # QA on chiron PR 155: the testbench has no `mv`, so a screenshot taken without its
+        # folder left a package it could not fix.
+        (self.pkg / '12-AC2.png').write_bytes(b'x')
+        (self.pkg / '11-AC3.txt').write_text('x')
+        (self.pkg / 'screenshots' / '12-AC3.txt').write_text('x')
+        self.assertIn('12-AC2.png is outside the package\'s layout (manifest.json, report.md, '
+                      'timings.json, video/, screenshots/, logs/): `collect` moves it into '
+                      'screenshots/', self.found())
+        self.assertIn('screenshots/12-AC3.txt is not what screenshots/ holds (.png, directly in '
+                      'it): `collect` moves it into logs/', self.found())
+        self.assertEqual(evidence.collect(self.pkg), ['11-AC3.txt → logs/11-AC3.txt',
+                                                      '12-AC2.png → screenshots/12-AC2.png',
+                                                      'screenshots/12-AC3.txt → logs/12-AC3.txt'])
+        self.assertEqual(self.found(), [])
+
+    def test_when_collect_would_overwrite_a_screenshot_then_it_leaves_both(self):
+        (self.pkg / '11-AC1.png').write_bytes(b'new')
+        fresh = ('11-AC1.png is outside the package\'s layout (manifest.json, report.md, '
+                 'timings.json, video/, screenshots/, logs/): move it out of the package, or '
+                 'start a fresh package (`tb-evidence-<flow>-2`)')
+        # `check` never promises a move `collect` will refuse (QA on chiron PR 155).
+        self.assertEqual(self.found(), [fresh])
+        self.assertEqual(evidence.collect(self.pkg), [
+            '11-AC1.png: left where it is, screenshots/11-AC1.png already exists'])
+        self.assertEqual((self.pkg / 'screenshots' / '11-AC1.png').read_bytes(), b'x')
+        self.assertEqual(self.found(), [fresh])
+
+    def test_when_the_name_is_a_dangling_link_there_then_collect_leaves_it(self):
+        (self.pkg / '99-AC1.png').write_bytes(b'x')
+        (self.pkg / 'screenshots' / '99-AC1.png').symlink_to(self.pkg.parent / 'gone.png')
+        self.assertTrue(all('`collect` moves' not in line for line in self.found()))
+        self.assertEqual(evidence.collect(self.pkg), [
+            '99-AC1.png: left where it is, screenshots/99-AC1.png already exists'])
+        self.assertTrue((self.pkg / 'screenshots' / '99-AC1.png').is_symlink())
+
+    def test_when_a_layout_folder_is_a_file_then_no_stray_is_promised_to_collect(self):
+        (self.pkg / '13-AC1.png').write_bytes(b'x')
+        (self.pkg / 'logs').write_text('not a folder')
+        stray = [line for line in self.found() if line.startswith('13-AC1.png')]
+        self.assertEqual(len(stray), 1)
+        self.assertIn('start a fresh package', stray[0])
+        with self.assertRaises(evidence.EvidenceError):
+            evidence.collect(self.pkg)
+
+    def test_when_a_layout_folder_is_a_link_then_no_stray_is_promised_to_collect(self):
+        (self.pkg / '13-AC1.png').write_bytes(b'x')
+        outside = self.pkg.parent / 'outside-logs'
+        outside.mkdir()
+        (self.pkg / 'logs').symlink_to(outside)
+        stray = [line for line in self.found() if line.startswith('13-AC1.png')]
+        self.assertEqual(len(stray), 1)
+        self.assertIn('start a fresh package', stray[0])
+        with self.assertRaises(evidence.EvidenceError):
+            evidence.collect(self.pkg)
+
+    def test_when_collect_cannot_fix_it_then_check_says_to_start_afresh(self):
+        outside = self.pkg.parent / 'outside.png'
+        outside.write_bytes(b'x')
+        (self.pkg / '12-AC2.png').symlink_to(outside)      # a link: moving it moves nothing
+        (self.pkg / 'shots.png').mkdir()                   # a folder, whatever its name
+        (self.pkg / 'logs' / 'sub').mkdir(parents=True)
+        (self.pkg / 'logs' / 'sub' / '11-AC3.txt').write_text('x')   # nested
+        fresh = 'start a fresh package (`tb-evidence-<flow>-2`)'
+        found = self.found()
+        self.assertEqual(len(found), 3)
+        self.assertTrue(all(fresh in line and 'collect' not in line for line in found), found)
+        self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
+        self.assertTrue((self.pkg / '12-AC2.png').is_symlink())
+
+    def test_when_a_stray_is_no_layout_kind_then_check_says_to_start_afresh(self):
+        (self.pkg / 'notes.md').write_text('x')
+        self.assertEqual(self.found(), [
+            'notes.md is outside the package\'s layout (manifest.json, report.md, timings.json, '
+            'video/, screenshots/, logs/): move it out of the package, or start a fresh package '
+            '(`tb-evidence-<flow>-2`)'])
+        self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
+
+    def test_when_nothing_is_at_the_root_then_collect_says_so(self):
+        self.assertIn('nothing to collect', evidence.collect(self.pkg)[0])
+
+    def test_when_collect_runs_on_a_new_package_then_it_makes_its_folders(self):
+        new = self.pkg.parent / 'tb-evidence-new'
+        new.mkdir()
+        evidence.collect(new)
+        self.assertEqual(sorted(p.name for p in new.iterdir()), ['logs', 'screenshots', 'video'])
+
+    def test_when_a_root_entry_is_a_symlink_then_it_is_named(self):
+        outside = self.pkg.parent / 'outside'
+        (outside / 'logs').mkdir(parents=True)
+        (outside / 'logs' / '11-AC1.txt').write_text('x')
+        (outside / 'report.md').write_text('x')
+        (self.pkg / 'report.md').unlink()
+        (self.pkg / 'report.md').symlink_to(outside / 'report.md')
+        (self.pkg / 'logs').symlink_to(outside / 'logs')
+        (self.pkg / 'frames').symlink_to(outside / 'logs')
+        (self.pkg / 'video').rename(outside / 'video')
+        (self.pkg / 'video').symlink_to(outside / 'gone')
+        found = self.found()
+        fresh = ', or start a fresh package (`tb-evidence-<flow>-2`)'
+        for line in ("frames is a symlink, which the upload leaves out; remove it",
+                     "logs is a symlink, which the upload leaves out; put the real folder there",
+                     "report.md is a symlink, which the upload leaves out; put the real file there",
+                     "video is a symlink, which the upload leaves out; put the real folder there"):
+            self.assertIn(line + fresh, found)
+
+    def test_when_a_working_note_or_another_folder_is_at_the_root_then_it_is_named(self):
+        (self.pkg / 'notes.md').write_text('x')
+        (self.pkg / 'frames').mkdir()
+        found = self.found()
+        self.assertEqual(len(found), 2)
+        self.assertTrue(all('move it out of the package' in line for line in found))
+
+    def test_when_a_log_excerpt_shows_a_criterion_then_it_needs_no_screenshot(self):
+        (self.pkg / 'screenshots/12-AC1.png').unlink()
+        (self.pkg / 'logs').mkdir()
+        (self.pkg / 'logs/12-AC1.txt').write_text('POST /auth/code 429 Too Many Requests')
+        self.assertEqual(self.found(), [])
+
+    def test_when_an_excerpt_holds_a_token_then_check_names_the_line_not_the_token(self):
+        (self.pkg / 'logs').mkdir()
+        token = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig'
+        for name, line in (('a.txt', 'Authorization: Bearer abcdef0123456789xyz'),
+                           ('b.txt', f'token={token}'),
+                           ('c.txt', '{"refresh_token": "r1r2r3r4r5r6r7"}')):
+            (self.pkg / 'logs' / name).write_text(f'ok\n{line}\n')
+        found = self.found()
+        self.assertEqual(found, ['logs/a.txt:2 holds a bearer token; write it as `<redacted>`',
+                                 'logs/b.txt:2 holds a JWT; write it as `<redacted>`',
+                                 'logs/c.txt:2 holds a refresh token; write it as `<redacted>`'])
+        self.assertNotIn(token, ' '.join(found))
+
+    def test_when_the_tokens_are_redacted_then_it_passes(self):
+        (self.pkg / 'logs').mkdir()
+        (self.pkg / 'logs/a.txt').write_text(
+            'Authorization: Bearer <redacted>\n{"refresh_token": "<redacted>"}\n'
+            '{"refresh_token": null}\nrefresh_token=none\n"refresh_token":"expired"\n'
+            'access code K7P2Q9XM, PIN 1357\n')
+        self.assertEqual(self.found(), [])
+
+    def test_when_a_refresh_token_is_escaped_hyphenated_or_encoded_then_it_is_found(self):
+        (self.pkg / 'logs').mkdir()
+        for name, line in (('a.txt', 'body: {\\"refresh_token\\":\\"8f14e45fceea167a\\"}'),
+                           ('b.txt', 'X-Refresh-Token: 8f14e45fceea167a'),
+                           ('c.txt', 'GET /auth?refresh_token%3D8f14e45fceea167a'),
+                           ('d.txt', 'Authorization: Bearer: 8f14e45fceea167a5b'),
+                           ('e.txt', 'body: \\\\\\"refresh_token\\\\\\":\\\\\\"8f14e45fceea167a'),
+                           ('f.txt', 'data=%22refresh_token%22%3A%228f14e45fceea167a%22'),
+                           ('g.txt', 'Authorization=Bearer%208f14e45fceea167a5b'),
+                           ('h.txt', 'auth=Bearer+8f14e45fceea167a5b'),
+                           ('i.txt', 'grant_type=refresh_token&refresh_token=8f14e45fceea167a'),
+                           ('j.txt', "{'refresh_token': '8f14e45fceea167a'}"),
+                           ('k.txt', 'refresh_token=abcd1234')):
+            (self.pkg / 'logs' / name).write_text(line)
+        self.assertEqual(len(self.found()), 11)
+
+    def test_when_a_header_is_url_encoded_then_its_token_is_found(self):
+        (self.pkg / 'logs').mkdir()
+        for name, line in (('a.txt', 'headers=Authorization%3A%20Bearer%208f14e45fceea167a5b2c'),
+                           ('b.txt', 'h=%7B%22Authorization%22%3A%22Bearer%208f14e45fceea167a5b2c'),
+                           ('c.txt', 'auth=%22Bearer+8f14e45fceea167a5b2c'),
+                           ('d.txt', 'x=%5C%22refresh_token%5C%22%3A%5C%228f14e45fceea167a'),
+                           ('e.txt', 'h=Bearer%25208f14e45fceea167a5b2c'),
+                           ('f.txt', 'body=%7B%22id_token%22%3A%22eyJhbGciOiJIUzI1NiJ9.'
+                                     'eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig%22%7D'),
+                           ('g.txt', 'x=%2522refresh_token%2522%253A%25228f14e45fceea167a5b2c')):
+            (self.pkg / 'logs' / name).write_text(line)
+        self.assertEqual(len(self.found()), 7)
+
+    def test_when_a_jwt_follows_an_escape_or_a_dash_then_it_is_found(self):
+        (self.pkg / 'logs').mkdir()
+        jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig'
+        for name, line in (('a.txt', f'u=id_token%3D{jwt}'), ('b.txt', f'u=x%3d{jwt}'),
+                           ('c.txt', f'u=a%3A{jwt}'), ('d.txt', f'u=a%253D{jwt}'),
+                           ('e.txt', f'{{"m":"x\\n{jwt}"}}'), ('f.txt', f'tok-{jwt}'),
+                           ('g.txt', f'u=a%25253D{jwt}'), ('h.txt', f'u=a%2525253D{jwt}'),
+                           ('i.txt', f'{{"m":"x\\r{jwt}"}}'), ('j.txt', f'{{"m":"x\\f{jwt}"}}'),
+                           ('k.txt', jwt), ('l.txt', f'{{"m":"x\\b{jwt}"}}'),
+                           ('m.txt', f'{{"t":"token\\u003d{jwt}"}}'),
+                           ('n.txt', f'{{"t":"token\\u003D{jwt}"}}'), ('o.txt', f'x\\x3d{jwt}'),
+                           ('p.txt', f'{{"m":"x\\t{jwt}"}}')):
+            (self.pkg / 'logs' / name).write_text(line)
+        self.assertEqual(len(self.found()), 16)
+
+    def test_when_a_jwt_runs_on_from_other_letters_then_it_is_not_one(self):
+        (self.pkg / 'logs').mkdir()
+        (self.pkg / 'logs' / 'a.txt').write_text(
+            'abceyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig')
+        self.assertEqual(self.found(), [])
+
+    def test_when_prose_names_a_bearer_header_then_it_passes(self):
+        (self.pkg / 'report.md').write_text(
+            'The request went out without a Bearer authorization header.\n'
+            'Bearer authentication/authorization is required, the server said.\n'
+            'The server wants Bearer v2 tokens, not OAuth1.\n'
+            'Bearer abcdefghij12345 is fifteen characters, below a token.\n'
+            'A refresh token was not sent.\n')
+        self.assertEqual(self.found(), [])
+
+    def test_when_a_bearer_value_reaches_sixteen_characters_then_it_is_found(self):
+        (self.pkg / 'report.md').write_text('Bearer abcdefghij123456')
+        self.assertEqual(len(self.found()), 1)
+
+    def test_when_the_report_holds_a_token_then_it_is_refused_too(self):
+        (self.pkg / 'report.md').write_text('Bearer abcdef0123456789xyz')
+        self.assertEqual(len(self.found()), 1)
+
+
+class GivenFrames(PackageCase):
+    """`frames` cuts sheets beside the package, never in it. ffmpeg is faked: what is
+    asserted is what it is asked for and where the sheets land."""
+
+    def fake(self, seconds='25.4', sheets=3):
+        calls = []
+
+        def run(args):
+            calls.append(args)
+            if args[0] == 'ffprobe':
+                return seconds
+            pattern = pathlib.Path(args[-1])
+            for i in range(1, sheets + 1):
+                (pattern.parent / pattern.name.replace('%03d', f'{i:03d}')).write_bytes(b'p')
+            return ''
+        return run, calls
+
+    def test_when_cut_then_the_sheets_land_beside_the_package_and_are_listed(self):
+        run, calls = self.fake()
+        lines = evidence.frames(self.pkg, run=run)
+        into = self.pkg.parent / 'tb-evidence-sign-in-frames'
+        self.assertEqual(sorted(p.name for p in into.iterdir()),
+                         ['flow-001.png', 'flow-002.png', 'flow-003.png'])
+        self.assertIn('26 frames over 25 s, 3 sheet(s)', lines[0])
+        self.assertEqual(lines[1:], ['  flow-001.png: 0–11 s', '  flow-002.png: 12–23 s',
+                                     '  flow-003.png: 24–35 s'])
+        self.assertIn('fps=1,scale=360:-2,tile=4x3', calls[1])
+        self.assertEqual(self.found(), [])
+
+    def test_when_the_package_is_named_through_a_folder_in_it_then_sheets_stay_outside(self):
+        evidence.frames(self.pkg / 'video' / '..', run=self.fake()[0])
+        self.assertTrue((self.pkg.parent / 'tb-evidence-sign-in-frames').is_dir())
+        self.assertEqual(self.found(), [])
+
+    def test_when_cut_again_then_old_sheets_are_replaced(self):
+        evidence.frames(self.pkg, run=self.fake(sheets=3)[0])
+        evidence.frames(self.pkg, run=self.fake(sheets=1)[0])
+        into = self.pkg.parent / 'tb-evidence-sign-in-frames'
+        self.assertEqual([p.name for p in into.iterdir()], ['flow-001.png'])
+
+    def test_when_two_videos_share_a_prefix_then_each_keeps_its_sheets(self):
+        (self.pkg / 'video/flow-2.mp4').write_bytes(b'x')
+        lines = evidence.frames(self.pkg, run=self.fake(sheets=2)[0])
+        into = self.pkg.parent / 'tb-evidence-sign-in-frames'
+        self.assertEqual(sorted(p.name for p in into.iterdir()),
+                         ['flow-001.png', 'flow-002.png', 'flow-2-001.png', 'flow-2-002.png'])
+        self.assertEqual(sum(line.startswith('  ') for line in lines), 4)
+
+    def test_when_the_video_is_named_in_capitals_then_it_counts(self):
+        (self.pkg / 'video/flow.mp4').rename(self.pkg / 'video/FLOW.MP4')
+        self.write(manifest(videos=['video/FLOW.MP4']))
+        self.assertEqual(self.found(), [])
+        self.assertIn('FLOW.MP4', evidence.frames(self.pkg, run=self.fake()[0])[0])
+
+    def test_when_the_frames_folder_is_a_link_then_nothing_is_deleted_through_it(self):
+        elsewhere = self.pkg.parent / 'elsewhere'
+        elsewhere.mkdir()
+        (elsewhere / 'flow-001.png').write_bytes(b'keep')
+        (self.pkg.parent / 'tb-evidence-sign-in-frames').symlink_to(elsewhere)
+        with self.assertRaisesRegex(EvidenceError, 'not a plain folder'):
+            evidence.frames(self.pkg, run=self.fake()[0])
+        self.assertTrue((elsewhere / 'flow-001.png').is_file())
+
+    def test_when_ffmpeg_cuts_nothing_or_ffprobe_has_no_duration_then_it_refuses(self):
+        with self.assertRaisesRegex(EvidenceError, 'no sheet'):
+            evidence.frames(self.pkg, run=self.fake(sheets=0)[0])
+        with self.assertRaisesRegex(EvidenceError, 'no duration'):
+            evidence.frames(self.pkg, run=self.fake(seconds='N/A')[0])
+
+    def test_when_a_video_name_holds_a_percent_then_ffmpeg_is_given_it_escaped(self):
+        (self.pkg / 'video/flow.mp4').rename(self.pkg / 'video/run%d.mp4')
+        run, calls = self.fake()
+        with self.assertRaises(EvidenceError):   # the fake writes the escaped name as given
+            evidence.frames(self.pkg, run=run)
+        self.assertTrue(calls[1][-1].endswith('run%%d-%03d.png'))
+
+    def test_when_there_is_no_video_then_it_says_to_collect(self):
+        (self.pkg / 'video/flow.mp4').unlink()
+        with self.assertRaisesRegex(EvidenceError, 'collect'):
+            evidence.frames(self.pkg, run=self.fake()[0])
+
+    def test_when_ffmpeg_is_missing_then_it_says_so(self):
+        with mock.patch.object(evidence.subprocess, 'run', side_effect=FileNotFoundError):
+            with self.assertRaisesRegex(EvidenceError, 'ffmpeg'):
+                evidence.frames(self.pkg)
 
 
 if __name__ == '__main__':

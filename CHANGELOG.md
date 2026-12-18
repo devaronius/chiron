@@ -11,6 +11,22 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Added
 
+- **The testbench reads the live log, and runs unattended on a test phone** (#154), from
+  its first run by hand on a phone. It reads the app's log through the flow, marked per
+  step, and reports **Log findings** (exceptions, crashes, failed requests, each tied to its
+  step) and **Seen outside the criteria** (unverified, never a verdict); a criterion the
+  screen cannot show is shown by an excerpt, `logs/<ticket>-<ac>.txt`. `evidence.py` gains
+  `collect` (makes the package's folders, and moves a recording, screenshot or log excerpt
+  out of place, such as a recording a remote `record stop` left at its root, into its folder) and `frames` (sheets of one frame a second beside the package, all read), and
+  `check` now refuses a package without `video/*.mp4`, with anything outside the layout
+  (at its root, in a folder holding another kind, a symlink the upload would skip), or holding a bearer token, a JWT or a refresh token. Three keys, all empty by
+  default: `agents.testbench.setupScripts`, whole `python3` command lines of the repository's
+  own scripts that the hook runs as written (a sign-in code tool for a named test account);
+  `agents.testbench.wipeSerials`, the test phones whose app may be uninstalled before a fresh
+  install; and `agents.testbench.appIds`, the app ids that uninstall may name. The hook also
+  allows `adb -s <serial>` reading and setting Do Not Disturb, put back at the end of the
+  run, and nothing else of adb, whatever `buildCommands` or `deviceCli` lists. Frames need `ffmpeg` on PATH.
+
 - **A testbench agent records a flow on a device as evidence for the owner's preview
   check** (#152). When an agent built the change, the effort's owner approves a *flow* (the
   tickets that together complete it) without building it locally. The testbench records it
@@ -34,7 +50,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   `tb-evidence-<flow>` folder directly in the scratchpad, holding no `.git`. A project
   narrows it further in `.claude/hooks/local/testbench_toolchain.py`. It records on a connected phone when
   one is listed, else on a simulator; it cannot tell the app under test from another app on
-  a phone, so "only the app under test" stays the agent's to keep. A project's build, app, sign-in, device CLI and flows go in
+  a phone, so "only the app under test" stays the agent's to keep. A project's build, app, sign-in, accounts, device CLI and flows go in
   `aiOS/runbooks/local/testbench.md`, without which it stops. Two things differ from the
   issue: **frame timings come from a profile build on a phone**, or from a debug build on a
   simulator, labelled there as not real performance in the package and each comment,
