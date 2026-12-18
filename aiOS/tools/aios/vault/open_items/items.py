@@ -23,6 +23,9 @@ GLYPH_RE = re.compile(r"^(?:[✅\U0001F534⏳\U0001F4C5⚠️]\s*)+")
 GLYPH = {"blocked": "🔴", "open": "⏳", "done": "✅"}
 # An effort note's mark that its effort runs on its own branch: `[branch:: effort/<slug>]`.
 BRANCH_RE = re.compile(r"\[branch::\s*([^\]\s]+)\s*\]")
+# A person's approval of a `needs:: plan` item, on an indented line under it:
+# `→ <date> approved: <person>`. Only a plan reads it; the build waits on it (#150).
+APPROVAL_RE = re.compile(r"^\s+→\s*\S+\s+approved:\s*\**([\w.-]+)")
 
 # `agent` is a reserved literal, deliberately not configurable — the routing table names
 # it directly, and a vault that could rename it would need every runbook reworded too.
@@ -35,11 +38,11 @@ NO_DUE = "9999-12-31"
 class Item:
     __slots__ = ("desc", "status", "due", "raised", "owner", "assignee", "src",
                  "needs", "after", "step", "title", "blocked_by", "completed", "efforts",
-                 "branch", "read_from", "away", "home")
+                 "branch", "read_from", "away", "home", "approved")
 
     def __init__(self, desc, status, due, raised, owner, src, assignee="",
                  needs="", after=(), step="", title="", blocked_by=(), completed="",
-                 efforts=(), branch="", read_from="", away=False, home=None):
+                 efforts=(), branch="", read_from="", away=False, home=None, approved=""):
         self.desc, self.status, self.due = desc, status, due
         self.raised, self.owner, self.src = raised, owner, src
         self.assignee = assignee
@@ -66,6 +69,8 @@ class Item:
         # reachable from its branch only once that copy reads done (`seen_by`).
         self.branch, self.read_from, self.away = branch, read_from, away
         self.home = status if home is None and not read_from else home
+        # Who approved a plan, from the `→ <date> approved: <person>` line under it.
+        self.approved = approved
 
     def age(self, today: dt.date):
         if not self.raised:
@@ -169,12 +174,26 @@ def seen_by(waiter: Item, blocker: Item) -> str | None:
     return blocker.home
 
 
+def approved(it: Item) -> bool:
+    """A plan counts as done for its build only once a person approved it: `agent`
+    writes plans and never approves one. Every other type needs no approval."""
+    return it.needs != "plan" or (bool(it.approved) and it.approved.lower() != AGENT)
+
+
 def blockers_done(it: Item, items) -> bool:
-    """Every `after::` names an item that is done. A dangling id is not done."""
+    """Every `after::` names an item that is done, and a plan approved by a person. A
+    dangling id is not done."""
     if not it.after:
         return True
     by_id = {item_id(i.desc): i for i in items}
-    return all(ref in by_id and seen_by(it, by_id[ref]) == "done" for ref in it.after)
+    return all(ref in by_id and seen_by(it, by_id[ref]) == "done" and approved(by_id[ref])
+               for ref in it.after)
+
+
+def unapproved_plans(items) -> list[Item]:
+    """Every plan marked done without a person's approval line: its builds stay held,
+    so the ledger names it."""
+    return [it for it in items if it.status == "done" and not approved(it)]
 
 
 def efforts_done(it: Item) -> bool:
@@ -584,16 +603,24 @@ def scan_notes(notes: list[tuple[str, str]],
         owner, _ = owner_of(rel)
         branch, read_from, away = marks.get(rel) or (branch_of(rel, text), "", False)
         in_fence = False
+        last = None                            # the item an indented `→` line belongs to
         for line in text.splitlines():
             if FENCE_RE.match(line):
                 in_fence = not in_fence
+                last = None
                 continue
             if in_fence:
                 continue                       # ignore code examples
             line = CALLOUT_RE.sub("", line)    # unwrap callout items
             m = TASK_RE.match(line)
             if not m:
+                approval = APPROVAL_RE.match(line)
+                if approval and last is not None:
+                    last.approved = approval.group(1)
+                elif not line[:1].isspace():
+                    last = None                # a blank or unindented line ends the item
                 continue
+            last = None
             pairs = FIELD_RE.findall(line)
             fields = {k: v.strip() for k, v in pairs}
             if "status" not in fields:
@@ -620,6 +647,7 @@ def scan_notes(notes: list[tuple[str, str]],
                 read_from=read_from,
                 away=away,
             ))
+            last = found[-1]
     return dedupe(found)
 
 

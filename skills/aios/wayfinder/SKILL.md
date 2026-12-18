@@ -29,6 +29,7 @@ An open item in the effort note's `## Open items`, carrying more fields than an 
   | `research` | an agent, in its own session | see [Research and review](#research-and-review). Always paired with a `review`, and assigned to the person who will dispatch it, never `agent`: an agent lane would run it without its review |
   | `review` | a person with the agent (attended) | routes a research finding into the effort through [propagation](#propagation). It creates questions and answers none |
   | `prototype` | a person | the cheapest artifact that raises fidelity: a throwaway screen on a scratch route, a data-shape sketch, a paper flow |
+  | `plan` | an agent writes it, a person approves it | how a build will go, written into the effort note before it starts. Assigned to the person who approves it, never `agent`: dispatch hands it to a new agent session, which writes the plan and leaves the item open. The build names the plan in `after::` and stays off the frontier until the plan is done **and** carries `→ <date> approved: <person>` under it, written by that person. A plan marked done without that line holds its build, and the ledger run prints it as a `⚠️` line |
   | `task` | a person or `agent` | manual work that must happen before a decision can be made: provisioning access, moving data so its shape can be seen. An `agent` task that changes code follows the project's rule for agent work (a ticket first, if it has one) |
 
   A question only someone outside the room can answer has no type: it is `[status:: blocked]` with their handle as `assignee::`.
@@ -84,7 +85,7 @@ Run this when the user names an effort (its note's basename). Given none, ask wh
 
 ### How many items a session resolves
 
-**The limit follows who decides.** When a human decides (`grill`, `prototype`, `review`), resolve as many as the sitting holds: the agent facilitates and scribes. When the agent reasons to the answer alone, resolve one per session, because a decision made after 80k tokens of unrelated context is worse than one made fresh. An agent never answers a `grill` item itself.
+**The limit follows who decides.** When a human decides (`grill`, `prototype`, `review`, a `plan`'s approval), resolve as many as the sitting holds: the agent facilitates and scribes. When the agent reasons to the answer alone, resolve one per session, because a decision made after 80k tokens of unrelated context is worse than one made fresh. An agent never answers a `grill` item itself.
 
 ### Propagation
 

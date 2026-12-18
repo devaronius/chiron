@@ -55,7 +55,7 @@ from aios.vault.open_items.flow import (
 from aios.vault.open_items.items import (
     AGENT, BACKTICKED, CALLOUT_RE, FENCE_RE, FIELD_RE, GLYPH, GLYPH_RE, Item, NO_DUE, PATHISH,
     TASK_RE, TICKET_RE, assignee_for, bare_path_re, blockers_done, clean_desc, dangling_after,
-    dedupe, efforts_done, unknown_efforts, untethered_stories, is_ready, is_ripe, is_view,
+    approved, dedupe, efforts_done, unapproved_plans, unknown_efforts, untethered_stories, is_ready, is_ripe, is_view,
     item_id, lane_items, lane_of, malformed_due_items, owner_of, path_roots, paths_in, scan,
     sort_key, ticket_of, why_ripe)
 from aios.vault.open_items.ledger import lane_json, ledger_path, render, render_lane
@@ -63,7 +63,8 @@ from aios.vault.open_items.ledger import lane_json, ledger_path, render, render_
 __all__ = [
     'AGENT', 'BACKTICKED', 'CALLOUT_RE', 'FENCE_RE', 'FIELD_RE', 'GLYPH', 'GLYPH_RE', 'Item',
     'NO_DUE', 'PATHISH', 'TASK_RE', 'TICKET_RE', 'assignee_for', 'bare_path_re',
-    'blockers_done', 'clean_desc', 'path_roots', 'efforts_done', 'unknown_efforts',
+    'approved', 'blockers_done', 'clean_desc', 'path_roots', 'efforts_done',
+    'unapproved_plans', 'unknown_efforts',
     'redraw_graphs',
     'dangling_after', 'dedupe', 'untethered_stories', 'is_ready', 'is_ripe', 'is_view', 'item_id', 'lane_items',
     'lane_of', 'malformed_due_items', 'owner_of', 'paths_in', 'scan', 'sort_key', 'ticket_of',

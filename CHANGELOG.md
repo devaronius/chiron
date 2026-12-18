@@ -11,6 +11,15 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Added
 
+- **A `plan` item type, so a person approves an agent's plan before it builds** (#150).
+  `open-items.py` reads `→ <date> approved: <person>` under a `needs:: plan` item; a build
+  that names the plan in `after::` reaches the frontier, and is ready for the agent lane, only
+  once the plan is done and approved by a person (never `agent`). A plan marked done without
+  that line holds its build, and the ledger run names it with a `⚠️` line. The wayfinder
+  skill's type table and the open_item note describe it, and the task flow draws it in teal.
+  `--dispatch` calls an `agent` plan misrouted, as it does every type but a task; the agent
+  queue is unchanged.
+
 - **The testbench reads the live log, and runs unattended on a test phone** (#154), from
   its first run by hand on a phone. It reads the app's log through the flow, marked per
   step, and reports **Log findings** (exceptions, crashes, failed requests, each tied to its
