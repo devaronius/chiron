@@ -206,8 +206,8 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     for it, name in unknown_efforts(items):
         print(f"  ⚠️  `blocked-by:: [[{name}]]` names no effort note — {it.desc} [{it.src}]")
     for it in unapproved_plans(items):
-        print(f"  ⚠️  plan done without an approval line (`→ <date> approved: <person>`): "
-              f"what waits on it stays held — {it.desc} [{it.src}]")
+        print(f"  ⚠️  plan done with no approval read (an indented `→ <date> approved: <person>` "
+              f"directly under it): what waits on it stays held — {it.desc} [{it.src}]")
     # Wayfinder's hand-off done-test: every handed-off story placed in the task flow.
     for it, missing in untethered_stories(items):
         print(f"  ⚠️  ticketed item lacks {', '.join(missing)}: the task flow cannot "

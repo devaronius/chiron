@@ -1419,6 +1419,37 @@ class TestAPlanHoldsItsBuildUntilAPersonApproves(unittest.TestCase):
             plan = next(i for i in oi.scan(TODAY, root) if i.desc == self.PLAN)
             self.assertEqual(plan.approved, '', repr(gap))
 
+    def test_the_type_is_read_whatever_its_case(self):
+        # `[needs:: Plan]` is a plan: a capital must not open the gate for the queue.
+        for needs in ('Plan', 'PLAN', ' plan'):
+            plan = item(self.PLAN, status='done')
+            plan.needs = needs
+            build = item('build the PIN screen')
+            build.after = [oi.item_id(self.PLAN)]
+            self.assertFalse(oi.blockers_done(build, [plan, build]), needs)
+
+    def test_a_code_fence_ends_the_item(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = pathlib.Path(tmp.name)
+        note = root / 'efforts' / 'works' / 'onboarding.md'
+        note.parent.mkdir(parents=True)
+        note.write_text(
+            f'- [x] {self.PLAN} [needs:: plan] [status:: done] [assignee:: stefan]\n'
+            '  ```\n  example\n  ```\n'
+            '  → 2026-09-30 approved: stefan\n', encoding='utf-8')
+        plan = next(i for i in oi.scan(TODAY, root) if i.desc == self.PLAN)
+        self.assertEqual(plan.approved, '')
+
+    def test_the_task_flow_draws_an_unapproved_plan_as_blocked(self):
+        def states(items):
+            model = oi.flow_model(items, 'onboarding', {})
+            return {n['desc']: n['kind'] for n in model['nodes'] if 'desc' in n}
+        held = states(self.scan('done', '  → 2026-09-30 done: plan written\n'))
+        self.assertEqual(held[self.PLAN], 'blocked')
+        released = states(self.scan('done', '  → 2026-09-30 approved: stefan\n'))
+        self.assertEqual(released[self.PLAN], 'done')
+
     def test_an_approval_line_leaves_the_id_alone(self):
         items = self.scan('done', '  → 2026-09-30 approved: stefan\n')
         self.assertIn(self.PLAN, [i.desc for i in items])

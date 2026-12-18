@@ -177,7 +177,8 @@ def seen_by(waiter: Item, blocker: Item) -> str | None:
 def approved(it: Item) -> bool:
     """A plan counts as done for its build only once a person approved it: `agent`
     writes plans and never approves one. Every other type needs no approval."""
-    return it.needs != "plan" or (bool(it.approved) and it.approved.lower() != AGENT)
+    return (it.needs.strip().lower() != "plan"
+            or (bool(it.approved) and it.approved.lower() != AGENT))
 
 
 def blockers_done(it: Item, items) -> bool:
