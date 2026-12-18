@@ -67,7 +67,7 @@ The project's note is where every command below that depends on the project come
 | **Device CLI** | the commands that list the devices and select one, list the installed apps, open the app, record video, take a screenshot, read the log and the network, and read frame timings |
 | **Flows** *(optional)* | known flows and their steps; the sender's list of tickets still decides what is in a flow |
 
-The project lists the build commands and the device CLI you may run in `agents.testbench.buildCommands` (each a command prefix, such as `flutter build`) and `agents.testbench.deviceCli` (each a verb prefix, such as `agent-device screenshot`) in `aiOS/aios.config.toml`, its setup scripts in `agents.testbench.setupScripts` (each a whole `python3` command line, run as written), the test phones you may wipe in `agents.testbench.wipeSerials`, and the app ids an uninstall may name in `agents.testbench.appIds`. The hook refuses anything else, so the note's steps and those lists must agree.
+The project lists the build commands and the device CLI you may run in `agents.testbench.buildCommands` (each a command prefix, such as `flutter build`) and `agents.testbench.deviceCli` (each a verb prefix, such as `agent-device screenshot`; a head may be a glob, such as `~/.t3/userdata/device/targets/*/agent-device screenshot`, when a harness gives the CLI a new path per session — run the path it gave you) in `aiOS/aios.config.toml`, its setup scripts in `agents.testbench.setupScripts` (each a whole `python3` command line, run as written), the test phones you may wipe in `agents.testbench.wipeSerials`, and the app ids an uninstall may name in `agents.testbench.appIds`. The hook refuses anything else, so the note's steps and those lists must agree.
 
 ## The package
 

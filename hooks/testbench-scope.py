@@ -85,7 +85,10 @@ None or the refusal, for a command this hook already allowed. The inspector's
 `local/inspector_toolchain.py` is not read here.
 
 The device CLI (`agents.testbench.deviceCli`). Each entry is a command head, matched
-exactly as spelled — an absolute path, or a bare name the shell finds on PATH. It may run
+exactly as spelled — an absolute path, or a bare name the shell finds on PATH. A leading
+`~/` is the home directory, and an absolute head may hold `*` within a path segment, for a
+harness that gives the CLI a new path per device session
+(`~/.t3/userdata/device/targets/*/agent-device`, #160). It may run
 with any arguments, but every argument that could be a path is judged as a write — the
 session scratchpad only — because a device CLI writes where its positional arguments say
 (`screenshot <path>`, `record start <path>`, `trace start <path>`):
@@ -1255,9 +1258,48 @@ def refuse_python(words: list[str], cwd: pathlib.Path) -> str | None:
 #: code (`agent-device plugins add <pkg>`) or reach hosted devices (`connect cloud`), so a
 #: one-word entry grants all of them (QA on chiron PR 153). A path with a space cannot be
 #: listed.
+#: An absolute head may hold `*`, for a harness that hands out the CLI at a new path per
+#: device session (`~/.t3/userdata/device/targets/*/agent-device`, #160): see
+#: `_head_matches`.
 DEVICE_PREFIXES = [tuple(entry.split()) for entry in _names(_AGENTS.get('deviceCli'))
                    if entry.split()]
 DEVICE_HEADS = {prefix[0] for prefix in DEVICE_PREFIXES}
+
+
+def _head_matches(pattern: str, head: str) -> bool:
+    """Whether a command's head is the device CLI head [pattern] lists.
+
+    A leading `~/` in the pattern is the home directory, so a committed config holds no
+    personal path. The head is compared as the tokenizer gave it, which already expanded
+    an unquoted `~`: a quoted or escaped `~` stays literal, as the shell leaves it, and
+    runs a relative path (#160, QA pass 1). Without a `*` the two must then be equal.
+    With one, the pattern must be absolute and the head must have as many path segments:
+    each `*` matches within its segment, never across `/`, and a segment it matches is
+    never empty, `.` or `..`. A relative pattern with a `*` matches nothing,
+    since the scratchpad the CLI runs from is a folder the testbench writes into (#160)."""
+    pattern = os.path.expanduser(pattern)
+    if '*' not in pattern:
+        return head == pattern
+    if not pattern.startswith('/'):
+        return False
+    wanted, given = pattern.split('/'), head.split('/')
+    if len(wanted) != len(given):
+        return False
+    for want, got in zip(wanted, given):
+        if '*' not in want:
+            if want != got:
+                return False
+        elif got in ('', '.', '..') or not re.fullmatch(
+                '[^/]*'.join(re.escape(part) for part in want.split('*')), got):
+            return False
+    return True
+
+
+def _is_device_head(head: str) -> bool:
+    """Whether [head] is the device CLI: a head `agents.testbench.deviceCli` lists."""
+    return any(_head_matches(prefix[0], head) for prefix in DEVICE_PREFIXES)
+
+
 #: The options whose value the device CLI writes, and the file kinds it writes.
 DEVICE_OUT_OPTIONS = ('--out', '--output')
 #: Device CLI options that point it away from this machine's devices or load code: a
@@ -1312,9 +1354,10 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
 
     It runs only from a folder of the scratchpad outside any worktree, so a bare name it
     writes (`-o shot`, `--out=evil`) lands there too (QA on chiron PR 153)."""
-    if not any(words[:len(prefix)] == list(prefix) for prefix in DEVICE_PREFIXES):
+    if not any(_head_matches(prefix[0], words[0])
+               and words[1:len(prefix)] == list(prefix[1:]) for prefix in DEVICE_PREFIXES):
         listed = ', '.join(f'`{" ".join(p[1:]) or "(any)"}`' for p in DEVICE_PREFIXES
-                           if p[0] == words[0])
+                           if _head_matches(p[0], words[0]))
         return (f'`{" ".join(words[:2])}` is not a device CLI verb this project lists '
                 f'({listed}). Each entry in `agents.testbench.deviceCli` is a command prefix; '
                 'use the verbs the project\'s note names, and report a step it lacks.')
@@ -1449,7 +1492,7 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
     actions = [_worktree_action(words) for words in parsed]
     if 'add' in actions and (actions.count('add') > 1 or 'remove' in actions
                              or any(writes)
-                             or any(w[0] in BUILD_HEADS | DEVICE_HEADS for w in parsed)):
+                             or any(w[0] in BUILD_HEADS or _is_device_head(w[0]) for w in parsed)):
         return ('Run `git worktree add` in its own command: when the line also writes a file, '
                 'adds or removes a worktree, builds or drives the device, the checkout can put '
                 'a symlink where that write lands, and the hook judges the line before either '
@@ -1507,15 +1550,16 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
         if head == 'rm':
             return ('`rm` is refused. Remove a worktree you made with `git worktree remove '
                     '<scratchpad>/<name>`; leave the rest of the scratchpad as it is.')
-        if (head in BUILD_HEADS or head in DEVICE_HEADS) and (
+        device = _is_device_head(head)
+        if (head in BUILD_HEADS or device) and (
                 pathlib.PurePath(head).name.lower() in TRAMPOLINES):
             return (f'`{head}` runs whatever program its arguments name, so it cannot be a '
                     'build command or the device CLI here, whatever the config lists: '
                     f'`{head} git push` or `{head} curl` would walk around every rule of this '
                     'scope. List the tool it would run instead (`flutter`, not `xcrun`).')
-        if head in BUILD_HEADS or head in DEVICE_HEADS:
+        if head in BUILD_HEADS or device:
             reason = ((refuse_build(words, cwd) if head in BUILD_HEADS else None)
-                      or (refuse_device(words, cwd) if head in DEVICE_HEADS else None)
+                      or (refuse_device(words, cwd) if device else None)
                       or refuse_project_toolchain(words, cwd))
             if reason:
                 return reason
