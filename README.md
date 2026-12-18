@@ -330,7 +330,7 @@ The testbench's keys, and its project note:
 
 The testbench cannot run without `aiOS/runbooks/local/testbench.md`: the project's build, app,
 sign-in, accounts, device CLI and, optionally, its known flows. The runbook's *What `local/testbench.md` holds*
-says what each section must name; a command the note lacks stops the run. It records on a connected phone when
+says what each section must name; a command the run needs and the note lacks stops it. It records on a connected phone when
 one is listed, else on a simulator. Timings from a phone come from a profile build; on a
 simulator or emulator the package says they are not the app's real performance.
 
