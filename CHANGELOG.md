@@ -7,6 +7,23 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **`wiki-sync --update` puts each wiki note's code identifiers in its catalog row's
+  `aliases`.** A question naming an identifier (`DashboardPaneModel`) sent the agent to
+  `wiki-find` it, and the catalog describes notes in words: measured in a consumer vault,
+  the bare identifier matched no row in 8 of 24 runs, and each miss cost a broad second
+  search. An identifier is a backticked camelCase, PascalCase-with-an-inner-capital or
+  snake_case token of five or more characters (`HTTPClient` and Dart's `_private` names
+  too; a trailing `(...)` or `<...>` is dropped); paths, dotted names and plain words are
+  left out. It is append-only, so the source's aliases stay first and a second run changes
+  nothing, and only the rows that change are rewritten, each in its own JSON style and
+  line ending. A refused `--update` writes nothing.
+  `wiki-find` matches aliases without printing them, so the cost is a longer answer to a
+  broad query (2,8 rows to 3,9 on average, replayed on that vault's searches).
+
 ## [4.11.0] — 2026-12-21
 
 ### Added

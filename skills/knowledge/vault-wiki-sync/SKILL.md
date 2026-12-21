@@ -62,7 +62,7 @@ The wiki spec lives in two files, both live. Read them before compiling: the bri
    ```bash
    python3 aiOS/tools/wiki/wiki-sync.py --update
    ```
-   Then a final `python3 aiOS/tools/wiki/wiki-sync.py` must report "Wiki is in sync".
+   It also appends new code identifiers to catalog rows' `aliases` (it prints how many); commit those rows with the notes. Then a final `python3 aiOS/tools/wiki/wiki-sync.py` must report "Wiki is in sync".
 
    > **`--update` is global (all-or-nothing).** It re-snapshots *every* source hash, so it marks **all** current drift as "compiled" — including any NEW/CHANGED source you did **not** reconcile this session. If the drift report includes unrelated, pre-existing drift outside your scope, **do not `--update`**: you'd silently baseline (and thus hide) it. Either reconcile that drift too, or stop without re-snapshotting and tell the user which notes are reconciled vs still-drifting so a later, complete pass can baseline everything at once.
 
@@ -149,7 +149,7 @@ One JSON object per line in `wiki/wiki.catalog.jsonl`:
 
 The `sources[]` tokens are the raw source filenames without extension (e.g. `app_structure`). The sync script matches them back to files, so they MUST match the real source basename — this is what makes CHANGED report the right `affects:` notes.
 
-The `aliases[]` field carries the alternate names/spellings of the note's subject, copied from the source note's `aliases:` frontmatter (empty `[]` if none). It's what lets a term lookup (e.g. in the `vault-modeling` skill) match "Brokerage" to the note it lives in without opening every file. **Populate it for every note you add or touch; existing rows are backfilled lazily** as their notes are next compiled.
+The `aliases[]` field carries the alternate names/spellings of the note's subject, copied from the source note's `aliases:` frontmatter (empty `[]` if none). It's what lets a term lookup (e.g. in the `vault-modeling` skill) match "Brokerage" to the note it lives in without opening every file. **Populate it for every note you add or touch; existing rows are backfilled lazily** as their notes are next compiled. Copy only the source's aliases: `--update` then appends the code identifiers the note names in backticks (`DashboardPaneModel`, `cca_core`), after them, on every run, so a question naming an identifier finds the note. Don't add or prune those by hand. A recompiled row has none until the next `--update` that succeeds; a refused one writes nothing.
 
 ---
 

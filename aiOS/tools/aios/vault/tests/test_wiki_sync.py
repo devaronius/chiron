@@ -328,6 +328,17 @@ class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
         self.assertIn('or pass --force if leaving them uncovered is deliberate.', out)
         self.assertEqual(self.manifest_files(), ['atlas/a.md'])
 
+    def test_when_it_refuses_then_the_catalog_is_left_alone(self):
+        (self.wiki / 'concepts' / 'a-note.md').write_text(
+            '---\nupdated: 2026-10-01\n---\nuses `fooBar`\n', encoding='utf-8')
+        (self.wiki / 'wiki.catalog.jsonl').write_text(
+            json.dumps({'id': 'a-note', 'path': 'concepts/a-note.md', 'sources': ['a']}) + '\n',
+            encoding='utf-8')
+        before = (self.wiki / 'wiki.catalog.jsonl').read_bytes()
+        self.source('atlas/b.md')
+        self.assertEqual(self.run_cli('--update')[0], 1)
+        self.assertEqual((self.wiki / 'wiki.catalog.jsonl').read_bytes(), before)
+
     def test_when_a_source_is_not_reconciled_then_it_refuses(self):
         self.source('atlas/a.md', updated='2026-10-05', body='edited')
         code, out = self.run_cli('--update')
@@ -360,6 +371,136 @@ class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
                 contextlib.redirect_stderr(io.StringIO()):
             self.run_cli('--update', '--for')
         self.assertEqual(caught.exception.code, 2)
+
+
+class GivenANoteThatNamesCodeIdentifiers(WikiSyncCase):
+    """--update adds the code identifiers a note names in backticks to its catalog row's
+    aliases, so `wiki-find` matches a question that names one (Azure DevOps 51420 in MobileCarrier).
+    """
+
+    BODY = ('The pane is filled by `DashboardPaneModel` via `detailBuilder()`; '
+            'see `docs/wiki/x_y.md`, the `flutter` tool and `kIsW`.\n')
+
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md')
+        (self.wiki / 'concepts' / 'pane.md').write_text(
+            f'---\nupdated: 2026-10-01\naliases: ["`HiddenInFrontmatter`"]\n---\n# Pane\n{self.BODY}',
+            encoding='utf-8')
+        self.row = {'id': 'pane', 'type': 'concept', 'path': 'concepts/pane.md', 'title': 'Pane',
+                    'desc': 'The tablet pane.', 'sources': ['a'], 'aliases': ['tablet pane']}
+        self.write_catalog(json.dumps(self.row) + '\n')
+
+    def write_catalog(self, text: str) -> None:
+        (self.wiki / 'wiki.catalog.jsonl').write_text(text, encoding='utf-8')
+
+    def catalog_text(self) -> str:
+        return (self.wiki / 'wiki.catalog.jsonl').read_text(encoding='utf-8')
+
+    def aliases(self) -> list[str]:
+        return json.loads(self.catalog_text())['aliases']
+
+    def test_when_updated_then_wiki_find_lists_the_note_for_an_identifier(self):
+        from aios.vault import wiki_find
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith('✓ Added 2 code identifiers to the aliases of 1 catalog rows\n'))
+        found = io.StringIO()
+        with contextlib.redirect_stdout(found):
+            self.assertEqual(wiki_find.main(['DashboardPaneModel'], vault=self.vault), 0)
+        self.assertTrue(found.getvalue().startswith('pane · concept · concepts/pane.md'))
+
+    def test_when_a_recompile_drops_them_then_update_brings_them_back_after_the_source_aliases(self):
+        self.run_cli('--update')
+        self.write_catalog(json.dumps(self.row) + '\n')
+        self.run_cli('--update')
+        self.assertEqual(self.aliases(), ['tablet pane', 'DashboardPaneModel', 'detailBuilder'])
+
+    def test_when_updated_twice_then_the_second_run_changes_no_line(self):
+        self.run_cli('--update')
+        first = self.catalog_text()
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 0)
+        self.assertNotIn('code identifiers', out)
+        self.assertEqual(self.catalog_text(), first)
+
+    def test_when_updated_then_paths_plain_words_short_tokens_and_frontmatter_are_left_out(self):
+        self.run_cli('--update')
+        self.assertEqual(self.aliases(), ['tablet pane', 'DashboardPaneModel', 'detailBuilder'])
+
+    def test_when_a_name_starts_with_an_acronym_then_it_is_an_identifier(self):
+        self.assertEqual(ws.code_identifiers('`HTTPClient` and `URLSession` but `HTTPS`'),
+                         ['HTTPClient', 'URLSession'])
+
+    def test_when_a_name_is_dart_private_or_generic_then_it_is_an_identifier(self):
+        self.assertEqual(ws.code_identifiers('`_buildHeader` `_DashboardState` `DashboardCubit<State>` '
+                                              '`_this_device` `_auth`'),
+                         ['_buildHeader', '_DashboardState', 'DashboardCubit', '_this_device'])
+
+    def test_when_a_value_looks_like_another_style_then_the_row_keeps_its_own(self):
+        compact = json.dumps({**self.row, 'desc': 'say "x": y'}, separators=(',', ':'))
+        spaced = json.dumps({**self.row, 'id': 'pane2', 'desc': 'C:\\users café'}, ensure_ascii=False)
+        self.write_catalog(compact + '\n' + spaced + '\n')
+        self.run_cli('--update')
+        first, second = self.catalog_text().splitlines()
+        self.assertIn('"desc":"say \\"x\\": y"', first)
+        self.assertIn('"aliases":["tablet pane","DashboardPaneModel","detailBuilder"]', first)
+        self.assertIn('café', second)
+        self.assertIn('"aliases": ["tablet pane", "DashboardPaneModel", "detailBuilder"]', second)
+
+    def test_when_a_row_escapes_non_ascii_then_it_stays_escaped(self):
+        self.write_catalog(json.dumps({**self.row, 'desc': 'café'}) + '\n')
+        self.run_cli('--update')
+        self.assertIn('"desc": "caf\\u00e9"', self.catalog_text())
+
+    def test_when_an_identifier_is_in_the_note_id_then_it_is_not_an_alias(self):
+        self.write_catalog(json.dumps({**self.row, 'id': 'detailbuilder-pane'}) + '\n')
+        self.run_cli('--update')
+        self.assertEqual(self.aliases(), ['tablet pane', 'DashboardPaneModel'])
+
+    def test_when_a_digit_comes_before_the_inner_capital_then_it_is_an_identifier(self):
+        self.assertEqual(ws.code_identifiers('`Base64Encoder` `Utf8Decoder` `AES256GCM` `A1B2C3D4`'),
+                         ['Base64Encoder', 'Utf8Decoder'])
+
+    def test_when_a_path_is_not_a_string_then_the_row_is_left_alone(self):
+        line = json.dumps({**self.row, 'path': 5}) + '\n'
+        self.write_catalog(line)
+        self.assertEqual(self.run_cli('--update')[0], 0)
+        self.assertEqual(self.catalog_text(), line)
+
+    def test_when_a_note_is_frontmatter_only_then_nothing_is_taken_from_it(self):
+        self.assertEqual(ws.body_of('---\naliases: ["`hiddenFront`"]\n---'), '')
+
+    def test_when_aliases_is_a_string_then_it_is_kept_as_one_alias(self):
+        self.write_catalog(json.dumps({**self.row, 'aliases': 'tablet pane'}) + '\n')
+        self.run_cli('--update')
+        self.assertEqual(self.aliases(), ['tablet pane', 'DashboardPaneModel', 'detailBuilder'])
+
+    def test_when_aliases_is_not_a_list_of_strings_then_the_row_is_left_alone(self):
+        for bad in (None, [1, 2]):
+            line = json.dumps({**self.row, 'aliases': bad}) + '\n'
+            self.write_catalog(line)
+            self.run_cli('--update')
+            expected = ['DashboardPaneModel', 'detailBuilder'] if bad is None else bad
+            self.assertEqual(self.aliases(), expected)
+
+    def test_when_the_catalog_has_crlf_lines_then_each_row_keeps_its_ending(self):
+        other = '{"id":"other","sources":["a"]}\r\n'
+        (self.wiki / 'wiki.catalog.jsonl').write_bytes(
+            (other + json.dumps(self.row) + '\r\n').encode('utf-8'))
+        self.run_cli('--update')
+        first, second = (self.wiki / 'wiki.catalog.jsonl').read_bytes().decode('utf-8').split('\r\n')[:2]
+        self.assertEqual(first + '\r\n', other)
+        self.assertIn('DashboardPaneModel', second)
+        self.assertTrue((self.wiki / 'wiki.catalog.jsonl').read_bytes().endswith(b'"]}\r\n'))
+
+    def test_when_a_row_is_compact_json_then_only_that_row_changes_and_keeps_its_style(self):
+        other = '{"id":"other","sources":["a"]}\n'
+        self.write_catalog(other + json.dumps(self.row, separators=(',', ':')) + '\n')
+        self.run_cli('--update')
+        first, second = self.catalog_text().splitlines(keepends=True)
+        self.assertEqual(first, other)
+        self.assertIn('"aliases":["tablet pane","DashboardPaneModel","detailBuilder"]', second)
 
 
 class GivenNoVaultDirectory(WikiSyncCase):
