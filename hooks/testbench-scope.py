@@ -86,9 +86,9 @@ None or the refusal, for a command this hook already allowed. The inspector's
 
 The device CLI (`agents.testbench.deviceCli`). Each entry is a command head, matched
 exactly as spelled — an absolute path, or a bare name the shell finds on PATH. A leading
-`~/` is the home directory, and an absolute head may hold `*` within a path segment, for a
-harness that gives the CLI a new path per device session
-(`~/.t3/userdata/device/targets/*/agent-device`, #160). It may run
+`~/` is the home directory (`~name/` that user's, as in the shell), and an absolute head
+may hold `*` within a path segment, for a harness that gives the CLI a new path per device
+session (`~/.t3/userdata/device/targets/*/agent-device`, #160). It may run
 with any arguments, but every argument that could be a path is judged as a write — the
 session scratchpad only — because a device CLI writes where its positional arguments say
 (`screenshot <path>`, `record start <path>`, `trace start <path>`):
@@ -1269,8 +1269,8 @@ DEVICE_HEADS = {prefix[0] for prefix in DEVICE_PREFIXES}
 def _head_matches(pattern: str, head: str) -> bool:
     """Whether a command's head is the device CLI head [pattern] lists.
 
-    A leading `~/` in the pattern is the home directory, so a committed config holds no
-    personal path. The head is compared as the tokenizer gave it, which already expanded
+    A leading `~/` in the pattern is the home directory (`~name/` that user's, as in the
+    shell), so a committed config holds no personal path. The head is compared as the tokenizer gave it, which already expanded
     an unquoted `~`: a quoted or escaped `~` stays literal, as the shell leaves it, and
     runs a relative path (#160, QA pass 1). Without a `*` the two must then be equal.
     With one, the pattern must be absolute and the head must have as many path segments:
