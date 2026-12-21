@@ -208,10 +208,11 @@ def code_identifiers(text: str) -> list[str]:
     """Code identifiers a note names in backticks, in order of first use, deduped
     case-insensitively.
 
-    One is camelCase, PascalCase with an inner capital (`HTTPClient` too), or snake_case, at least
-    IDENTIFIER_MIN_CHARS long, letters, digits and `_` only (a Dart `_private` name too);
-    a trailing call `(...)` or type arguments `<...>` are dropped. Paths, dotted names and plain words are not identifiers: a plain word is
-    already in the note's title or description or not worth matching on.
+    One is camelCase, PascalCase with an inner capital (`HTTPClient`, `Base64Encoder`
+    too), or snake_case, at least IDENTIFIER_MIN_CHARS long, letters, digits and `_` only
+    (a Dart `_private` name too); a trailing call `(...)` or type arguments `<...>` are
+    dropped. Paths, dotted names, all-caps tokens and plain words are not identifiers: a
+    plain word is already in the note's title or description or not worth matching on.
     """
     out: list[str] = []
     seen: set[str] = set()
@@ -219,7 +220,7 @@ def code_identifiers(text: str) -> list[str]:
         token = re.sub(r'(\(.*\)|<.*>)$', '', tick.strip())
         if len(token) < IDENTIFIER_MIN_CHARS or not IDENTIFIER.fullmatch(token):
             continue
-        if not (re.search(r'[a-z0-9][A-Z]|[A-Z]{2}[a-z]', token) or '_' in token.lstrip('_')):
+        if not (re.search(r'[a-z][A-Z]|[0-9][A-Z][a-z]|[A-Z]{2}[a-z]', token) or '_' in token.lstrip('_')):
             continue
         if token.lower() not in seen:
             seen.add(token.lower())

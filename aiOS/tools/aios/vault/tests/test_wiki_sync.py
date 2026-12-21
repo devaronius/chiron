@@ -459,7 +459,8 @@ class GivenANoteThatNamesCodeIdentifiers(WikiSyncCase):
         self.assertEqual(self.aliases(), ['tablet pane', 'DashboardPaneModel'])
 
     def test_when_a_digit_comes_before_the_inner_capital_then_it_is_an_identifier(self):
-        self.assertEqual(ws.code_identifiers('`Base64Encoder` `Utf8Decoder`'), ['Base64Encoder', 'Utf8Decoder'])
+        self.assertEqual(ws.code_identifiers('`Base64Encoder` `Utf8Decoder` `AES256GCM` `A1B2C3D4`'),
+                         ['Base64Encoder', 'Utf8Decoder'])
 
     def test_when_a_path_is_not_a_string_then_the_row_is_left_alone(self):
         line = json.dumps({**self.row, 'path': 5}) + '\n'
@@ -483,7 +484,7 @@ class GivenANoteThatNamesCodeIdentifiers(WikiSyncCase):
             expected = ['DashboardPaneModel', 'detailBuilder'] if bad is None else bad
             self.assertEqual(self.aliases(), expected)
 
-    def test_when_the_catalog_has_crlf_lines_then_an_untouched_row_keeps_its_ending(self):
+    def test_when_the_catalog_has_crlf_lines_then_each_row_keeps_its_ending(self):
         other = '{"id":"other","sources":["a"]}\r\n'
         (self.wiki / 'wiki.catalog.jsonl').write_bytes(
             (other + json.dumps(self.row) + '\r\n').encode('utf-8'))
