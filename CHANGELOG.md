@@ -7,6 +7,15 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **`open-items.py --lane <lane> --json` carries each item's effort branch as `branch`**
+  (`""` when its note is unmarked). The item already knew the `[branch:: …]` its note is
+  marked with; the JSON dropped it, so a consumer's agent queue that must leave effort
+  work alone had nothing to filter on (#165).
+
 ## [4.12.0] — 2026-12-21
 
 ### Added

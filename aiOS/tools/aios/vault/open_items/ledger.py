@@ -167,6 +167,9 @@ def lane_json(items, lane: str, today: dt.date, show_all: bool, *, self_handle: 
             "why": why_ripe(i, today, **who), "src": i.src,
             "ticket": ticket_of(i.desc), "paths": paths_in(i.desc, roots),
             "blocked_by": i.blocked_by,
+            # The effort branch the owning note is marked with, "" when unmarked: a
+            # consumer that leaves effort work alone reads only this JSON (#165).
+            "branch": i.branch,
         } for i in picked],
     }, ensure_ascii=False, indent=2)
 
