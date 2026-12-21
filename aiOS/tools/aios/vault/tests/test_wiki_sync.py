@@ -328,6 +328,17 @@ class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
         self.assertIn('or pass --force if leaving them uncovered is deliberate.', out)
         self.assertEqual(self.manifest_files(), ['atlas/a.md'])
 
+    def test_when_it_refuses_then_the_catalog_is_left_alone(self):
+        (self.wiki / 'concepts' / 'a-note.md').write_text(
+            '---\nupdated: 2026-10-01\n---\nuses `fooBar`\n', encoding='utf-8')
+        (self.wiki / 'wiki.catalog.jsonl').write_text(
+            json.dumps({'id': 'a-note', 'path': 'concepts/a-note.md', 'sources': ['a']}) + '\n',
+            encoding='utf-8')
+        before = (self.wiki / 'wiki.catalog.jsonl').read_bytes()
+        self.source('atlas/b.md')
+        self.assertEqual(self.run_cli('--update')[0], 1)
+        self.assertEqual((self.wiki / 'wiki.catalog.jsonl').read_bytes(), before)
+
     def test_when_a_source_is_not_reconciled_then_it_refuses(self):
         self.source('atlas/a.md', updated='2026-10-05', body='edited')
         code, out = self.run_cli('--update')
@@ -416,6 +427,35 @@ class GivenANoteThatNamesCodeIdentifiers(WikiSyncCase):
     def test_when_updated_then_paths_plain_words_short_tokens_and_frontmatter_are_left_out(self):
         self.run_cli('--update')
         self.assertEqual(self.aliases(), ['tablet pane', 'DashboardPaneModel', 'detailBuilder'])
+
+    def test_when_a_name_starts_with_an_acronym_then_it_is_an_identifier(self):
+        self.assertEqual(ws.code_identifiers('`HTTPClient` and `URLSession` but `HTTPS`'),
+                         ['HTTPClient', 'URLSession'])
+
+    def test_when_a_note_is_frontmatter_only_then_nothing_is_taken_from_it(self):
+        self.assertEqual(ws.body_of('---\naliases: ["`hiddenFront`"]\n---'), '')
+
+    def test_when_aliases_is_a_string_then_it_is_kept_as_one_alias(self):
+        self.write_catalog(json.dumps({**self.row, 'aliases': 'tablet pane'}) + '\n')
+        self.run_cli('--update')
+        self.assertEqual(self.aliases(), ['tablet pane', 'DashboardPaneModel', 'detailBuilder'])
+
+    def test_when_aliases_is_not_a_list_of_strings_then_the_row_is_left_alone(self):
+        for bad in (None, [1, 2]):
+            line = json.dumps({**self.row, 'aliases': bad}) + '\n'
+            self.write_catalog(line)
+            self.run_cli('--update')
+            expected = ['DashboardPaneModel', 'detailBuilder'] if bad is None else bad
+            self.assertEqual(self.aliases(), expected)
+
+    def test_when_the_catalog_has_crlf_lines_then_an_untouched_row_keeps_its_ending(self):
+        other = '{"id":"other","sources":["a"]}\r\n'
+        (self.wiki / 'wiki.catalog.jsonl').write_bytes(
+            (other + json.dumps(self.row) + '\r\n').encode('utf-8'))
+        self.run_cli('--update')
+        first, second = (self.wiki / 'wiki.catalog.jsonl').read_bytes().decode('utf-8').split('\r\n')[:2]
+        self.assertEqual(first + '\r\n', other)
+        self.assertIn('DashboardPaneModel', second)
 
     def test_when_a_row_is_compact_json_then_only_that_row_changes_and_keeps_its_style(self):
         other = '{"id":"other","sources":["a"]}\n'

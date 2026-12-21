@@ -208,7 +208,7 @@ def code_identifiers(text: str) -> list[str]:
     """Code identifiers a note names in backticks, in order of first use, deduped
     case-insensitively.
 
-    One is camelCase, PascalCase with an inner capital, or snake_case, at least
+    One is camelCase, PascalCase with an inner capital (`HTTPClient` too), or snake_case, at least
     IDENTIFIER_MIN_CHARS long, letters, digits and `_` only; a trailing call `(...)` is
     dropped. Paths, dotted names and plain words are not identifiers: a plain word is
     already in the note's title or description or not worth matching on.
@@ -219,7 +219,7 @@ def code_identifiers(text: str) -> list[str]:
         token = re.sub(r'\(.*\)$', '', tick.strip())
         if len(token) < IDENTIFIER_MIN_CHARS or not IDENTIFIER.fullmatch(token):
             continue
-        if not (re.search(r'[a-z][A-Z]', token) or '_' in token):
+        if not (re.search(r'[a-z][A-Z]|[A-Z]{2}[a-z]', token) or '_' in token):
             continue
         if token.lower() not in seen:
             seen.add(token.lower())
@@ -227,12 +227,12 @@ def code_identifiers(text: str) -> list[str]:
     return out
 
 
+FRONTMATTER = re.compile(r'---\n.*?\n---(?:\n|$)', re.S)
+
+
 def body_of(text: str) -> str:
-    if text.startswith('---\n'):
-        end = text.find('\n---\n', 3)
-        if end != -1:
-            return text[end + 5:]
-    return text
+    head = FRONTMATTER.match(text)
+    return text[head.end():] if head else text
 
 
 def refresh_identifier_aliases(wiki: Path, catalog: Path) -> tuple[int, int]:
@@ -246,7 +246,9 @@ def refresh_identifier_aliases(wiki: Path, catalog: Path) -> tuple[int, int]:
     """
     if not catalog.is_file():
         return 0, 0
-    lines = catalog.read_text(encoding='utf-8').splitlines(keepends=True)
+    # newline='' keeps each line's own ending, so an untouched CRLF row stays CRLF.
+    with catalog.open(encoding='utf-8', newline='') as fh:
+        lines = fh.readlines()
     added = rows = 0
     for i, line in enumerate(lines):
         if not line.strip():
@@ -255,7 +257,11 @@ def refresh_identifier_aliases(wiki: Path, catalog: Path) -> tuple[int, int]:
         note = wiki / row.get('path', '') if row.get('path') else None
         if note is None or not note.is_file():
             continue
-        aliases = list(row.get('aliases', []))
+        aliases = row.get('aliases') or []
+        if isinstance(aliases, str):
+            aliases = [aliases]
+        if not isinstance(aliases, list) or not all(isinstance(a, str) for a in aliases):
+            continue
         have = {a.lower() for a in aliases}
         note_id = str(row.get('id', '')).lower()
         new = [t for t in code_identifiers(body_of(note.read_text(encoding='utf-8')))
@@ -266,11 +272,12 @@ def refresh_identifier_aliases(wiki: Path, catalog: Path) -> tuple[int, int]:
         compact = '": ' not in line
         text = json.dumps(row, ensure_ascii='\\u' in line,
                           separators=(',', ':') if compact else None)
-        lines[i] = text + ('\n' if line.endswith('\n') else '')
+        lines[i] = text + line[len(line.rstrip('\r\n')):]
         added += len(new)
         rows += 1
     if rows:
-        catalog.write_text(''.join(lines), encoding='utf-8')
+        with catalog.open('w', encoding='utf-8', newline='') as fh:
+            fh.write(''.join(lines))
     return added, rows
 
 
