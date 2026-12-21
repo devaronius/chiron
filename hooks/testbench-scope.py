@@ -1270,9 +1270,10 @@ def _head_matches(pattern: str, head: str) -> bool:
     """Whether a command's head is the device CLI head [pattern] lists.
 
     A leading `~/` in the pattern is the home directory (`~name/` that user's, as in the
-    shell), so a committed config holds no personal path. The head is compared as the tokenizer gave it, which already expanded
-    an unquoted `~`: a quoted or escaped `~` stays literal, as the shell leaves it, and
-    runs a relative path (#160, QA pass 1). Without a `*` the two must then be equal.
+    shell), so a committed config holds no personal path. The head is compared as the
+    tokenizer gave it, which already expanded an unquoted `~`: a quoted or escaped `~`
+    stays literal, as the shell leaves it, and runs a relative path (#160, QA pass 1).
+    Without a `*` the two must then be equal.
     With one, the pattern must be absolute and the head must have as many path segments:
     each `*` matches within its segment, never across `/`, and a segment it matches is
     never empty, `.` or `..`. A relative pattern with a `*` matches nothing,

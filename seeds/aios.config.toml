@@ -64,7 +64,8 @@ buildCommands = []
 # The device CLI verbs that drive a phone or simulator, each a prefix: ["agent-device open",
 # "agent-device screenshot", …]. The head by name or absolute path, without spaces. An
 # absolute head may hold `*` within a segment, and `~/` is the home directory (`~name/` that
-# user's, as in the shell), for a harness that gives the CLI a new path per session: "~/.t3/userdata/device/targets/*/agent-device open".
+# user's, as in the shell), for a harness that gives the CLI a new path per session:
+# "~/.t3/userdata/device/targets/*/agent-device open".
 # A one-word entry grants every verb the CLI has.
 deviceCli = []
 # The project's setup scripts, each a whole command line after `python3`, run exactly as
