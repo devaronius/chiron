@@ -1072,6 +1072,18 @@ class TestTicketAndPathsAreDerivedNotDeclared(unittest.TestCase):
         self.assertEqual(entry['ticket'], '9')
         self.assertEqual(entry['paths'], ['apps/shop/lib/a.py', 'apps/shop/lib/b.py'])
 
+    def test_the_effort_branch_of_a_marked_note_reaches_the_json_surface(self):
+        # A queue that skips effort work reads only this JSON (#165).
+        marked = oi.Item(desc='Marked', status='open', due='', raised='2026-09-01',
+                         owner='x', src='x.md', assignee='agent', branch='effort/x')
+        plain = oi.Item(desc='Plain', status='open', due='', raised='2026-09-01',
+                        owner='y', src='y.md', assignee='agent')
+        payload = oi.lane_json([marked, plain], 'agent', dt.date(2026, 10, 2), True,
+                               self_handle=SELF)
+        by_desc = {i['desc']: i for i in json.loads(payload)['items']}
+        self.assertEqual(by_desc['Marked']['branch'], 'effort/x')
+        self.assertEqual(by_desc['Plain']['branch'], '')
+
 
 class TestPathRoots(unittest.TestCase):
     """Which top-level folders a bare path may start with: derived from the vault, plus
