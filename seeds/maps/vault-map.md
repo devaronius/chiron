@@ -195,7 +195,7 @@ Some collections sit beside the vault rather than inside it. They are not part o
 
   > **The wiki is generated, never hand-edited.** It is a compiled summary layer; the `vault/` notes are the source of truth, and every wiki note traces back to a source via its `Sources:` line. To change wiki content, **do not edit `wiki/` directly** — write the data into the best-fit `vault/` source (or, if none fits, **create a new `vault/` note** in the right ACE location), then run **vault-wiki-sync**, which detects drift, (re)compiles the affected notes, updates the catalog, and re-snapshots the baseline. A wiki-file write is only ever the *output* of that compile step.
 
-  Drift detection on its own: `python3 aiOS/tools/wiki/wiki-sync.py` reports vault sources that were added/changed/deleted and need (re)compiling (baseline in `wiki/.wiki-sync.json`); `--update` re-snapshots after reconciling.
+  Drift detection on its own: `python3 aiOS/tools/wiki/wiki-sync.py` reports vault sources that were added/changed/deleted and need (re)compiling (baseline in `wiki/.wiki-sync.json`); `--update` re-snapshots after reconciling and appends each note's code identifiers to its catalog row's `aliases`.
 
 ## How to create notes properly
 

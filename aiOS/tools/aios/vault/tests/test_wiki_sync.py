@@ -432,6 +432,22 @@ class GivenANoteThatNamesCodeIdentifiers(WikiSyncCase):
         self.assertEqual(ws.code_identifiers('`HTTPClient` and `URLSession` but `HTTPS`'),
                          ['HTTPClient', 'URLSession'])
 
+    def test_when_a_name_is_dart_private_or_generic_then_it_is_an_identifier(self):
+        self.assertEqual(ws.code_identifiers('`_buildHeader` `_DashboardState` `DashboardCubit<State>` '
+                                              '`_this_device` `_auth`'),
+                         ['_buildHeader', '_DashboardState', 'DashboardCubit', '_this_device'])
+
+    def test_when_a_value_looks_like_another_style_then_the_row_keeps_its_own(self):
+        compact = json.dumps({**self.row, 'desc': 'say "x": y'}, separators=(',', ':'))
+        spaced = json.dumps({**self.row, 'id': 'pane2', 'desc': 'C:\\users café'}, ensure_ascii=False)
+        self.write_catalog(compact + '\n' + spaced + '\n')
+        self.run_cli('--update')
+        first, second = self.catalog_text().splitlines()
+        self.assertIn('"desc":"say \\"x\\": y"', first)
+        self.assertIn('"aliases":["tablet pane","DashboardPaneModel","detailBuilder"]', first)
+        self.assertIn('café', second)
+        self.assertIn('"aliases": ["tablet pane", "DashboardPaneModel", "detailBuilder"]', second)
+
     def test_when_a_note_is_frontmatter_only_then_nothing_is_taken_from_it(self):
         self.assertEqual(ws.body_of('---\naliases: ["`hiddenFront`"]\n---'), '')
 

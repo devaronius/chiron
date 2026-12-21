@@ -23,7 +23,7 @@ working directory.
 
 Usage:
   python3 aiOS/tools/wiki/wiki-sync.py            # check; exits 1 if drift is found
-  python3 aiOS/tools/wiki/wiki-sync.py --update   # re-snapshot the manifest (new baseline)
+  python3 aiOS/tools/wiki/wiki-sync.py --update   # re-snapshot the manifest (new baseline); append code identifiers to catalog aliases
   python3 aiOS/tools/wiki/wiki-sync.py --update --force   # baseline even with uncompiled NEW / NOT RECONCILED sources
   python3 aiOS/tools/wiki/wiki-sync.py --quiet    # only print the summary line
 """
@@ -200,7 +200,7 @@ def long_notes(wiki: Path) -> list[tuple[str, int]]:
 # broad second search, about 1.700 tokens. `wiki-find` matches aliases without printing
 # them, so an identifier alias costs nothing until it matches.
 TICKED = re.compile(r'`([^`\n]+)`')
-IDENTIFIER = re.compile(r'[A-Za-z][A-Za-z0-9_]*')
+IDENTIFIER = re.compile(r'_?[A-Za-z][A-Za-z0-9_]*')
 IDENTIFIER_MIN_CHARS = 5
 
 
@@ -209,17 +209,17 @@ def code_identifiers(text: str) -> list[str]:
     case-insensitively.
 
     One is camelCase, PascalCase with an inner capital (`HTTPClient` too), or snake_case, at least
-    IDENTIFIER_MIN_CHARS long, letters, digits and `_` only; a trailing call `(...)` is
-    dropped. Paths, dotted names and plain words are not identifiers: a plain word is
+    IDENTIFIER_MIN_CHARS long, letters, digits and `_` only (a Dart `_private` name too);
+    a trailing call `(...)` or type arguments `<...>` are dropped. Paths, dotted names and plain words are not identifiers: a plain word is
     already in the note's title or description or not worth matching on.
     """
     out: list[str] = []
     seen: set[str] = set()
     for tick in TICKED.findall(text):
-        token = re.sub(r'\(.*\)$', '', tick.strip())
+        token = re.sub(r'(\(.*\)|<.*>)$', '', tick.strip())
         if len(token) < IDENTIFIER_MIN_CHARS or not IDENTIFIER.fullmatch(token):
             continue
-        if not (re.search(r'[a-z][A-Z]|[A-Z]{2}[a-z]', token) or '_' in token):
+        if not (re.search(r'[a-z][A-Z]|[A-Z]{2}[a-z]', token) or '_' in token.lstrip('_')):
             continue
         if token.lower() not in seen:
             seen.add(token.lower())
@@ -254,6 +254,10 @@ def refresh_identifier_aliases(wiki: Path, catalog: Path) -> tuple[int, int]:
         if not line.strip():
             continue
         row = json.loads(line)
+        # The row's own style, read from what it decodes to rather than from its text,
+        # which a value holding `": ` or a literal backslash-u would mislead.
+        ascii_only = line.isascii() and not json.dumps(row, ensure_ascii=False).isascii()
+        compact = line.rstrip('\r\n') == json.dumps(row, separators=(',', ':'), ensure_ascii=ascii_only)
         note = wiki / row.get('path', '') if row.get('path') else None
         if note is None or not note.is_file():
             continue
@@ -269,8 +273,7 @@ def refresh_identifier_aliases(wiki: Path, catalog: Path) -> tuple[int, int]:
         if not new:
             continue
         row['aliases'] = aliases + new
-        compact = '": ' not in line
-        text = json.dumps(row, ensure_ascii='\\u' in line,
+        text = json.dumps(row, ensure_ascii=ascii_only,
                           separators=(',', ':') if compact else None)
         lines[i] = text + line[len(line.rstrip('\r\n')):]
         added += len(new)
@@ -292,7 +295,8 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
         # accepting a prefix would let one through a reviewer never typed.
         allow_abbrev=False, description="Check vault sources against the compiled wiki.")
     ap.add_argument("-u", "--update", action="store_true",
-                    help="Re-snapshot the manifest to the current vault state (new baseline).")
+                    help="Re-snapshot the manifest to the current vault state (new baseline), and append "
+                         "each note's code identifiers to its catalog row's aliases.")
     ap.add_argument("--force", action="store_true",
                     help="With --update: baseline even while NEW sources no wiki note cites, or NOT "
                          "RECONCILED sources, remain (e.g. calendar notes deliberately left uncovered).")
