@@ -13,7 +13,9 @@ and reports four states:
     UNCOVERED source not cited by any wiki note      → never compiled
 
 It does NOT write wiki notes (compilation is a judgment call). After you reconcile
-the wiki, run `--update` to re-snapshot the manifest as the new baseline.
+the wiki, run `--update` to re-snapshot the manifest as the new baseline. `--update`
+also adds each note's code identifiers to its catalog row's `aliases` (see
+`refresh_identifier_aliases`), the one catalog field it writes.
 
 The entry script is aiOS/tools/wiki/wiki-sync.py; this module is its logic. It
 operates on wiki/ + vault/ of the `Vault` it is given, so it runs from any
@@ -192,6 +194,86 @@ def long_notes(wiki: Path) -> list[tuple[str, int]]:
     return out
 
 
+# A question that names a code identifier sends the agent to search the catalog for it,
+# and the catalog describes notes in words. Measured in a consumer vault: a bare
+# identifier (`DashboardPaneModel`) matched no row in 8 of 24 runs, and each miss cost a
+# broad second search, about 1.700 tokens. `wiki-find` matches aliases without printing
+# them, so an identifier alias costs nothing until it matches.
+TICKED = re.compile(r'`([^`\n]+)`')
+IDENTIFIER = re.compile(r'[A-Za-z][A-Za-z0-9_]*')
+IDENTIFIER_MIN_CHARS = 5
+
+
+def code_identifiers(text: str) -> list[str]:
+    """Code identifiers a note names in backticks, in order of first use, deduped
+    case-insensitively.
+
+    One is camelCase, PascalCase with an inner capital, or snake_case, at least
+    IDENTIFIER_MIN_CHARS long, letters, digits and `_` only; a trailing call `(...)` is
+    dropped. Paths, dotted names and plain words are not identifiers: a plain word is
+    already in the note's title or description or not worth matching on.
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+    for tick in TICKED.findall(text):
+        token = re.sub(r'\(.*\)$', '', tick.strip())
+        if len(token) < IDENTIFIER_MIN_CHARS or not IDENTIFIER.fullmatch(token):
+            continue
+        if not (re.search(r'[a-z][A-Z]', token) or '_' in token):
+            continue
+        if token.lower() not in seen:
+            seen.add(token.lower())
+            out.append(token)
+    return out
+
+
+def body_of(text: str) -> str:
+    if text.startswith('---\n'):
+        end = text.find('\n---\n', 3)
+        if end != -1:
+            return text[end + 5:]
+    return text
+
+
+def refresh_identifier_aliases(wiki: Path, catalog: Path) -> tuple[int, int]:
+    """Append each row's note's code identifiers to its `aliases`; return (added, rows).
+
+    Append-only, so the row's own aliases (copied from its source note) stay first and
+    unchanged, and a second run changes nothing. It runs on every `--update` because a
+    recompile rewrites a row's aliases from its source note and would drop them. Only the
+    rows that change are rewritten, each in its own JSON style, so the catalog's diff is
+    those rows.
+    """
+    if not catalog.is_file():
+        return 0, 0
+    lines = catalog.read_text(encoding='utf-8').splitlines(keepends=True)
+    added = rows = 0
+    for i, line in enumerate(lines):
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        note = wiki / row.get('path', '') if row.get('path') else None
+        if note is None or not note.is_file():
+            continue
+        aliases = list(row.get('aliases', []))
+        have = {a.lower() for a in aliases}
+        note_id = str(row.get('id', '')).lower()
+        new = [t for t in code_identifiers(body_of(note.read_text(encoding='utf-8')))
+               if t.lower() not in have and t.lower() not in note_id]
+        if not new:
+            continue
+        row['aliases'] = aliases + new
+        compact = '": ' not in line
+        text = json.dumps(row, ensure_ascii='\\u' in line,
+                          separators=(',', ':') if compact else None)
+        lines[i] = text + ('\n' if line.endswith('\n') else '')
+        added += len(new)
+        rows += 1
+    if rows:
+        catalog.write_text(''.join(lines), encoding='utf-8')
+    return added, rows
+
+
 def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     vault = vault or Vault.default()
     source = vault.source
@@ -244,6 +326,9 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
                 print("  Compile them (a new wiki page also needs its catalog row: coverage comes only\n"
                       "  from the catalog's sources[]), or pass --force if leaving them uncovered is deliberate.")
                 return 1
+        added, rows = refresh_identifier_aliases(vault.wiki, catalog)
+        if added:
+            print(f"✓ Added {added} code identifiers to the aliases of {rows} catalog rows")
         manifest_path.write_text(json.dumps(
             {"generated": datetime.date.today().isoformat(), "files": current},
             indent=2, sort_keys=True) + "\n")

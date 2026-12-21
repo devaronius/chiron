@@ -362,6 +362,70 @@ class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
         self.assertEqual(caught.exception.code, 2)
 
 
+class GivenANoteThatNamesCodeIdentifiers(WikiSyncCase):
+    """--update adds the code identifiers a note names in backticks to its catalog row's
+    aliases, so `wiki-find` matches a question that names one (Azure DevOps 51420 in MobileCarrier).
+    """
+
+    BODY = ('The pane is filled by `DashboardPaneModel` via `detailBuilder()`; '
+            'see `docs/wiki/x_y.md`, the `flutter` tool and `kIsW`.\n')
+
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md')
+        (self.wiki / 'concepts' / 'pane.md').write_text(
+            f'---\nupdated: 2026-10-01\naliases: ["`HiddenInFrontmatter`"]\n---\n# Pane\n{self.BODY}',
+            encoding='utf-8')
+        self.row = {'id': 'pane', 'type': 'concept', 'path': 'concepts/pane.md', 'title': 'Pane',
+                    'desc': 'The tablet pane.', 'sources': ['a'], 'aliases': ['tablet pane']}
+        self.write_catalog(json.dumps(self.row) + '\n')
+
+    def write_catalog(self, text: str) -> None:
+        (self.wiki / 'wiki.catalog.jsonl').write_text(text, encoding='utf-8')
+
+    def catalog_text(self) -> str:
+        return (self.wiki / 'wiki.catalog.jsonl').read_text(encoding='utf-8')
+
+    def aliases(self) -> list[str]:
+        return json.loads(self.catalog_text())['aliases']
+
+    def test_when_updated_then_wiki_find_lists_the_note_for_an_identifier(self):
+        from aios.vault import wiki_find
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith('✓ Added 2 code identifiers to the aliases of 1 catalog rows\n'))
+        found = io.StringIO()
+        with contextlib.redirect_stdout(found):
+            self.assertEqual(wiki_find.main(['DashboardPaneModel'], vault=self.vault), 0)
+        self.assertTrue(found.getvalue().startswith('pane · concept · concepts/pane.md'))
+
+    def test_when_a_recompile_drops_them_then_update_brings_them_back_after_the_source_aliases(self):
+        self.run_cli('--update')
+        self.write_catalog(json.dumps(self.row) + '\n')
+        self.run_cli('--update')
+        self.assertEqual(self.aliases(), ['tablet pane', 'DashboardPaneModel', 'detailBuilder'])
+
+    def test_when_updated_twice_then_the_second_run_changes_no_line(self):
+        self.run_cli('--update')
+        first = self.catalog_text()
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 0)
+        self.assertNotIn('code identifiers', out)
+        self.assertEqual(self.catalog_text(), first)
+
+    def test_when_updated_then_paths_plain_words_short_tokens_and_frontmatter_are_left_out(self):
+        self.run_cli('--update')
+        self.assertEqual(self.aliases(), ['tablet pane', 'DashboardPaneModel', 'detailBuilder'])
+
+    def test_when_a_row_is_compact_json_then_only_that_row_changes_and_keeps_its_style(self):
+        other = '{"id":"other","sources":["a"]}\n'
+        self.write_catalog(other + json.dumps(self.row, separators=(',', ':')) + '\n')
+        self.run_cli('--update')
+        first, second = self.catalog_text().splitlines(keepends=True)
+        self.assertEqual(first, other)
+        self.assertIn('"aliases":["tablet pane","DashboardPaneModel","detailBuilder"]', second)
+
+
 class GivenNoVaultDirectory(WikiSyncCase):
     def test_when_checked_then_it_exits_naming_the_missing_directory(self):
         self.vault_dir.joinpath('atlas').rmdir()
