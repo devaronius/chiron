@@ -19,7 +19,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   snake_case token of five or more characters (`HTTPClient` and Dart's `_private` names
   too; a trailing `(...)` or `<...>` is dropped); paths, dotted names and plain words are
   left out. It is append-only, so the source's aliases stay first and a second run changes
-  nothing, and only the rows that change are rewritten, each in its own JSON style and line ending. A refused `--update` writes nothing.
+  nothing, and only the rows that change are rewritten, each in its own JSON style and
+  line ending. A refused `--update` writes nothing.
   `wiki-find` matches aliases without printing them, so the cost is a longer answer to a
   broad query (2,8 rows to 3,9 on average, replayed on that vault's searches).
 

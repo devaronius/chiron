@@ -448,6 +448,25 @@ class GivenANoteThatNamesCodeIdentifiers(WikiSyncCase):
         self.assertIn('café', second)
         self.assertIn('"aliases": ["tablet pane", "DashboardPaneModel", "detailBuilder"]', second)
 
+    def test_when_a_row_escapes_non_ascii_then_it_stays_escaped(self):
+        self.write_catalog(json.dumps({**self.row, 'desc': 'café'}) + '\n')
+        self.run_cli('--update')
+        self.assertIn('"desc": "caf\\u00e9"', self.catalog_text())
+
+    def test_when_an_identifier_is_in_the_note_id_then_it_is_not_an_alias(self):
+        self.write_catalog(json.dumps({**self.row, 'id': 'detailbuilder-pane'}) + '\n')
+        self.run_cli('--update')
+        self.assertEqual(self.aliases(), ['tablet pane', 'DashboardPaneModel'])
+
+    def test_when_a_digit_comes_before_the_inner_capital_then_it_is_an_identifier(self):
+        self.assertEqual(ws.code_identifiers('`Base64Encoder` `Utf8Decoder`'), ['Base64Encoder', 'Utf8Decoder'])
+
+    def test_when_a_path_is_not_a_string_then_the_row_is_left_alone(self):
+        line = json.dumps({**self.row, 'path': 5}) + '\n'
+        self.write_catalog(line)
+        self.assertEqual(self.run_cli('--update')[0], 0)
+        self.assertEqual(self.catalog_text(), line)
+
     def test_when_a_note_is_frontmatter_only_then_nothing_is_taken_from_it(self):
         self.assertEqual(ws.body_of('---\naliases: ["`hiddenFront`"]\n---'), '')
 
@@ -472,6 +491,7 @@ class GivenANoteThatNamesCodeIdentifiers(WikiSyncCase):
         first, second = (self.wiki / 'wiki.catalog.jsonl').read_bytes().decode('utf-8').split('\r\n')[:2]
         self.assertEqual(first + '\r\n', other)
         self.assertIn('DashboardPaneModel', second)
+        self.assertTrue((self.wiki / 'wiki.catalog.jsonl').read_bytes().endswith(b'"]}\r\n'))
 
     def test_when_a_row_is_compact_json_then_only_that_row_changes_and_keeps_its_style(self):
         other = '{"id":"other","sources":["a"]}\n'

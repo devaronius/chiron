@@ -41,7 +41,7 @@ Steps:
    - **A non-zero exit** (no remote, or the fetch or the switch failed): stop with that error.
 1. Read the runbook `aiOS/runbooks/librarian.runbook.md` and follow it exactly. It is the source of truth for the sweep, the tier-1 fix table, and the proposal format. (Claude Code users: the `librarian` subagent at `.claude/agents/librarian.md` wraps the same runbook — delegate to it rather than doing this inline.)
 2. Diagnose with `python3 aiOS/tools/vault/vault-report.py`, then read the `vault-report.md` it writes.
-3. Reconcile any wiki drift per the wiki-sync skill named in [[skill-map]]. Re-snapshot with `python3 aiOS/tools/wiki/wiki-sync.py --update` **only if you reconciled everything** — it is all-or-nothing and will silently baseline drift you skipped.
+3. Reconcile any wiki drift per the wiki-sync skill named in [[skill-map]]. Re-snapshot with `python3 aiOS/tools/wiki/wiki-sync.py --update` **only if you reconciled everything** — it is all-or-nothing and will silently baseline drift you skipped. It also appends code identifiers to catalog rows' `aliases`; commit those rows with the notes.
    Then finish each open research branch per the runbook's step 3b (`python3 aiOS/tools/vault/finish-research.py list`).
 4. Apply tier-1 fixes only (broken wikilinks, missing frontmatter, missing `sources:`, stale `updated:`, dead aiOS paths, skill-map drift). Re-run `python3 aiOS/tools/vault/open-items.py` if any `[status::]` changed.
 5. Re-run `vault-report.py`, then write your proposals under the `<!-- LIBRARIAN:PROPOSALS -->` marker in section 6, including each active effort's spec-vs-code disagreements (`python3 aiOS/tools/vault/spec-check.py`, runbook step 5). Raise them as proposals only; never edit the note or the code to settle one.

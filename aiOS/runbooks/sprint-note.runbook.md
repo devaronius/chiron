@@ -117,7 +117,7 @@ Merging implies the source week/day/briefing notes get **deleted** once folded i
    Carry the `[raised::]` date forward unchanged; the item's age is the point of tracking it. Re-run `open-items.py` afterwards and **compare the row count of `<vault>/open-items.local.md` to the baseline** — a drop is expected (day notes restate the same item daily, so duplicates collapse), but every *distinct* item that vanished must be one you re-homed or consciously excluded.
 
 5. Delete the source files. Some harnesses gate file deletion behind a permission the session has not been granted yet — ask for it rather than working around it.
-6. Run `python3 aiOS/tools/wiki/wiki-sync.py` to see the drift, reconcile any real gaps (step 2), then `python3 aiOS/tools/wiki/wiki-sync.py --update` to re-snapshot the baseline. Run the plain check again afterward and confirm it reports 0 new/changed/deleted (pre-existing unrelated drift, e.g. never-compiled briefings, is fine to leave — call it out, don't silently absorb it into a "clean" baseline).
+6. Run `python3 aiOS/tools/wiki/wiki-sync.py` to see the drift, reconcile any real gaps (step 2), then `python3 aiOS/tools/wiki/wiki-sync.py --update` to re-snapshot the baseline (it also appends code identifiers to catalog `aliases`; commit those rows). Run the plain check again afterward and confirm it reports 0 new/changed/deleted (pre-existing unrelated drift, e.g. never-compiled briefings, is fine to leave — call it out, don't silently absorb it into a "clean" baseline).
 7. Re-run `python3 aiOS/tools/vault/open-items.py --today <date>` so the ledger matches the owning notes.
 
 ## Output

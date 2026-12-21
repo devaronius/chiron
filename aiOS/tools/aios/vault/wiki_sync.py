@@ -219,7 +219,7 @@ def code_identifiers(text: str) -> list[str]:
         token = re.sub(r'(\(.*\)|<.*>)$', '', tick.strip())
         if len(token) < IDENTIFIER_MIN_CHARS or not IDENTIFIER.fullmatch(token):
             continue
-        if not (re.search(r'[a-z][A-Z]|[A-Z]{2}[a-z]', token) or '_' in token.lstrip('_')):
+        if not (re.search(r'[a-z0-9][A-Z]|[A-Z]{2}[a-z]', token) or '_' in token.lstrip('_')):
             continue
         if token.lower() not in seen:
             seen.add(token.lower())
@@ -258,7 +258,8 @@ def refresh_identifier_aliases(wiki: Path, catalog: Path) -> tuple[int, int]:
         # which a value holding `": ` or a literal backslash-u would mislead.
         ascii_only = line.isascii() and not json.dumps(row, ensure_ascii=False).isascii()
         compact = line.rstrip('\r\n') == json.dumps(row, separators=(',', ':'), ensure_ascii=ascii_only)
-        note = wiki / row.get('path', '') if row.get('path') else None
+        path = row.get('path')
+        note = wiki / path if isinstance(path, str) and path else None
         if note is None or not note.is_file():
             continue
         aliases = row.get('aliases') or []
