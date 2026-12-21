@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import io
+import json
 import os
 import pathlib
 import subprocess
@@ -26,7 +27,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))   # aiOS/to
 from aios.vault.open_items import flow as flow_module, graph  # noqa: E402
 from aios.vault.open_items.flow import flow_json, frontier, redraw_graphs, render_flow  # noqa: E402
 from aios.vault.open_items.items import is_ready, scan  # noqa: E402
-from aios.vault.open_items.ledger import render_lane  # noqa: E402
+from aios.vault.open_items.ledger import lane_json, render_lane  # noqa: E402
 
 TODAY = dt.date(2026, 12, 15)
 SELF = 'stefan'
@@ -206,6 +207,36 @@ class ReadFromTheEffortBranch(EffortRepo):
         self.repo.commit(**{'idea.md': conn(False).replace('Build the retry', 'Idea')})
         idea = next(i for i in self.repo.items() if i.desc.startswith('Idea'))
         self.assertEqual(idea.read_from, '')
+
+
+class TheLaneJsonCarriesTheBranch(EffortRepo):
+    """#165: a consumer that leaves effort work alone reads only `--lane --json`, so a
+    scanned marked note's items carry its branch there, wherever the note was read from."""
+
+    def branches(self, ref: str | None = None) -> dict[str, str]:
+        payload = json.loads(lane_json(self.repo.items(ref=ref), 'mine', TODAY, True,
+                                       self_handle=SELF, me=SELF))
+        return {i['desc'][:10]: i['branch'] for i in payload['items']}
+
+    def test_off_the_branch_a_note_read_from_it_carries_it(self):
+        # The branch's copy has an item main's lacks, so it was read from the branch.
+        self.repo.git('checkout', '-q', BRANCH)
+        self.repo.commit(**{NOTE: conn(True, NEXT.format(after=BUILD_ID))})
+        self.repo.git('checkout', '-q', 'main')
+        self.assertEqual(self.branches()['Ship the r'], BRANCH)
+
+    def test_on_the_effort_branch_the_checkouts_copy_carries_it(self):
+        self.repo.git('checkout', '-q', BRANCH)
+        (self.repo.source / NOTE).write_text(conn(False), encoding='utf-8')   # uncommitted
+        self.assertEqual(self.branches()['Build the '], BRANCH)
+
+    def test_a_branch_git_does_not_know_still_comes_from_the_marker(self):
+        self.repo.git('branch', '-q', '-D', BRANCH)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.branches()['Build the '], BRANCH)
+
+    def test_an_unmarked_note_carries_none(self):
+        self.assertEqual(self.branches()['Wire the b'], '')
 
 
 class BlockersReleaseWhereReachable(EffortRepo):
