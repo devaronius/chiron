@@ -603,6 +603,7 @@ class TestDeviceCli(TempTree):
                         f'{targets}/t3-abc/agent-device/x screenshot shot.png',
                         f'{targets}/t3-abc screenshot shot.png',
                         f'{self.base}/elsewhere/t3-abc/agent-device screenshot shot.png',
+                        f'{self.base}/.t3/userdata/device/other/t3-abc/agent-device screenshot shot.png',
                         f'{targets}/t3-abc/agent-devicex screenshot shot.png',
                         'agent-device screenshot shot.png'):
             with self.subTest(command=command):
@@ -615,7 +616,8 @@ class TestDeviceCli(TempTree):
         cli = f'{targets}/t3-abc/agent-device'
         self.assertIn('from your scratchpad', self.assertRefused(f'{cli} open x', REPO_ROOT))
         self.assertIn('write rule', self.assertRefused(f'{cli} screenshot {self.outside}/x.png'))
-        self.assertRefused(f'{cli} open x --remote-config r.json')
+        self.assertIn('away from this machine',
+                      self.assertRefused(f'{cli} open x --remote-config r.json'))
         add = f'git worktree add --detach {self.pad}/tb abc'
         self.assertIn('own command', self.assertRefused(f'{add} && {cli} open x'))
         self.assertIn('reads by itself',
