@@ -213,8 +213,8 @@ class TheLaneJsonCarriesTheBranch(EffortRepo):
     """#165: a consumer that leaves effort work alone reads only `--lane --json`, so a
     scanned marked note's items carry its branch there, wherever the note was read from."""
 
-    def branches(self, ref: str | None = None) -> dict[str, str]:
-        payload = json.loads(lane_json(self.repo.items(ref=ref), 'mine', TODAY, True,
+    def branches(self) -> dict[str, str]:
+        payload = json.loads(lane_json(self.repo.items(), 'mine', TODAY, True,
                                        self_handle=SELF, me=SELF))
         return {i['desc'][:10]: i['branch'] for i in payload['items']}
 
