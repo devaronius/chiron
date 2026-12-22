@@ -99,14 +99,15 @@ class GivenAliasesThatAreCodeIdentifiers(WikiFindCase):
     def test_when_part_of_a_phrase_alias_is_searched_then_the_row_is_listed(self):
         self.assertEqual(self.hits('token cost'), ['wiki-lookup-cost'])
 
-    def test_when_a_word_in_a_description_is_searched_then_the_row_is_listed_as_before(self):
-        self.assertIn('translation-refresh', self.hits('refresh'))
+    def test_when_a_word_in_a_description_is_searched_then_the_row_is_listed_even_beside_an_identifier_alias(self):
+        self.row('auth-session', desc='Retries a request after a token refresh.', aliases=['TokenRefresher'])
+        self.assertIn('auth-session', self.hits('refresh'))
 
     def test_when_an_identifier_is_one_alternative_in_any_case_then_its_note_is_listed(self):
         self.assertEqual(self.hits('dashboardpanemodel|pull.to.refresh'), ['dashboard-tablet-pane'])
 
-    # The price: part of an identifier no longer finds it. None of the 72 first searches
-    # measured relied on that; a missed search costs the agent one more.
+    # The price: part of an identifier no longer finds it. None of the 72 measured first
+    # searches that named its note lost it under this rule; a missed search costs one more.
     def test_when_part_of_an_identifier_is_searched_then_the_row_is_not_listed(self):
         self.assertEqual(self.hits('PaneModel'), [])
 

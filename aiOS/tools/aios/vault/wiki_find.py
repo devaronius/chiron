@@ -37,7 +37,7 @@ DESC_CHARS = 140
 # `DashboardPaneModel` finds the note. Matched on any part, those aliases also answered a
 # common word: measured in a consumer vault, `refresh` listed 24 rows against 10 before,
 # through `TokenRefresher` and the like, and that lookup cost twice as much. Matched only
-# whole, every first search of the measured runs still named its note.
+# whole, none of the 72 measured first searches that named its note stopped naming it.
 def matches(row: dict, pattern: re.Pattern) -> bool:
     fields = [row.get('id', ''), row.get('title', ''), row.get('desc', '')]
     if any(pattern.search(field) for field in fields):
