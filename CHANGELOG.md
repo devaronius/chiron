@@ -13,11 +13,13 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 - **`wiki-find` matches an alias that is a code identifier only whole.** Since 4.12.0 a
   row's aliases carry the identifiers its note names, and matched on any part they also
-  answered common words: measured in a consumer vault, `refresh` listed 24 rows against
-  10 before, through names like `TokenRefresher`, and that lookup cost twice the tokens.
-  `DashboardPaneModel` still finds its note; `PaneModel` no longer does. Ids, titles,
-  descriptions and phrase aliases match on any part, as before. The identifier rule is
-  `wiki-sync`'s, now shared as `is_code_identifier`.
+  answered common words: measured in a consumer vault, `pagination|pull.to.refresh|refresh`
+  listed 24 rows against 10 before, through names like `TokenRefresher`, and that lookup
+  cost twice the tokens. `DashboardPaneModel` still finds its note, and `HomePageState`
+  finds `_HomePageState`; `PaneModel` no longer does. Ids, titles, descriptions and phrase
+  aliases match on any part, as before. The identifier rule is `wiki-sync`'s, now shared as
+  `is_code_identifier`. The `api-note` runbook says to add a word form beside an
+  identifier-shaped alias.
 
 ## [4.13.0] — 2026-12-21
 
