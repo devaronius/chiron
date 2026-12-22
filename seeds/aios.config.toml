@@ -76,6 +76,10 @@ setupScripts = []
 wipeSerials = []
 # The app ids such an uninstall may name: the app under test, never another app.
 appIds = []
+# The files the testbench may write inside its own worktree, as globs relative to the
+# worktree's root, `*` within one segment: a throwaway headless-render test for the Checks
+# procedure (["apps/*/test/zz_*_test.dart"]). Never a file the branch tracks.
+scratchFiles = []
 
 [agents.researcher]
 scripts = []

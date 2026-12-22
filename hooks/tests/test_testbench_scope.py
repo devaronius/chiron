@@ -399,6 +399,34 @@ class TestToolchain(TempTree):
         with mock.patch.object(scope, 'PROJECT_TOOLCHAIN', rule):
             self.assertIn('must return None', self.assertRefused('flutter build ios', self.wt))
 
+    def test_a_project_rule_sees_the_whole_line(self):
+        # chiron#174: a project ties a step to the one before it, as an install only
+        # straight after its build.
+        rule = self.base / 'testbench_toolchain.py'
+        rule.write_text("def refuse_toolchain(words, where, scope):\n"
+                        "    if words[1:2] != ['test']:\n"
+                        "        return None\n"
+                        "    before = scope.line[scope.index - 1] if scope.index else ()\n"
+                        "    return None if before[:2] == ('flutter', 'build') else 'build first'\n")
+        with mock.patch.object(scope, 'PROJECT_TOOLCHAIN', rule):
+            self.assertAllowed('flutter build ios && timeout 600 flutter test', self.wt)
+            self.assertEqual(self.assertRefused('flutter test', self.wt), 'build first')
+            self.assertEqual(self.assertRefused('flutter pub get && flutter test', self.wt),
+                             'build first')
+
+    def test_a_project_rule_judges_a_wrappers_steps_as_typed(self):
+        # chiron#174: a script runner's body runs steps the line does not show; the
+        # project hands each to the hook's own rules.
+        rule = self.base / 'testbench_toolchain.py'
+        rule.write_text("BODY = {'check:ok': 'flutter test', 'check:bad': 'curl https://prod'}\n"
+                        "def refuse_toolchain(words, where, scope):\n"
+                        "    if words[1:2] != ['run']:\n"
+                        "        return None\n"
+                        "    return scope.refuse_bash(BODY[words[2]], where)\n")
+        with mock.patch.object(scope, 'PROJECT_TOOLCHAIN', rule):
+            self.assertAllowed('npm run check:ok', self.wt)
+            self.assertIn('tracker', self.assertRefused('npm run check:bad', self.wt))
+
     def test_a_build_from_anywhere_else_is_refused(self):
         self.assertIn('did not register', self.assertRefused(f'cd {self.outside} && flutter build'))
         self.assertRefused('flutter build ios', self.pad / 'own')
@@ -467,6 +495,8 @@ class TestDeviceCli(TempTree):
             self.assertAllowed(f'agent-device install com.example {wt}/build/Runner.app')
             self.assertIn('inside a worktree',
                           self.assertRefused(f'agent-device screenshot {wt}/build/x.png'))
+            # chiron#174: `reinstall` uninstalls and installs, and reads the build alike.
+            self.assertAllowed(f'agent-device reinstall com.example {wt}/build/Runner.app')
             self.assertIn('inside a worktree',      # not built: nothing there to read
                           self.assertRefused(f'agent-device install x {wt}/build/Other.app'))
             # QA on chiron PR 153: as an output, the exemption wrote into the worktree.
@@ -980,6 +1010,41 @@ class TestWriteTool(TempTree):
     def test_never_inside_a_git_directory(self):
         for path in (f'{self.pad}/own/.git/config', f'{self.pad}/own/.GIT/hooks/x'):
             self.assertEqual(self.write(path)[0], 2)
+
+    def _scratch_worktree(self):
+        wt = self.pad / 'tb-render'
+        (wt / 'apps' / 'cms' / 'test').mkdir(parents=True)
+        _git('init', '-q', str(wt))
+        (wt / 'apps' / 'cms' / 'test' / 'zz_kept_test.dart').write_text('x')
+        _git('add', '-A', cwd=wt)
+        _git('commit', '-q', '-m', 'c', cwd=wt)
+        patch = registered(wt)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return wt
+
+    def test_a_listed_scratch_file_may_be_written_in_the_worktree(self):
+        # chiron#174: a throwaway test that renders a screen headlessly.
+        wt = self._scratch_worktree()
+        with mock.patch.object(scope, 'SCRATCH_FILES', ('apps/*/test/zz_*_test.dart',)):
+            self.assertEqual(self.write(f'{wt}/apps/cms/test/zz_shot_test.dart')[0], 0)
+            for path in (f'{wt}/apps/cms/lib/zz_shot_test.dart',          # not listed
+                         f'{wt}/apps/cms/test/deep/zz_shot_test.dart',    # `*` is one segment
+                         f'{wt}/apps/cms/test/zz_kept_test.dart',         # the branch tracks it
+                         f'{wt}/apps/cms/test/zz_x_test.dart/../../lib/main.dart'):
+                with self.subTest(path=path):
+                    code, err = self.write(path)
+                    self.assertEqual(code, 2)
+                    self.assertIn('scratchFiles', err)
+            # Only the Write tool: a redirect or the device CLI never writes one.
+            self.assertIn('inside a worktree', scope.refuse_bash(
+                f'echo x > {wt}/apps/cms/test/zz_shot_test.dart', self.pad / 'own'))
+
+    def test_with_no_scratch_files_listed_the_worktree_stays_shut(self):
+        wt = self._scratch_worktree()
+        code, err = self.write(f'{wt}/apps/cms/test/zz_shot_test.dart')
+        self.assertEqual(code, 2)
+        self.assertIn('no scratch file is listed', err)
 
     def test_edit_and_notebook_edit_are_refused_outright(self):
         for tool in ('Edit', 'NotebookEdit'):

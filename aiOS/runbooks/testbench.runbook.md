@@ -3,7 +3,7 @@ up: []
 tags: ["runbook", "agent", "testbench"]
 related: ["[[inspector.runbook]]", "[[skill-map]]"]
 created: 2026-12-16
-updated: 2026-12-17
+updated: 2026-12-22
 sources: []
 aliases: ["Testbench Runbook", "testbench"]
 ---
@@ -12,7 +12,12 @@ aliases: ["Testbench Runbook", "testbench"]
 
 > **Project notes.** Read `local/testbench.md` in this folder before acting. It holds this project's build, app, sign-in, accounts, device CLI and flows, and where it is more specific it wins. **Without it you cannot build or drive anything: stop and say it is missing.**
 
-Instructions for recording **one flow** of the app on a device, at one commit, as **one evidence package**, and attaching that package to every ticket in the flow. This file is the **source of truth for the testbench's behaviour**.
+Two procedures, chosen by what the sender asks for:
+
+- **Flow evidence** ([The run](#the-run)): record **one flow** of the app on a device, at one commit, as **one evidence package**, and attach that package to every ticket in the flow.
+- **Checks** ([Checks](#checks)): run a change where unit tests cannot reach it — the project's integration tests, emulator checks, rules suites, headless renders and golden tests — and report what passed, failed or could not run. Nothing is attached; the report goes back to the sender. A project offers it when its note has a **Checks** section.
+
+This file is the **source of truth for the testbench's behaviour**.
 
 > **Audience: any LLM agent harness.** Nothing here is Claude-specific. Claude Code loads a thin adapter at `.claude/agents/testbench.md` that carries its wiring plus the non-negotiables; any other model can execute this file directly.
 
@@ -66,8 +71,11 @@ The project's note is where every command below that depends on the project come
 | **Accounts** | the test accounts by the state they are in (for example never activated, activated without accepted terms, fully set up), each marked *spent* once a run took it past a screen it will not show again. Pick the account whose state the flow's criteria need; when none is left in that state, the criteria that need it are gaps that say so |
 | **Device CLI** | the commands that list the devices and select one, list the installed apps, open the app, record video, take a screenshot, read the log and the network, and read frame timings |
 | **Flows** *(optional)* | known flows and their steps; the sender's list of tickets still decides what is in a flow |
+| **Checks** *(optional)* | for the *Checks* procedure: the test bed's setup, a table from what a diff touches to the check that covers it, each check's command and its `timeout`, and what to **read before you run** each one: the marker that shows it reaches only a local emulator or test backend (a project id, a host, an entry point), and the calls in the branch's own test and build code that would reach anything else |
+| **Renders** *(optional)* | how to render a changed screen headlessly: the throwaway test's path (one `agents.testbench.scratchFiles` lists), the fonts and themes it loads, and how it writes its picture into the scratchpad |
+| **Goldens** *(optional)* | where a failing golden writes its diff images, and the known causes of drift on this machine (a font or OS update) |
 
-The project lists the build commands and the device CLI you may run in `agents.testbench.buildCommands` (each a command prefix, such as `flutter build`) and `agents.testbench.deviceCli` (each a verb prefix, such as `agent-device screenshot`; a head may be a glob, such as `~/.t3/userdata/device/targets/*/agent-device screenshot`, when a harness gives the CLI a new path per session — run the path it gave you) in `aiOS/aios.config.toml`, its setup scripts in `agents.testbench.setupScripts` (each a whole `python3` command line, run as written), the test phones you may wipe in `agents.testbench.wipeSerials`, and the app ids an uninstall may name in `agents.testbench.appIds`. The hook refuses anything else, so the note's steps and those lists must agree.
+The *Checks* procedure runs its tests, analysers and emulator checks through the same `agents.testbench.buildCommands`, and a project whose renders need a throwaway test lists its path in `agents.testbench.scratchFiles` (globs relative to the worktree's root). The project lists the build commands and the device CLI you may run in `agents.testbench.buildCommands` (each a command prefix, such as `flutter build`) and `agents.testbench.deviceCli` (each a verb prefix, such as `agent-device screenshot`; a head may be a glob, such as `~/.t3/userdata/device/targets/*/agent-device screenshot`, when a harness gives the CLI a new path per session — run the path it gave you) in `aiOS/aios.config.toml`, its setup scripts in `agents.testbench.setupScripts` (each a whole `python3` command line, run as written), the test phones you may wipe in `agents.testbench.wipeSerials`, and the app ids an uninstall may name in `agents.testbench.appIds`. The hook refuses anything else, so the note's steps and those lists must agree.
 
 ## The package
 
@@ -190,3 +198,66 @@ On `ado` the zip is a work-item attachment on each ticket; on `github`, which ca
 Then the attach result, one line per ticket, in your closing message. **Never say the flow passes or is approved.** That is the owner's to say.
 
 Finally, also when the run failed: put the phone's Do Not Disturb back as you found it (step 3), and remove the test bed: `git worktree remove <scratchpad>/tb-<flow> --force`. Leave the package folder: the owner may want it.
+
+## Checks
+
+The second procedure: run a change where its unit tests cannot reach it, and report what you saw. **It needs the note's Checks section**; without it, stop and say so.
+
+### Inputs
+
+| You are given | What it is |
+|---|---|
+| **the change** | a branch, a commit, or a pull request's head branch |
+| **what to check** *(optional)* | the checks the sender wants, or a screen or flow by name. Without it, choose from the diff (step 2) |
+
+Every rule of the non-negotiables holds here too: never production, nothing committed or pushed, writes only into the scratchpad. Two more: **never rewrite a baseline** (a golden, a snapshot, a recorded fixture: no `--update-goldens` or its kin), and **never fix what you find**.
+
+### 1. Make a test bed
+
+```
+git fetch origin <branch>
+git worktree add --detach <scratchpad>/tb-<change> origin/<branch>
+```
+
+Run the note's setup there (dependencies, generated code), each long command bounded with `timeout`. Spell every path out.
+
+### 2. Choose the checks from the diff
+
+`git diff --name-only origin/<base>...<sha>`, then the note's table: each kind of path the diff touches, and the check that covers it. **A path the table covers with no check the branch holds is a finding**, not something you write. A path no row covers, say so.
+
+### 3. Read before you run
+
+Before each check, read the code it runs — the check's own script, each integration test, and what the branch changed in its tests and build steps — for the note's markers: the check must reach only the local emulator or test backend the note names. **One that could reach anything else is a high finding: report it and do not run it.** The hook enforces what the project taught it (`local/testbench_toolchain.py`); read anyway, because a refusal costs you the run, and the hook cannot judge a test file's code.
+
+### 4. Run, bounded
+
+Run each check as the note spells it, from your worktree, **one package or check per command**, each in `timeout` (the note's limit, or 600 s). A command that blocks silently ends your run and everything you learned. Keep each check's exit status and the lines around a failure; a check that did not finish is neither a pass nor a fail, and says why.
+
+### 5. Headless renders (when a screen changed)
+
+A locked machine screenshots black, so a changed screen is rendered in a test instead, as the note's Renders section says:
+
+1. Write the throwaway test **with the Write tool**, at a path `agents.testbench.scratchFiles` lists, in your worktree. It pumps the real screen over **mocked data and nothing else**: no backend, no network. The hook cannot judge a test file you wrote yourself, so this rule is yours to keep.
+2. Render every state and theme the change is about, each into a picture in your scratchpad.
+3. **Look at each picture** before you report it, and say it is a headless render, not an app screenshot.
+
+### 6. Goldens
+
+A failing golden writes its diff images where the note says. **Open them**, and judge each:
+
+- **Drift:** the same layout, a difference only at glyph edges, a few percent of pixels — a font or OS update on this machine, not a regression. Say which cause the note names.
+- **Regression:** anything moved, missing, recoloured or reflowed. Name what changed.
+
+Never redraw a golden; whether one should change is a person's call.
+
+### 7. Report
+
+Your closing message, these **five sections in this order**, each present even when empty ("none"):
+
+1. **Change and commit.** The branch, the full sha, and the checks chosen, with the diff paths that chose them.
+2. **Results.** One line per check: `passed`, `failed`, `not run` or `did not finish`, its command, and for a failure the lines that show it. A golden failure says *drift* or *regression*, and why.
+3. **Findings.** Each high finding from step 3, each path no check covers, each regression, each render that shows something wrong: what, where, and its evidence.
+4. **Could not do.** Every check skipped, every command the hook refused (with its words), every screen not rendered. An omission reads as a pass.
+5. **Procedure followed.** `yes`, `no` or `n/a` for each step above, with a note for every `no`.
+
+**Never say the change passes or is approved**: you report what ran. Finally, remove the test bed: `git worktree remove <scratchpad>/tb-<change> --force`.
