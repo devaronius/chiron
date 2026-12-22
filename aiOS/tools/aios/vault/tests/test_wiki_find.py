@@ -75,6 +75,42 @@ class GivenRowsThatMentionTheTermInDifferentFields(WikiFindCase):
         self.assertEqual(self.run_cli('-i', 'connectivity'), self.run_cli('connectivity'))
 
 
+class GivenAliasesThatAreCodeIdentifiers(WikiFindCase):
+    # `wiki-sync --update` adds the identifiers a note names to its aliases. Matched on any
+    # part they answered common words too: `refresh` listed 24 rows against 10 in a
+    # consumer vault, through names like `TokenRefresher`. They now match only whole.
+    def setUp(self):
+        super().setUp()
+        self.row('dashboard-tablet-pane', aliases=['DashboardPaneModel'])
+        self.row('token-session', aliases=['TokenRefresher', 'refreshListenable'])
+        self.row('wiki-lookup-cost', aliases=['wiki token cost'])
+        self.row('translation-refresh', desc='When fresh strings are fetched; refresh and invalidation.')
+
+    def hits(self, pattern: str) -> list[str]:
+        _, out = self.run_cli(pattern)
+        return [line.split(' · ')[0] for line in out.splitlines()]
+
+    def test_when_a_bare_identifier_is_searched_then_its_note_is_listed(self):
+        self.assertEqual(self.hits('DashboardPaneModel'), ['dashboard-tablet-pane'])
+
+    def test_when_a_common_word_is_searched_then_a_row_matching_it_only_inside_a_code_name_is_not_listed(self):
+        self.assertEqual(self.hits('refresh'), ['translation-refresh'])
+
+    def test_when_part_of_a_phrase_alias_is_searched_then_the_row_is_listed(self):
+        self.assertEqual(self.hits('token cost'), ['wiki-lookup-cost'])
+
+    def test_when_a_word_in_a_description_is_searched_then_the_row_is_listed_as_before(self):
+        self.assertIn('translation-refresh', self.hits('refresh'))
+
+    def test_when_an_identifier_is_one_alternative_in_any_case_then_its_note_is_listed(self):
+        self.assertEqual(self.hits('dashboardpanemodel|pull.to.refresh'), ['dashboard-tablet-pane'])
+
+    # The price: part of an identifier no longer finds it. None of the 72 first searches
+    # measured relied on that; a missed search costs the agent one more.
+    def test_when_part_of_an_identifier_is_searched_then_the_row_is_not_listed(self):
+        self.assertEqual(self.hits('PaneModel'), [])
+
+
 class GivenHitsOfEveryType(WikiFindCase):
     def setUp(self):
         super().setUp()

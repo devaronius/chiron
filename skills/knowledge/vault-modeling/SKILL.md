@@ -23,7 +23,7 @@ Actively build and sharpen the project wiki as you design. This is the *active* 
 
 `wiki-sync` keys sources by basename, so a concept note's basename must be **unique across the whole vault**. And you can only challenge or extend the glossary if you've actually loaded it. So, before creating a concept note or contradicting a term:
 
-1. Search the catalog: `python3 aiOS/tools/wiki/wiki-find.py '<term>'` matches the term (a case-insensitive regex) against each row's `id` / `title` / `aliases` / `desc` in `wiki/wiki.catalog.jsonl`.
+1. Search the catalog: `python3 aiOS/tools/wiki/wiki-find.py '<term>'` matches the term (a case-insensitive regex) against each row's `id` / `title` / `aliases` / `desc` in `wiki/wiki.catalog.jsonl`; an alias that is a code identifier matches only whole, so search `DashboardPaneModel`, not part of it.
 2. Grep the source `aliases:` frontmatter (the catalog's aliases may be backfilled lazily, so go to source too):
    ```bash
    grep -rin "aliasyouareabout" vault/atlas/concepts vault/atlas/documents
