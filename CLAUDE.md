@@ -30,6 +30,8 @@ deleting them.
   `.github/`, `tools/` — is not payload and needs no CHANGELOG entry.
 - **Each PR adds its CHANGELOG entries under `## [Unreleased]`** (create the heading if the
   last release cut it). A PR never touches `VERSION`, the hash files or the marketplace pins.
+  **An entry is one sentence**: what changed for the user. The why lives in the PR body and
+  the commits.
 - **A release is the Release workflow** (`.github/workflows/release.yml`), never a release
   PR made by hand and never a hand push to `main`. Only after the selftest passes it cuts
   `[Unreleased]` into the new version, bumps `VERSION`, re-pins the marketplace plugin
