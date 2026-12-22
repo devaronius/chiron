@@ -107,10 +107,11 @@ class GivenAliasesThatAreCodeIdentifiers(WikiFindCase):
     def test_when_an_identifier_is_one_alternative_in_any_case_then_its_note_is_listed(self):
         self.assertEqual(self.hits('dashboardpanemodel|pull.to.refresh'), ['dashboard-tablet-pane'])
 
-    # An agent names a Dart private class without its underscore.
-    def test_when_a_private_name_is_searched_without_its_underscore_then_its_note_is_listed(self):
+    # An agent names a Dart private class with or without its underscore.
+    def test_when_a_private_name_is_searched_with_or_without_its_underscore_then_its_note_is_listed(self):
         self.row('home-page', aliases=['_HomePageState'])
         self.assertEqual(self.hits('HomePageState'), ['home-page'])
+        self.assertEqual(self.hits('_HomePageState'), ['home-page'])
 
     # The price: part of an identifier no longer finds it. None of the 72 measured first
     # searches that named its note lost it under this rule; a missed search costs one more.
