@@ -204,6 +204,15 @@ IDENTIFIER = re.compile(r'_?[A-Za-z][A-Za-z0-9_]*')
 IDENTIFIER_MIN_CHARS = 5
 
 
+def is_code_identifier(token: str) -> bool:
+    """Whether `token` is a code identifier as `code_identifiers` picks them: camelCase,
+    PascalCase with an inner capital, or snake_case, at least IDENTIFIER_MIN_CHARS long,
+    letters, digits and `_` only. `wiki-find` matches such an alias only whole."""
+    if len(token) < IDENTIFIER_MIN_CHARS or not IDENTIFIER.fullmatch(token):
+        return False
+    return bool(re.search(r'[a-z][A-Z]|[0-9][A-Z][a-z]|[A-Z]{2}[a-z]', token) or '_' in token.lstrip('_'))
+
+
 def code_identifiers(text: str) -> list[str]:
     """Code identifiers a note names in backticks, in order of first use, deduped
     case-insensitively.
@@ -218,9 +227,7 @@ def code_identifiers(text: str) -> list[str]:
     seen: set[str] = set()
     for tick in TICKED.findall(text):
         token = re.sub(r'(\(.*\)|<.*>)$', '', tick.strip())
-        if len(token) < IDENTIFIER_MIN_CHARS or not IDENTIFIER.fullmatch(token):
-            continue
-        if not (re.search(r'[a-z][A-Z]|[0-9][A-Z][a-z]|[A-Z]{2}[a-z]', token) or '_' in token.lstrip('_')):
+        if not is_code_identifier(token):
             continue
         if token.lower() not in seen:
             seen.add(token.lower())

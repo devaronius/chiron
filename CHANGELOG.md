@@ -7,6 +7,13 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Changed
+
+- **`wiki-find` matches an alias that is a code identifier only as a whole name**, so a
+  common word like `refresh` no longer lists every note whose code names contain it.
+
 ## [4.13.0] — 2026-12-21
 
 ### Added

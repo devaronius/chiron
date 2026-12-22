@@ -87,7 +87,7 @@ Read the question as it was actually written, never from the dispatch paraphrase
 grep -i -e "<term>" -e "<term>" <vault>/wiki/wiki.catalog.jsonl   # 1. the compiled vault
 ```
 
-One JSON row per compiled note — match your terms against `id`, `title`, `desc` and `aliases`, then follow the wikilinks into the short notes. Where the project names `aiOS/tools/wiki/wiki-find.py` in `agents.researcher.scripts`, `python3 aiOS/tools/wiki/wiki-find.py '<term>|<term>'` does the same match and prints each note's line count; a note over about 150 lines, `grep -n` it rather than reading it whole.
+One JSON row per compiled note — match your terms against `id`, `title`, `desc` and `aliases`, then follow the wikilinks into the short notes. Where the project names `aiOS/tools/wiki/wiki-find.py` in `agents.researcher.scripts`, `python3 aiOS/tools/wiki/wiki-find.py '<term>|<term>'` matches the same fields and prints each note's line count (an alias that is a code identifier matches only whole); a note over about 150 lines, `grep -n` it rather than reading it whole.
 
 2. **The note that owns the subject**: the effort note `show` named, or the one the dispatch named — its decisions, what is not yet specified, what is out of scope. Read it; never write to it. A question already ruled out of scope is not yours to answer, and a decision already taken is not yours to re-open.
 
