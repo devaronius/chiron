@@ -31,7 +31,8 @@ Two rules:
           project's toolchain (`buildCommands`); the device CLI (`deviceCli`); and adb in
           three fixed forms.
   Write — the session scratchpad only, never inside a `.git` directory, and never inside
-          a worktree, where the toolchain would run what was written. A `>` redirect and
+          a worktree, where the toolchain would run what was written — but for a file
+          `scratchFiles` lists, through the Write tool alone. A `>` redirect and
           every path the device CLI writes get the same rule; `git worktree add` and
           `remove` the scratchpad rule; all judged where the OS lands them, symlinks
           followed.
@@ -82,8 +83,8 @@ interpreter such as `node`, …) is refused in `buildCommands` and `deviceCli` w
 A project narrows its toolchain and device CLI further in `local/testbench_toolchain.py`,
 the inspector's seam under its own name: `refuse_toolchain(words, where, scope)` returns
 None or the refusal, for a command this hook already allowed. `scope.line` holds every
-command of the call and `scope.index` this one's place, so a rule can tie a step to the one
-before it; a wrapper's own steps (a script runner's body) are judged by handing each to
+command of the call, `scope.index` this one's place and `scope.joins` the operators between
+them, so a rule can tie a step to the one before it; a wrapper's own steps (a script runner's body) are judged by handing each to
 `scope.refuse_bash` (chiron#174). The inspector's `local/inspector_toolchain.py` is not
 read here.
 
@@ -92,7 +93,11 @@ checks for the runbook's *Checks* procedure: they are `buildCommands` prefixes l
 other (`flutter test`, `melos run check:`), under every rule above. A throwaway test that
 renders a screen headlessly is the one file the testbench may write inside its worktree,
 with the Write tool, when the project lists its glob in `agents.testbench.scratchFiles`
-and the branch does not track that file.
+and the branch does not track that file in any spelling. **Listing one turns every Bash
+rule here into a promise for whatever that test does**: a test runner runs it as though
+the branch held it, so code the testbench wrote can reach the network or run a program.
+A project lists one only when it accepts that, and the runbook keeps the test off any
+backend.
 
 The device CLI (`agents.testbench.deviceCli`). Each entry is a command head, matched
 exactly as spelled — an absolute path, or a bare name the shell finds on PATH. A leading
@@ -1033,7 +1038,8 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
     (`npm exec -c …`, `pnpm dlx`, `bundle exec git …`) are refused, and so is a path
     argument that lands outside the worktree (`dart run <scratchpad file>`, `gradle -I
     <file>`). Writes into the worktree are refused too (`refuse_file_write`), so the
-    committed code is what runs (QA on chiron PR 153).
+    committed code is what runs (QA on chiron PR 153) — and, when the project lists one,
+    a `scratchFiles` test the testbench wrote.
     """
     if not in_review_tree('.', where) or not in_scratchpad(where):
         return (f'Run `{words[0]}` in the worktree you made under your scratchpad (`cd '
@@ -1078,13 +1084,17 @@ PROJECT_TOOLCHAIN = pathlib.Path(__file__).resolve().parent / 'local' / 'testben
 
 
 def refuse_project_toolchain(words: list[str], where: pathlib.Path,
-                             line: tuple = (), index: int = 0) -> str | None:
+                             line: tuple = (), index: int = 0,
+                             joins: tuple = ()) -> str | None:
     """What the project's `refuse_toolchain(words, where, scope)` says of a build command or
     device CLI command this hook already allowed: None to allow it, or the refusal. The
     inspector's seam, under its own file name: `scope` holds this hook's names
     (`in_scratchpad`, `in_review_tree`, `refuse_bash`), plus `line`, every command of the
-    call as words (`timeout` taken off), and `index`, this command's place in it, so a rule
-    can tie one step to the one before it (an install only straight after its build).
+    call as words (`timeout` taken off), `index`, this command's place in it, and `joins`,
+    the operator after each command but the last (`&&` or `|`), so a rule can tie one step
+    to the one finished before it (an install only after its build): a step joined by `|`
+    runs at the same time as the one before, and a `cd` between two steps is a command of
+    the line too, so a rule looks past it.
 
     A wrapper that runs steps of its own (a script runner's body, an emulator's `exec`
     script) is judged by handing each step to `scope.refuse_bash(step, where)`, as though
@@ -1100,7 +1110,8 @@ def refuse_project_toolchain(words: list[str], where: pathlib.Path,
         spec.loader.exec_module(module)
         import types
         reason = module.refuse_toolchain(words, where, types.SimpleNamespace(
-            **globals(), line=tuple(tuple(w) for w in line), index=index))
+            **globals(), line=tuple(tuple(w) for w in line), index=index,
+            joins=tuple(joins)))
     except Exception as error:
         return (f'{PROJECT_TOOLCHAIN.name} in the hooks\' local/ folder holds this project\'s '
                 f'toolchain rules and could not be used ({type(error).__name__}: {error}), so '
@@ -1581,7 +1592,7 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
         if head in BUILD_HEADS or device:
             reason = ((refuse_build(words, cwd) if head in BUILD_HEADS else None)
                       or (refuse_device(words, cwd) if device else None)
-                      or refuse_project_toolchain(words, cwd, parsed, index))
+                      or refuse_project_toolchain(words, cwd, parsed, index, joins))
             if reason:
                 return reason
             continue
@@ -1699,16 +1710,29 @@ def _scratch_file(landed: pathlib.Path) -> str | None:
                  if _within(landed, r)), None)
     if root is None or not SCRATCH_FILES:
         return 'no scratch file is listed'
-    parts = pathlib.PurePath(os.path.relpath(landed, root)).parts
-    if not any(len(glob.split('/')) == len(parts)
-               and all(fnmatch.fnmatchcase(part, seg) for part, seg in zip(parts, glob.split('/')))
-               for glob in SCRATCH_FILES):
+    rel = os.path.relpath(landed, root)
+    parts = pathlib.PurePath(rel).parts
+    # A glob whose file name is all wildcards (`*`, `test/*`) would grant any file of a
+    # folder, a build file included, so it matches nothing (QA on chiron PR 175).
+    if not any(len(segs) == len(parts) and re.sub(r'[*?]', '', segs[-1])
+               and all(fnmatch.fnmatchcase(part, seg) for part, seg in zip(parts, segs))
+               for segs in (glob.split('/') for glob in SCRATCH_FILES)):
         return f'it matches none of `agents.testbench.scratchFiles` ({", ".join(SCRATCH_FILES)})'
-    tracked = subprocess.run(['git', '-C', root, 'ls-files', '--error-unmatch', '--',
-                              os.path.relpath(landed, root)],
-                             capture_output=True, timeout=10).returncode == 0
-    if tracked:
-        return 'the branch tracks it, and the build would then run your copy'
+    # Tracked, in any case: macOS opens `zz_KEPT_test.dart` as the tracked `zz_kept_test.dart`,
+    # and a plain `ls-files` compares case-sensitively. Only a clean, empty answer allows the
+    # write; git failing for any reason refuses it. No `GIT_*` from the environment and
+    # fsmonitor off, as `_links_out` runs it (QA on chiron PR 175).
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    try:
+        listed = subprocess.run(['git', '-C', root, '-c', 'core.fsmonitor=false', 'ls-files',
+                                 '-z', '--', f':(icase,literal){rel}'],
+                                capture_output=True, env=env, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return 'git could not say whether the branch tracks it'
+    if listed.returncode != 0:
+        return 'git could not say whether the branch tracks it'
+    if listed.stdout:
+        return 'the branch tracks it, in some spelling, and the build would then run your copy'
     return None
 
 

@@ -414,6 +414,19 @@ class TestToolchain(TempTree):
             self.assertEqual(self.assertRefused('flutter pub get && flutter test', self.wt),
                              'build first')
 
+    def test_a_project_rule_sees_how_the_steps_are_joined(self):
+        # QA on chiron PR 175: across a `|` the step before has not finished.
+        rule = self.base / 'testbench_toolchain.py'
+        rule.write_text("def refuse_toolchain(words, where, scope):\n"
+                        "    if words[1:2] == ['test'] and scope.index:\n"
+                        "        if scope.joins[scope.index - 1] != '&&':\n"
+                        "            return 'not after it'\n"
+                        "    return None\n")
+        with mock.patch.object(scope, 'PROJECT_TOOLCHAIN', rule):
+            self.assertAllowed('flutter build ios && flutter test', self.wt)
+            self.assertEqual(self.assertRefused('flutter build ios | flutter test', self.wt),
+                             'not after it')
+
     def test_a_project_rule_judges_a_wrappers_steps_as_typed(self):
         # chiron#174: a script runner's body runs steps the line does not show; the
         # project hands each to the hook's own rules.
@@ -1030,6 +1043,8 @@ class TestWriteTool(TempTree):
             self.assertEqual(self.write(f'{wt}/apps/cms/test/zz_shot_test.dart')[0], 0)
             for path in (f'{wt}/apps/cms/lib/zz_shot_test.dart',          # not listed
                          f'{wt}/apps/cms/test/deep/zz_shot_test.dart',    # `*` is one segment
+                         f'{wt}/apps/cms/x/test/zz_a_test.dart',          # not across `/`
+                         f'{wt}/apps/cms/test/zz_KEPT_test.dart',         # tracked, other case
                          f'{wt}/apps/cms/test/zz_kept_test.dart',         # the branch tracks it
                          f'{wt}/apps/cms/test/zz_x_test.dart/../../lib/main.dart'):
                 with self.subTest(path=path):
@@ -1039,6 +1054,27 @@ class TestWriteTool(TempTree):
             # Only the Write tool: a redirect or the device CLI never writes one.
             self.assertIn('inside a worktree', scope.refuse_bash(
                 f'echo x > {wt}/apps/cms/test/zz_shot_test.dart', self.pad / 'own'))
+
+    def test_a_glob_that_is_all_wildcards_matches_nothing(self):
+        # QA on chiron PR 175: `*` granted an untracked build file at the worktree's top.
+        wt = self._scratch_worktree()
+        with mock.patch.object(scope, 'SCRATCH_FILES', ('*', 'apps/*/test/*')):
+            for path in (f'{wt}/pubspec_overrides.yaml', f'{wt}/apps/cms/test/zz_shot_test.dart'):
+                with self.subTest(path=path):
+                    self.assertEqual(self.write(path)[0], 2)
+
+    def test_git_that_cannot_answer_refuses_the_write(self):
+        # QA on chiron PR 175: a git error (128) read as "untracked", and `GIT_DIR` from the
+        # environment pointed the check at another repository.
+        wt = self._scratch_worktree()
+        target = f'{wt}/apps/cms/test/zz_kept_test.dart'
+        with mock.patch.object(scope, 'SCRATCH_FILES', ('apps/*/test/zz_*_test.dart',)):
+            with mock.patch.dict(scope.os.environ, {'GIT_DIR': str(self.base / 'nowhere')}):
+                self.assertIn('tracks it', self.write(target)[1])
+            (wt / '.git' / 'index').write_bytes(b'garbage')
+            code, err = self.write(f'{wt}/apps/cms/test/zz_new_test.dart')
+            self.assertEqual(code, 2)
+            self.assertIn('git could not say', err)
 
     def test_with_no_scratch_files_listed_the_worktree_stays_shut(self):
         wt = self._scratch_worktree()
