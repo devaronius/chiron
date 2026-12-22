@@ -678,7 +678,8 @@ CONFIG_KEY_HELP = {
                         "`setupScripts` whole `python3` command lines run exactly as written, "
                         "`wipeSerials` the adb serials of test phones it may uninstall the app from, "
                         "`appIds` the app ids that uninstall may name, "
-                        "`scratchFiles` the globs of throwaway render tests it may write in its worktree",
+                        "`scratchFiles` the globs of throwaway render tests it may write in its worktree "
+                        "(a test it wrote then runs unchecked by the hook: see the README)",
     "commits": "commit convention for commit_rules: `types` and a `scope` pattern "
                "(`\\d+` for a ticket number); empty means Conventional Commits, any scope",
 }

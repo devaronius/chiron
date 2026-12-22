@@ -1044,6 +1044,8 @@ class TestWriteTool(TempTree):
             for path in (f'{wt}/apps/cms/lib/zz_shot_test.dart',          # not listed
                          f'{wt}/apps/cms/test/deep/zz_shot_test.dart',    # `*` is one segment
                          f'{wt}/apps/cms/x/test/zz_a_test.dart',          # not across `/`
+                         f'{wt}/apps/pubspec_overrides.yaml',             # fewer segments
+                         f'{wt}/apps/cms/test/zz_a_test.dart/evil_test.dart',  # more segments
                          f'{wt}/apps/cms/test/zz_KEPT_test.dart',         # tracked, other case
                          f'{wt}/apps/cms/test/zz_kept_test.dart',         # the branch tracks it
                          f'{wt}/apps/cms/test/zz_x_test.dart/../../lib/main.dart'):
@@ -1058,7 +1060,8 @@ class TestWriteTool(TempTree):
     def test_a_glob_that_is_all_wildcards_matches_nothing(self):
         # QA on chiron PR 175: `*` granted an untracked build file at the worktree's top.
         wt = self._scratch_worktree()
-        with mock.patch.object(scope, 'SCRATCH_FILES', ('*', 'apps/*/test/*')):
+        with mock.patch.object(scope, 'SCRATCH_FILES', ('*', 'apps/*/test/*', '*.*', '[!_]*',
+                                                        'apps/*/test/[z]z_*_test.dart')):
             for path in (f'{wt}/pubspec_overrides.yaml', f'{wt}/apps/cms/test/zz_shot_test.dart'):
                 with self.subTest(path=path):
                     self.assertEqual(self.write(path)[0], 2)
@@ -1069,8 +1072,11 @@ class TestWriteTool(TempTree):
         wt = self._scratch_worktree()
         target = f'{wt}/apps/cms/test/zz_kept_test.dart'
         with mock.patch.object(scope, 'SCRATCH_FILES', ('apps/*/test/zz_*_test.dart',)):
-            with mock.patch.dict(scope.os.environ, {'GIT_DIR': str(self.base / 'nowhere')}):
-                self.assertIn('tracks it', self.write(target)[1])
+            # A real repository elsewhere: without the scrub, git would answer for it.
+            other = self.base / 'other'
+            _git('init', '-q', str(other))
+            with mock.patch.dict(scope.os.environ, {'GIT_DIR': str(other / '.git')}):
+                self.assertIn('the branch tracks it, in some spelling', self.write(target)[1])
             (wt / '.git' / 'index').write_bytes(b'garbage')
             code, err = self.write(f'{wt}/apps/cms/test/zz_new_test.dart')
             self.assertEqual(code, 2)

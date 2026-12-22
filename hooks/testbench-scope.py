@@ -1712,11 +1712,13 @@ def _scratch_file(landed: pathlib.Path) -> str | None:
         return 'no scratch file is listed'
     rel = os.path.relpath(landed, root)
     parts = pathlib.PurePath(rel).parts
-    # A glob whose file name is all wildcards (`*`, `test/*`) would grant any file of a
-    # folder, a build file included, so it matches nothing (QA on chiron PR 175).
-    if not any(len(segs) == len(parts) and re.sub(r'[*?]', '', segs[-1])
+    # A glob whose file name is all wildcards and dots (`*`, `test/*`, `*.*`) would grant
+    # any file of a folder, a build file included, so it matches nothing; so does one with a
+    # bracket expression (`[!_]*`), which can say the same (QA on chiron PR 175).
+    if not any(len(segs) == len(parts) and re.sub(r'[*?.]', '', segs[-1])
+               and not any(c in glob for c in '[]')
                and all(fnmatch.fnmatchcase(part, seg) for part, seg in zip(parts, segs))
-               for segs in (glob.split('/') for glob in SCRATCH_FILES)):
+               for glob, segs in ((g, g.split('/')) for g in SCRATCH_FILES)):
         return f'it matches none of `agents.testbench.scratchFiles` ({", ".join(SCRATCH_FILES)})'
     # Tracked, in any case: macOS opens `zz_KEPT_test.dart` as the tracked `zz_kept_test.dart`,
     # and a plain `ls-files` compares case-sensitively. Only a clean, empty answer allows the

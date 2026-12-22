@@ -78,7 +78,8 @@ wipeSerials = []
 appIds = []
 # The files the testbench may write inside its own worktree, as globs relative to the
 # worktree's root, `*` within one segment: a throwaway headless-render test for the Checks
-# procedure (["apps/*/test/zz_*_test.dart"]). Never a file the branch tracks.
+# procedure (["apps/*/test/zz_*_test.dart"]). Never a file the branch tracks. Listing one
+# lets a test the testbench wrote run unchecked by the hook: see the README.
 scratchFiles = []
 
 [agents.researcher]
