@@ -88,7 +88,7 @@ python3 aiOS/tools/inspector/grading.py <scratchpad>/findings-<N>.json --pr <N>
 python3 aiOS/tools/inspector/pr.py sync --pr <N> --report <scratchpad>/findings-<N>.json
 ```
 
-Pass every report that exists. **When `merge` refuses one report by name** (a shard that reviewed another head, a ticket that differs), dispatch that shard again, once, as in Step 2, and merge again. Any other refusal, and a second one, **is the review's outcome, not an obstacle**: report it verbatim and stop. Never edit a report or the merged file to get past one.
+Pass every report that exists. **When `merge` refuses one report by name** (a shard that reviewed another head, a malformed finding), dispatch that shard again, once, as in Step 2, and merge again. Any other refusal, and a second one, **is the review's outcome, not an obstacle**: report it verbatim and stop. Never edit a report or the merged file to get past one.
 
 **Done when** `sync` has posted, or a refusal is in your report.
 

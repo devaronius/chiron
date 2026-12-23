@@ -233,11 +233,11 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
                     f'and a `slug`: {f!r}. Grade each shard report before merging it.')
     # Each shard names its head; a short and a full SHA of the same commit agree. With a
     # plan head, each must be that head; without one, they must agree with each other.
-    head = the_plan.get('head') or ''
+    head = (the_plan.get('head') or '').lower()
     if head:
         for r in reports:
-            c = str(r['commit'])
-            if not (head.startswith(c) or c.startswith(head)):
+            c = str(r['commit']).lower()
+            if not (re.fullmatch(r'[0-9a-f]{7,64}', c) and head.startswith(c)):
                 raise core.InspectorError(
                     f'shard {r["shard"]!r} reviewed {c}, but the plan is for head {head[:12]}. '
                     'Re-run that shard at the plan\'s head.')

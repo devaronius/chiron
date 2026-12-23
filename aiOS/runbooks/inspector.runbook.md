@@ -118,7 +118,9 @@ Cases 2–4 each earn a `medium` finding for the missing artifact — rule `miss
 
 **Is the PR over the cap? Ask the client, in mode 2:** `pr.py shard --pr <N>` prints the plan, and `"sharded": true` means over the cap. It counts the files and lines outside `agents.inspector.shard.exempt` against `capFiles` and `capLines` (40 and 2,000 by default), so generated churn and lockfiles never push a PR over it. In mode 1, count the same way yourself.
 
-**In mode 2, over the cap, stop here.** Write the report with no findings, `"capped": true`, `"run_sharded": true`, the coverage line `none read: over the cap, for a sharded review (<shards> shards in the plan)` and the recommendation `Reviewed in part — nothing at medium or above in what I read`. Do not run `sync`: it refuses a flagged report, because the [sharded review](review-orchestrator.runbook.md) posts in its place. Close with the line `Run sharded: this PR is over the cap — run the review orchestrator`. The session that dispatched you runs it, and that review can read the whole PR, so it may recommend `Approve`.
+**A client without a `shard` verb** cannot plan a sharded review, so no orchestrator can run: count by hand as in mode 1, and over the cap review in part as mode 1 does.
+
+**In mode 2, over the cap, stop here.** Write the report with `pr`, the `basis` from Step 1, `"tests": "none run: over the cap"`, no findings, `"capped": true`, `"run_sharded": true`, the coverage line `none read: over the cap, for a sharded review (<shards> shards in the plan)` and the recommendation `Reviewed in part — nothing at medium or above in what I read`. Do not run `sync`: it refuses a flagged report, because the [sharded review](review-orchestrator.runbook.md) posts in its place. Close with the line `Run sharded: this PR is over the cap — run the review orchestrator`. The session that dispatched you runs it, and that review can read the whole PR, so it may recommend `Approve`.
 
 **In mode 1, over the cap**, there is no orchestrator: list the changed files, review in priority order — state and data layers, then UI, then tests, then generated and asset churn — and **say what you did not read**:
 
@@ -368,11 +370,12 @@ The orchestrator splits a PR over the cap with `pr.py shard` and dispatches one 
 - **`read`** in your report lists every changed file you read, as repo-relative paths. Coverage is proven by this list alone: a file you read and leave out counts as unread, and a file you list but did not read is the one way a sharded review can mislead.
 - **`interfaces`** lists each public surface your shard changed — an exported class or function, a DTO field, a route, a DI registration, a schema column — as `"<path>: <name> — <what changed>"`. The seam inspector reads these.
 - **`shard`** is your shard id.
-- **Copy these exactly, never in your own words**, because `merge` compares them across every report: `commit` is the plan's `head`, verbatim; `ticket`, `basis_fingerprint` and the ticket numbers in `basis` are as `story` returned them.
+- **`commit`** is the head you reviewed, as `pr.py show` gives it (`head_sha`, short or full). `merge` refuses a shard that reviewed another head than the plan's, so a push mid-review is caught, not papered over.
+- **Copy these exactly, never in your own words**, because `merge` compares them across every report: `ticket` and `basis_fingerprint`, as `story` returned them.
 - Run only the tests of the packages in your shard.
 - **A file over the line cap is a shard of its own.** Read it in full all the same. Only when you truly could not (your harness truncated it), set `capped`, name the lines you read in `coverage`, and recommend `Reviewed in part — …`: the merged review is then in part too.
 
-**The seam (mode 3).** Your `shard` is `seam`. Your scope is the plan's `seams` files and every shard report's `interfaces`. `commit`, `ticket` and `basis_fingerprint` follow the copy-exactly rule above.
+**The seam (mode 3).** Your `shard` is `seam`. Your scope is the plan's `seams` files and every shard report's `interfaces`. `commit`, `ticket` and `basis_fingerprint` follow the rules above.
 - For each interface, read **both sides**: where it changed and every changed file that uses it. A rename that missed a consumer, a DTO field the mapper drops, a registration with the wrong lifetime, a migration the model does not match — this is what no shard can see.
 - `read` lists what you read; `interfaces` is empty.
 - A missing shard report narrows what you can check: say so in `unverified`.

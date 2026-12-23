@@ -247,7 +247,19 @@ class GivenShardReports(unittest.TestCase):
     def test_WHEN_shards_write_the_head_short_and_in_full_THEN_it_merges(self):
         self.plan['head'] = 'abc1234ffff'
         out = self.merged(shard_report('s1', self.s1), shard_report('s2', self.s2,
-                          commit='abc1234ffff'), shard_report('seam', [], commit='abc12'))
+                          commit='abc1234ffff'), shard_report('seam', [], commit='abc1234f'))
+        self.assertFalse(out['capped'])
+
+    def test_WHEN_a_commit_is_shorter_than_seven_characters_THEN_refused(self):
+        self.plan['head'] = 'abc1234ffff'
+        with self.assertRaises(core.InspectorError):
+            self.merged(shard_report('s1', self.s1, commit='abc'),
+                        shard_report('s2', self.s2), shard_report('seam', []))
+
+    def test_WHEN_a_commit_is_the_head_in_upper_case_THEN_it_merges(self):
+        self.plan['head'] = 'abc1234ffff'
+        out = self.merged(shard_report('s1', self.s1, commit='ABC1234FFFF'),
+                          shard_report('s2', self.s2), shard_report('seam', []))
         self.assertFalse(out['capped'])
 
     def test_WHEN_the_basis_lines_differ_THEN_each_is_kept_once(self):
