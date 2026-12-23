@@ -423,6 +423,18 @@ def test_affecting(paths, patterns=()) -> list[str]:
                   or any(p.startswith(d) or f'/{d}' in p for d in dirs))
 
 
+def numstat(raw: str) -> list[tuple[str, int]]:
+    """(path, changed lines) per file from `git diff --numstat` lines: `added<TAB>deleted<TAB>path`.
+    A binary file reports `-`, which counts as no lines: its size is not reading work."""
+    out = []
+    for line in raw.splitlines():
+        if not line.strip():
+            continue
+        added, deleted, path = line.split('\t', 2)
+        out.append((path, sum(int(n) for n in (added, deleted) if n.isdigit())))
+    return out
+
+
 def porcelain_paths(raw: str) -> list[str]:
     """Paths out of `git status --porcelain -uall`, the new side of a rename.
 

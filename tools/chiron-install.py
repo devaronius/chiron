@@ -671,6 +671,10 @@ CONFIG_KEY_HELP = {
     "agents.inspector.acHeadings": "the headings a ticket's acceptance criteria sit under, "
                                    "matched at level 2 or 3 in any case (e.g. `Done when`); "
                                    "the list replaces the default",
+    "agents.inspector.shard": "the sharded review over the cap: `capFiles`/`capLines` the cap, "
+                              "`packageMarkers` the manifests that make a directory a package, "
+                              "`exempt` the generated files no shard reads, `seams` the files "
+                              "the seam inspector reads; each list replaces its default",
     "agents.testbench": "the testbench agent: `tracker` where it attaches evidence, "
                         "`buildCommands` the command prefixes that build the app "
                         "(`flutter build`), "

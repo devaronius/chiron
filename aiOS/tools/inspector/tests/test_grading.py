@@ -321,5 +321,58 @@ class TestTheInstalledRuleList(unittest.TestCase):
         self.assertNotIn('unlisted', grading.load_rules())
 
 
+
+class TestAShardedReview(GradingCase):
+    """#173: a sharded report proves coverage by its shards' read-lists, recomputed here."""
+
+    def sharded(self, s1_read, seam='reported', exempt=()):
+        return {'changed': ['lib/a.x', 'lib/b.x', 'lib/c.g.dart'],
+                'exempt': list(exempt), 'exempt_patterns': ['**/*.g.dart'],
+                'shards': [{'id': 's1', 'status': 'reported', 'read': list(s1_read)},
+                           {'id': 's2', 'status': 'reported', 'read': ['lib/b.x']}],
+                'seam': {'status': seam, 'read': []}}
+
+    def test_full_coverage_and_a_seam_report_may_recommend_approval(self):
+        rep = report(recommendation='Approve', findings=[], capped=False, coverage='sharded',
+                     sharded=self.sharded(['lib/a.x', 'lib/gen.input']))
+        self.assertEqual(self.passes(rep)['recommendation'], 'Approve')
+
+    def test_one_unread_file_with_capped_false_is_refused_and_named(self):
+        rep = report(recommendation='Approve', findings=[], capped=False, coverage='sharded',
+                     sharded=self.sharded([]))
+        self.assertIn('not read: lib/a.x', self.refused(rep))
+
+    def test_a_missing_seam_report_with_capped_false_is_refused(self):
+        rep = report(recommendation='Approve', findings=[], capped=False, coverage='sharded',
+                     sharded=self.sharded(['lib/a.x'], seam='missing'))
+        self.assertIn('no seam report', self.refused(rep))
+
+    def test_a_capped_sharded_review_cannot_recommend_approval(self):
+        rep = report(recommendation='Approve', findings=[], capped=True, coverage='gap',
+                     sharded=self.sharded([]))
+        self.assertIn('You cannot approve what you did not read', self.refused(rep))
+
+    def test_a_capped_sharded_review_may_recommend_in_part(self):
+        rep = report(recommendation=CAPPED, findings=[], capped=True, coverage='gap',
+                     sharded=self.sharded([]))
+        self.assertEqual(self.passes(rep)['recommendation'], CAPPED)
+
+    def test_a_shard_that_was_itself_capped_with_capped_false_is_refused(self):
+        sharded = self.sharded(['lib/a.x'])
+        sharded['shards'][0]['capped'] = True
+        rep = report(recommendation='Approve', findings=[], capped=False, coverage='sharded',
+                     sharded=sharded)
+        self.assertIn('read in part by s1', self.refused(rep))
+
+    def test_a_sharded_block_that_is_not_a_block_is_refused(self):
+        rep = report(recommendation='Approve', findings=[], sharded=None)
+        self.assertIn('`sharded` is None', self.refused(rep))
+
+    def test_an_exempt_file_no_pattern_matches_is_refused(self):
+        rep = report(recommendation='Approve', findings=[], capped=False, coverage='sharded',
+                     sharded=self.sharded(['lib/a.x'], exempt=['lib/b.x']))
+        self.assertIn('no exempt pattern matches', self.refused(rep))
+
+
 if __name__ == '__main__':
     unittest.main()

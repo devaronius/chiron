@@ -19,6 +19,8 @@ Usage:
   python3 aiOS/tools/inspector/pr.py body   --pr 207
   python3 aiOS/tools/inspector/pr.py policy --pr 207
   python3 aiOS/tools/inspector/pr.py sync   --pr 207 --report <scratchpad>/findings-207.json
+  python3 aiOS/tools/inspector/pr.py shard  --pr 207
+  python3 aiOS/tools/inspector/pr.py merge  --pr 207 --plan <scratchpad>/shards-207.json <report>…
 """
 from __future__ import annotations
 
@@ -29,7 +31,7 @@ import subprocess
 import sys
 
 from aios.core.config import Config
-from aios.inspector import grading
+from aios.inspector import grading, shards
 from aios.inspector.client import core
 from aios.inspector.client.ado import Ado
 from aios.inspector.client.github import GitHub
@@ -220,6 +222,46 @@ def cmd_policy(client, config, args) -> dict:
     return client.build(client.pull_request(args.pr))
 
 
+def cmd_shard(client, config, args) -> dict:
+    """The shard plan for a PR (#173). One shard and `sharded: false` under the cap."""
+    cfg = shards.settings(config)
+    found = client.shard_inputs(args.pr)
+    return shards.plan(args.pr, found['changes'],
+                       shards.manifest_dirs(found['tree'], cfg['packageMarkers']), cfg,
+                       base=found['base'], head=found['head'])
+
+
+def cmd_merge(client, config, args) -> dict:
+    """One report from the shard reports and the seam report, for `grading.py` and `sync`."""
+    the_plan = json.loads(pathlib.Path(args.plan).read_text(encoding='utf-8'))
+    if str(the_plan.get('pr')) != str(args.pr):
+        raise core.InspectorError(f'the plan is for PR {the_plan.get("pr")}, not PR {args.pr}')
+    reports = [json.loads(pathlib.Path(p).read_text(encoding='utf-8')) for p in args.reports]
+    return shards.merge(the_plan, reports, root=_git('rev-parse', '--show-toplevel').strip())
+
+
+def check_changed(client, pr: int, report: dict, config: dict | None = None) -> None:
+    """A sharded report's `changed` list and exempt patterns are what coverage is measured
+    against, so both must be the PR's and the config's: a list or pattern the report wrote
+    itself could leave a file out of the count (`**` would exempt everything)."""
+    if report.get('sharded') is None:
+        return
+    patterns = report['sharded'].get('exempt_patterns')
+    configured = shards.settings(config or {})['exempt']
+    if patterns != configured:
+        raise core.InspectorError(
+            f'the sharded report exempts {patterns!r}, but agents.inspector.shard.exempt is '
+            f'{configured!r}. Only the configured patterns exempt a file; re-run `shard`.')
+    actual = {p for p, _ in client.shard_inputs(pr)['changes']}
+    claimed = set(report['sharded'].get('changed') or [])
+    if actual != claimed:
+        extra, gone = sorted(actual - claimed), sorted(claimed - actual)
+        raise core.InspectorError(
+            'the sharded report does not list the PR\'s changed files'
+            + (f'; missing {extra[:5]}' if extra else '') + (f'; not in the PR {gone[:5]}' if gone else '')
+            + '. Re-run `shard` and the review at the current head.')
+
+
 def cmd_sync(client, config, args) -> str:
     pr = client.pull_request(args.pr)
     gate = core.release_gate(pr['base'], pr['head'],
@@ -230,6 +272,7 @@ def cmd_sync(client, config, args) -> str:
             f'PR {args.pr} is release integration ({gate}). Its QA is the release '
             'pipeline, not a per-finding review. Pass --force only if you mean it.')
     report = grading.load_report(args.report, args.pr)
+    check_changed(client, args.pr, report, config)
     if warning := basis_warning(client, report, ac_headings(config)):
         print(warning, file=sys.stderr)
     plan = core.plan_sync(report, args.pr, client.login(), client.mine(args.pr),
@@ -251,6 +294,11 @@ def main(argv: list[str] | None = None, client=None, config: dict | None = None)
     sync.add_argument('--pr', type=int, required=True)
     sync.add_argument('--report', required=True)
     sync.add_argument('--force', action='store_true')
+    sub.add_parser('shard').add_argument('--pr', type=int, required=True)
+    merge = sub.add_parser('merge')
+    merge.add_argument('--pr', type=int, required=True)
+    merge.add_argument('--plan', required=True)
+    merge.add_argument('reports', nargs='+')
     args = ap.parse_args(argv)
     try:
         config = load_config() if config is None else config
@@ -261,7 +309,8 @@ def main(argv: list[str] | None = None, client=None, config: dict | None = None)
             out = client.diff(args.pr, args.name_only)
         else:
             out = {'show': cmd_show, 'tree': cmd_tree, 'body': cmd_body,
-                   'policy': cmd_policy, 'sync': cmd_sync}[args.cmd](client, config, args)
+                   'policy': cmd_policy, 'sync': cmd_sync, 'shard': cmd_shard,
+                   'merge': cmd_merge}[args.cmd](client, config, args)
     except (core.InspectorError, grading.InspectorError, OSError, ValueError,
             subprocess.CalledProcessError) as e:
         print(f'✗ {e}', file=sys.stderr)

@@ -147,6 +147,18 @@ class GitHub:
     def diff(self, pr: int, name_only: bool = False) -> str:
         return self.run(['pr', 'diff', str(pr), *(['--name-only'] if name_only else [])])
 
+    def shard_inputs(self, pr: int) -> dict:
+        """What `shard` plans from: each changed file with its changed lines (the PR's
+        files API, paginated past the 100 a page), and every blob path in the head tree
+        (for the package manifests)."""
+        found = self.pull_request(pr)
+        rows = self.run(['api', '--paginate', f'repos/{{owner}}/{{repo}}/pulls/{pr}/files',
+                         '--jq', '.[] | "\\(.additions)\\t\\(.deletions)\\t\\(.filename)"'])
+        tree = self.run(['api', f'repos/{{owner}}/{{repo}}/git/trees/{found["head_sha"]}'
+                         '?recursive=1', '--jq', '.tree[] | select(.type == "blob") | .path'])
+        return {'changes': core.numstat(rows), 'tree': tree.splitlines(),
+                'base': found['base'], 'head': found['head_sha']}
+
     def anchors(self, pr: int):
         lines = commentable_lines(self.diff(pr))
         return lambda path, line: line in lines.get(path, ())
