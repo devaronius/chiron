@@ -9,11 +9,12 @@ import re
 import threading
 import time
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 from aios.vault.open_items import graph, layout
 from aios.vault.open_items.claims import claims_dir, read_claims
 from aios.vault.open_items.skill_tree import PAGE
-from aios.vault.open_items.items import (Item, approved, blockers_done, efforts_done, item_id, scan,
+from aios.vault.open_items.items import (Item, approved, blockers_done, efforts_done, item_id, is_view, scan,
                                         scoped_out, seen_by, sort_key, ticket_of)
 
 
@@ -119,7 +120,15 @@ def short_title(it: Item, words: int = 8) -> str:
     return " ".join(cut[:words]) + ("…" if len(cut) > words else "")
 
 
-def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False) -> dict:
+def openable(items) -> set[str]:
+    """The efforts the live panel can draw a wheel for: every note that owns an item, and
+    every effort note an item waits on, which may own none. A calendar note is a view."""
+    return ({i.owner for i in items if i.owner and not is_view(i.src)}
+            | {name for i in items for name, status in i.efforts if status is not None})
+
+
+def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False,
+               shown=()) -> dict:
     """One effort's fog questions as the task-flow model `graph.render` draws.
 
     Fill is the `needs::` type, the state is where the item stands: done, claimed,
@@ -136,7 +145,16 @@ def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False)
     With [cut], an item closed as scoped out (`items.scoped_out`) is `removed` rather than
     done. Only the live panel asks for it: the committed task flow keeps drawing it done,
     so no note's graph block changes until the panel's reading is chosen for it too.
+
+    Each `outside` node names the `effort` it belongs to, "" when no other effort is behind
+    it (a ticket no item carries, an effort with no note). [shown] names the other efforts
+    drawn beside this one: a blocker there is a `bridges` entry, (source, item, done), its
+    source the real item or `layout.centre(effort)`, and no longer an outside node. Each
+    link is listed once, by the effort that waits.
     """
+    shown = set(shown) - {effort}
+    can_open = openable(items) - {effort}
+    bridges: dict[tuple[str, str], bool] = {}
     mine = [i for i in items if i.owner == effort]
     by_ticket = carriers(items)
 
@@ -159,24 +177,38 @@ def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False)
         # An item on another map: its effort and state, since this map shows neither.
         return {"id": item_id(i.desc), "kind": "outside",
                 "type": NEEDS_TO_TYPE.get(i.needs, i.needs or "?"),
-                "title": f"{i.owner} · {short_title(i)} {glyph[kind(i)]}"}
+                "title": f"{i.owner} · {short_title(i)} {glyph[kind(i)]}",
+                "effort": i.owner if i.owner in can_open else ""}
+
+    def bridge(source: Item, waiter: Item) -> None:
+        bridges[item_id(source.desc), item_id(waiter.desc)] = (
+            kind(source) == "done" and kind(waiter) == "done")
 
     outside: dict[str, dict] = {}
     # Only a ref that names an item is drawn: a raw `after::` value (a typo, a sentence)
     # would be a mermaid node id with spaces, and break the diagram the note embeds. The
     # ledger already reports a dangling ref.
     known = {item_id(i.desc): i for i in items}
-    edges = [(ref, item_id(i.desc), "blocks") for i in mine for ref in i.after if ref in known]
+    edges = [(ref, item_id(i.desc), "blocks") for i in mine for ref in i.after
+             if ref in known and known[ref].owner not in shown]
     for i in mine:
         for ref in i.after:
-            if ref in known and known[ref].owner != effort:
+            if ref not in known or known[ref].owner == effort:
+                continue
+            if known[ref].owner in shown:
+                bridge(known[ref], i)
+            else:
                 outside.setdefault(ref, elsewhere_node(known[ref]))
         for t in i.blocked_by:
             found = by_ticket.get(t, [])
             here = [c for c in found if c.owner == effort and c is not i]
             edges += [(item_id(c.desc), item_id(i.desc), "blocks") for c in here]
+            beside = [c for c in found if c.owner in shown]
+            for c in beside:
+                bridge(c, i)
+            found = [c for c in found if c.owner not in shown]
             elsewhere = [c for c in found if c.owner != effort and c.status != "done"]
-            if here and not elsewhere:
+            if (here or beside) and not elsewhere:
                 continue
             # An open carrier outside the effort holds the story too, so the drawing has
             # to show it. Digits only: a raw unreadable value cannot be a mermaid node id.
@@ -184,9 +216,14 @@ def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False)
             label = elsewhere or found
             outside.setdefault(source, {
                 "id": source, "kind": "outside", "type": "story",
-                "title": short_title(label[0]) if label else f"#{t} — not in the vault"})
+                "title": short_title(label[0]) if label else f"#{t} — not in the vault",
+                "effort": next((c.owner for c in label if c.owner in can_open), "")})
             edges.append((source, item_id(i.desc), "blocks"))
         for name, status in i.efforts:
+            if name in shown:
+                bridges[layout.centre(name), item_id(i.desc)] = (
+                    status == "shipped" and kind(i) == "done")
+                continue
             source = re.sub(r"\W", "_", name)   # a mermaid node id
             if status == "shipped":
                 label = "✓ shipped"
@@ -197,11 +234,13 @@ def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False)
                              if c.owner == name and c.status in ("open", "blocked"))
                 label = f"{status or 'no status'} · {n_open} open"
             outside.setdefault(source, {"id": source, "kind": "outside", "type": "effort",
-                                        "title": label})
+                                        "title": label,
+                                        "effort": name if name in can_open else ""})
             edges.append((source, item_id(i.desc), "blocks"))
 
     for w in items:
-        if w.owner == effort or w.status == "done" or effort not in (n for n, _ in w.efforts):
+        if (w.owner == effort or w.owner in shown or w.status == "done"
+                or effort not in (n for n, _ in w.efforts)):
             continue
         wid = item_id(w.desc)
         outside.setdefault(wid, elsewhere_node(w))
@@ -215,48 +254,70 @@ def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False)
                    "type": NEEDS_TO_TYPE.get(i.needs, i.needs or "?")} for i in mine],
         # A story often names a sibling both ways, `after::` and `blocked-by::`: one arrow.
         "edges": list(dict.fromkeys(edges)),
+        "bridges": [(a, b, done) for (a, b), done in bridges.items()],
     }
 
 
 TICKET_LINK_RE = re.compile(r"Tracked as \[#(\d+)\]\(([^)\s]+)\)")
 
 
+def parse_open(query: str) -> list[dict]:
+    """The wheels the page asks for beside the starting one, from `/flow.json`'s query:
+    `open` is a JSON list of `{"effort", "x", "y"}`, a wheel already on screen and where its
+    centre is, or `{"effort", "from", "node"}`, one to place towards the outside node it was
+    opened from. An entry that is neither is dropped, and so is a repeat."""
+    try:
+        asked = json.loads(parse_qs(query).get("open", ["[]"])[0])
+    except (ValueError, RecursionError):
+        return []
+    out: dict[str, dict] = {}
+    for w in asked if isinstance(asked, list) else []:
+        if not isinstance(w, dict) or not isinstance(w.get("effort"), str):
+            continue
+        at = [w.get("x"), w.get("y")]
+        if all(type(v) in (int, float) and abs(v) < 1e7 for v in at):
+            out.setdefault(w["effort"], {"effort": w["effort"], "at": tuple(at)})
+        elif isinstance(w.get("from"), str) and isinstance(w.get("node"), str):
+            out.setdefault(w["effort"], {"effort": w["effort"],
+                                         "towards": (w["from"], w["node"])})
+    return list(out.values())
+
+
 def flow_json(effort: str, source: Path, *, self_handle: str,
-              base: str | None = None) -> dict:
+              base: str | None = None, opened=()) -> dict:
     """A fresh scan of one effort as the side panel draws it: each node with its place on
     the wheel (`layout.place`) and what the drawer shows, the edges, and the frontier;
     [base] is the branch efforts merge into, as `scan` takes it.
+
+    [opened] are the wheels beside it (`parse_open`), returned under `wheels` with the
+    `bridges` between any two, all in one frame whose origin is the starting wheel's
+    centre. A name the scan does not know as an effort is dropped, never looked up.
 
     Read-only, like the server: nothing here writes.
     """
     today = dt.date.today()
     items, claims = scan(today, source, base=base), read_claims(today)
-    model = flow_model(items, effort, claims, cut=True)
-    wheel = layout.place(model)
-    by_id = {item_id(i.desc): i for i in items if i.owner == effort}
-
-    def node(n: dict) -> dict:
-        i, at = by_id[n["id"]], wheel["nodes"][n["id"]]
-        link = TICKET_LINK_RE.search(i.desc)
-        # A blocked item waits on a person when it says so, or is a plan nobody approved.
-        person = n["kind"] == "blocked" and (i.status == "blocked" or i.status == "done")
-        return {"id": n["id"], "title": n["title"], "desc": i.desc, "kind": n["kind"],
-                "type": n["type"], "assignee": i.assignee, "claimed_by": claims.get(n["id"], ""),
-                "person": person, "src": i.src, "trail": i.trail,
-                "ticket": ticket_of(i.desc), "ticket_url": link.group(2) if link else "",
-                "x": at["x"], "y": at["y"], "depth": at["depth"], "chain": at["chain"],
-                "starter": at["starter"], "label": at["label"]}
+    can_open = openable(items) - {effort}
+    asked = [{"effort": effort}] + [w for w in opened if w["effort"] in can_open]
+    names = [w["effort"] for w in asked]
+    # Each wheel is laid out as if it stood alone, so its nodes hold their place, and it
+    # its size, whichever others are open: the ones a bridge replaces are only not drawn.
+    placed = [{**layout.place(flow_model(items, w["effort"], claims, cut=True)),
+               "name": w["effort"], **{k: w[k] for k in ("at", "towards") if k in w}}
+              for w in asked]
+    models = [flow_model(items, n, claims, cut=True, shown=names) for n in names]
+    lit = {(a, b): done for m in models for a, b, done in m["bridges"]}
+    laid = layout.arrange(placed, list(lit))
+    drawn = [_wheel_json(items, claims, m, wheel, at["cx"], at["cy"])
+             for m, wheel, at in zip(models, placed, laid["wheels"])]
+    removed = {n["id"] for m in models for n in m["nodes"] if n["kind"] == "removed"}
 
     return {
-        "effort": effort,
-        "done": sum(1 for n in model["nodes"] if n["kind"] == "done"),
-        # A scoped-out item leaves the total too, as the morning summary's rings count it.
-        "total": sum(1 for n in model["nodes"] if n["kind"] != "removed"),
-        "inner": wheel["inner"], "outer": wheel["outer"], "radius": wheel["radius"],
-        "nodes": [node(n) for n in model["nodes"]],
-        "outside": [{**o, **{k: wheel["outside"][o["id"]][k] for k in ("x", "y")}}
-                    for o in model["outside"]],
-        "edges": [list(e) for e in model["edges"]],
+        **drawn[0],
+        "wheels": drawn[1:],
+        "bridges": [{"a": a, "b": b, "x1": x1, "y1": y1, "x2": x2, "y2": y2,
+                     "state": "cut" if removed & {a, b} else "lit" if lit[a, b] else ""}
+                    for a, b, x1, y1, x2, y2 in laid["bridges"]],
         "map_id": graph.MAP_ID,
         "types": {t: {"live": v[0], "dim": v[1], "stroke": v[2]}
                   for t, v in graph.TYPE_STYLES.items()},
@@ -268,13 +329,46 @@ def flow_json(effort: str, source: Path, *, self_handle: str,
     }
 
 
+def _wheel_json(items, claims, model: dict, wheel: dict, cx: float, cy: float) -> dict:
+    """One wheel of `flow_json`, moved to its centre (cx, cy)."""
+    by_id = {item_id(i.desc): i for i in items if i.owner == model["map_id"]}
+
+    def moved(at: dict) -> dict:
+        return {"x": round(at["x"] + cx, 1), "y": round(at["y"] + cy, 1)}
+
+    def node(n: dict) -> dict:
+        i, at = by_id[n["id"]], wheel["nodes"][n["id"]]
+        link = TICKET_LINK_RE.search(i.desc)
+        # A blocked item waits on a person when it says so, or is a plan nobody approved.
+        person = n["kind"] == "blocked" and (i.status == "blocked" or i.status == "done")
+        return {"id": n["id"], "title": n["title"], "desc": i.desc, "kind": n["kind"],
+                "type": n["type"], "assignee": i.assignee, "claimed_by": claims.get(n["id"], ""),
+                "person": person, "src": i.src, "trail": i.trail,
+                "ticket": ticket_of(i.desc), "ticket_url": link.group(2) if link else "",
+                **moved(at), "depth": at["depth"], "chain": at["chain"],
+                "starter": at["starter"], "label": at["label"]}
+
+    return {
+        "effort": model["map_id"], "centre": layout.centre(model["map_id"]),
+        "cx": cx, "cy": cy,
+        "done": sum(1 for n in model["nodes"] if n["kind"] == "done"),
+        # A scoped-out item leaves the total too, as the morning summary's rings count it.
+        "total": sum(1 for n in model["nodes"] if n["kind"] != "removed"),
+        "inner": wheel["inner"], "outer": wheel["outer"], "radius": wheel["radius"],
+        "nodes": [node(n) for n in model["nodes"]],
+        "outside": [{**o, **moved(wheel["outside"][o["id"]])} for o in model["outside"]],
+        "edges": [list(e) for e in model["edges"]],
+    }
+
+
 # The side-panel page: the skill tree, drawn from `/flow.json` (skill_tree.py).
 FLOW_PAGE = PAGE
 
 
 def make_server(effort: str, port: int, source: Path, *, self_handle: str,
                 base: str | None = None) -> http.server.ThreadingHTTPServer:
-    """The live task flow for an editor's side panel: `/` is the page, `/flow.json` a fresh scan.
+    """The live task flow for an editor's side panel: `/` is the page, `/flow.json` a fresh scan,
+    with `?open=` the wheels the page holds open beside it (`parse_open`).
 
     Loopback only and read-only — it re-scans the vault per request and writes nothing.
     """
@@ -293,10 +387,11 @@ def make_server(effort: str, port: int, source: Path, *, self_handle: str,
                 # `--panel`'s liveness check: names the effort, and is not a poll, so it
                 # never keeps a server with no tab open from idling out.
                 body, kind = json.dumps({"effort": effort}), "application/json"
-            elif self.path == "/flow.json":
+            elif urlsplit(self.path).path == "/flow.json":
                 self.server.last_poll = time.monotonic()
+                opened = parse_open(urlsplit(self.path).query)
                 body, kind = json.dumps(flow_json(effort, source, self_handle=self_handle,
-                                                  base=base),
+                                                  base=base, opened=opened),
                                         ensure_ascii=False), "application/json"
             else:
                 self.send_error(404)

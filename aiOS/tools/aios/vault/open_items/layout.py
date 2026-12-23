@@ -6,8 +6,8 @@ The pure half of the panel, beside `graph.py`: a function of the task-flow model
 committed mermaid (`graph.render`) does not read it.
 
 Wheel-first. `place(model)` lays one effort's radial wheel around its own origin;
-`arrange(wheels, bridges)` places whole wheels. One wheel is all the panel draws today;
-joining a neighbouring effort's wheel by a bridge is the next slice.
+`arrange(wheels, bridges)` places whole wheels: a neighbouring effort's opens beyond the
+outer ring, towards the outside node it was opened from, and one already open stays put.
 
 The wheel (option B2 of the 2026-12-23 grilling, fog_question.md):
 
@@ -55,6 +55,8 @@ ROW_STEP = 30.0
 OUTER_GAP = 70.0
 #: The angle left empty between two wedges, in radians.
 WEDGE_GAP = 0.04
+#: Between two wheels, so that rounding a centre never makes them touch.
+WHEEL_GAP = 40.0
 #: Barycentre passes that reorder siblings to cut edge crossings.
 PASSES = 4
 #: Where the first wedge starts: twelve o'clock.
@@ -382,29 +384,85 @@ def _outer_ring(model: dict, nodes: dict, r: float) -> dict:
             for o, a in zip(order, placed)}
 
 
-def arrange(wheels: list[dict], bridges: list[tuple[str, str]] = ()) -> dict:
-    """Place whole wheels side by side and resolve each bridge to its two ends.
+def centre(name: str) -> str:
+    """The id a bridge to the whole effort [name] ends at: its wheel's centre."""
+    return f"{MAP_ID}:{name}"
 
-    [wheels] are `place` results, each with a `name`; [bridges] are (node id, node id)
-    pairs across wheels. One wheel stays where `place` put it. Several are set in a row,
-    left to right, each clear of its neighbour — a placeholder until the connected view,
-    which places wheels by their bridges.
+
+def arrange(wheels: list[dict], bridges: list[tuple[str, str]] = ()) -> dict:
+    """Place whole wheels in one frame and resolve each bridge to its two ends.
+
+    [wheels] are `place` results, each with a `name`. The first is the starting wheel, at
+    the origin. Any other says where it goes: `at`, the (x, y) its centre already has,
+    which is kept as it is, or `towards`, the (wheel name, outside node id) it was opened
+    from. A wheel with neither, or whose source is gone, opens to the right of the first.
+    [bridges] are (node id, node id) pairs across wheels; `centre(name)` ends one at a
+    wheel's centre.
 
     Returns `{'wheels': [{'name', 'cx', 'cy', 'radius'}], 'nodes': {id: {'x', 'y'}},
-    'bridges': [(id, id, x1, y1, x2, y2)]}`, every position in one shared frame.
+    'bridges': [(id, id, x1, y1, x2, y2)]}`, every position in that one frame.
     """
-    out_wheels, nodes, x = [], {}, 0.0
+    spots: dict[int, tuple[float, float]] = {
+        k: (0.0, 0.0) if k == 0 else w["at"] for k, w in enumerate(wheels)
+        if k == 0 or "at" in w}
+    named = {w.get("name"): k for k, w in reversed(list(enumerate(wheels)))}
     for k, w in enumerate(wheels):
-        cx = 0.0 if k == 0 else x + w["radius"]
-        out_wheels.append({"name": w.get("name", ""), "cx": cx, "cy": 0.0,
-                           "radius": w["radius"]})
-        for i, p in {**w["nodes"], **w["outside"]}.items():
-            nodes.setdefault(i, {"x": round(p["x"] + cx, 1), "y": p["y"]})
-        x = cx + w["radius"]
-    joined = [(a, b, nodes[a]["x"], nodes[a]["y"], nodes[b]["x"], nodes[b]["y"])
-              for a, b in bridges if a in nodes and b in nodes]
-    return {"wheels": out_wheels, "nodes": nodes, "bridges": joined}
+        if k in spots:
+            continue
+        name, node = w.get("towards", ("", ""))
+        source = named.get(name)
+        if source not in spots:
+            source, node = 0, ""
+        toward = wheels[source]["outside"].get(node, {"angle": 0.0})["angle"]
+        spots[k] = _land([(*spots[o], wheels[o]["radius"]) for o in spots],
+                         (*spots[source], wheels[source]["radius"]), toward, w["radius"])
+
+    nodes: dict[str, dict] = {}
+    # Items first: one that is also an outside node elsewhere is where its own wheel has it.
+    for part in ("nodes", "outside"):
+        for k, w in enumerate(wheels):
+            cx, cy = spots[k]
+            for i, p in w[part].items():
+                nodes.setdefault(i, {"x": round(p["x"] + cx, 1), "y": round(p["y"] + cy, 1)})
+    for k, w in enumerate(wheels):
+        nodes[centre(w.get("name", ""))] = dict(zip("xy", spots[k]))
+    return {"wheels": [{"name": w.get("name", ""), "cx": spots[k][0], "cy": spots[k][1],
+                        "radius": w["radius"]} for k, w in enumerate(wheels)],
+            "nodes": nodes,
+            "bridges": [(a, b, nodes[a]["x"], nodes[a]["y"], nodes[b]["x"], nodes[b]["y"])
+                        for a, b in bridges if a in nodes and b in nodes]}
 
 
-__all__ = ["LABEL_CHARS", "arrange", "chains", "crossings", "depths", "label", "place",
+def _land(taken, source, toward: float, r: float) -> tuple[float, float]:
+    """The centre of a new wheel of radius [r], just beyond [source] at the angle nearest
+    [toward] where it touches none of [taken]; wheels are (x, y, radius).
+
+    Each other wheel blocks one arc of the circle the new centre can lie on, so the nearest
+    free angle is [toward] itself or an end of an arc. Ringed in at that distance, it tries
+    a wheel's gap further out."""
+    sx, sy, sr = source
+    reach = sr + r + WHEEL_GAP
+    while True:
+        arcs = []
+        for x, y, other in taken:
+            away, need = math.hypot(x - sx, y - sy), other + r + WHEEL_GAP
+            if away == 0 or reach >= away + need or reach <= away - need:
+                continue                       # the source itself, or out of reach all round
+            cos = (reach ** 2 + away ** 2 - need ** 2) / (2 * reach * away)
+            arcs.append((math.atan2(y - sy, x - sx), math.acos(max(-1.0, cos))))
+        ends = [mid + side * (half + 1e-6) for mid, half in arcs for side in (1, -1)]
+        free = [a for a in [toward, *ends]
+                if all(_apart(a, mid) >= half for mid, half in arcs)]
+        if free:
+            a = min(free, key=lambda a: _apart(a, toward))
+            return round(sx + reach * math.cos(a), 1), round(sy + reach * math.sin(a), 1)
+        reach += WHEEL_GAP
+
+
+def _apart(a: float, b: float) -> float:
+    """The angle between two directions, 0 to pi."""
+    return abs((a - b + math.pi) % (2 * math.pi) - math.pi)
+
+
+__all__ = ["LABEL_CHARS", "arrange", "centre", "chains", "crossings", "depths", "label", "place",
            "starters"]

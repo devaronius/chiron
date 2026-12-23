@@ -12,6 +12,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 ### Added
 
 - **`agents.testbench.exactOptions` lets a build tool's own long option through when the hook would read it as an abbreviation of a refused one**, so `firebase --project demo-x` runs (#174).
+- **Double-clicking an outside node in the live task-flow panel opens its effort's wheel beside
+  this one**, any number of efforts deep, with every link between two open wheels drawn item to
+  item, and a double-click on an opened wheel's centre closes it.
 
 ### Changed
 
