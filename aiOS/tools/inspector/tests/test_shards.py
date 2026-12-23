@@ -242,7 +242,29 @@ class GivenShardReports(unittest.TestCase):
 
     def test_WHEN_the_commit_is_the_plans_head_abbreviated_THEN_it_merges(self):
         self.plan['head'] = 'abc1234ffff'
-        self.assertEqual(self.merged(*self.full())['commit'], 'abc1234')
+        self.assertEqual(self.merged(*self.full())['commit'], 'abc1234ffff')
+
+    def test_WHEN_shards_write_the_head_short_and_in_full_THEN_it_merges(self):
+        self.plan['head'] = 'abc1234ffff'
+        out = self.merged(shard_report('s1', self.s1), shard_report('s2', self.s2,
+                          commit='abc1234ffff'), shard_report('seam', [], commit='abc12'))
+        self.assertFalse(out['capped'])
+
+    def test_WHEN_the_basis_lines_differ_THEN_each_is_kept_once(self):
+        out = self.merged(shard_report('s1', self.s1, basis='#1 AC1'),
+                          shard_report('s2', self.s2, basis='Verified against: #1 AC1'),
+                          shard_report('seam', [], basis='#1 AC1'))
+        self.assertEqual(out['basis'], '#1 AC1 | Verified against: #1 AC1')
+
+    def test_WHEN_one_report_writes_the_ticket_as_a_number_THEN_it_merges(self):
+        out = self.merged(shard_report('s1', self.s1, ticket=44), shard_report('s2', self.s2,
+                          ticket='44'), shard_report('seam', []))
+        self.assertEqual(out['ticket'], '44')
+
+    def test_WHEN_reports_name_different_tickets_THEN_refused(self):
+        with self.assertRaises(core.InspectorError):
+            self.merged(shard_report('s1', self.s1, ticket=44),
+                        shard_report('s2', self.s2, ticket=45), shard_report('seam', []))
 
     def test_WHEN_a_finding_has_an_unknown_severity_THEN_refused_by_name(self):
         with self.assertRaises(core.InspectorError) as caught:

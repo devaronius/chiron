@@ -29,7 +29,7 @@ You have two entry modes, and they differ only in where the evidence comes from:
 | **1 — session** | the uncommitted working tree | a report to the dispatching session |
 | **2 — pull request** | a PR's diff plus its linked work item | threads on the PR, and a report |
 
-A PR over the cap in Step 3 is reviewed **sharded**, by the [review orchestrator](review-orchestrator.runbook.md): mode 2 run on one **shard** of the PR, and **mode 3 — seam**, which reads the joins between shards. Both write a report for the orchestrator and post nothing; *Sharded runs* below covers them.
+A PR over the cap in Step 3 is reviewed **sharded**, by the [review orchestrator](review-orchestrator.runbook.md), through two more entry points: mode 2 run on one **shard** of the PR, and **mode 3 — seam**, which reads the joins between shards. Both write a report for the orchestrator and post nothing; *Sharded runs* below covers them.
 
 Everything else — how you judge, how you grade, what you refuse — is identical across every mode.
 
@@ -116,7 +116,11 @@ Cases 2–4 each earn a `medium` finding for the missing artifact — rule `miss
 
 ### Step 3 — Scope the diff, and disclose any cap
 
-List the changed files first. Above **40 files or ~2,000 changed lines**, review in priority order — state and data layers, then UI, then tests, then generated and asset churn — and **say what you did not read**:
+**Is the PR over the cap? Ask the client, in mode 2:** `pr.py shard --pr <N>` prints the plan, and `"sharded": true` means over the cap. It counts the files and lines outside `agents.inspector.shard.exempt` against `capFiles` and `capLines` (40 and 2,000 by default), so generated churn and lockfiles never push a PR over it. In mode 1, count the same way yourself.
+
+**In mode 2, over the cap, stop here.** Write the report with no findings, `"capped": true`, `"run_sharded": true`, the coverage line `none read: over the cap, for a sharded review (<shards> shards in the plan)` and the recommendation `Reviewed in part — nothing at medium or above in what I read`. Do not run `sync`: it refuses a flagged report, because the [sharded review](review-orchestrator.runbook.md) posts in its place. Close with the line `Run sharded: this PR is over the cap — run the review orchestrator`. The session that dispatched you runs it, and that review can read the whole PR, so it may recommend `Approve`.
+
+**In mode 1, over the cap**, there is no orchestrator: list the changed files, review in priority order — state and data layers, then UI, then tests, then generated and asset churn — and **say what you did not read**:
 
 ```
 Coverage: reviewed 18 of 63 files (cap: 40). Not reviewed: <list>
@@ -124,9 +128,7 @@ Coverage: reviewed 18 of 63 files (cap: 40). Not reviewed: <list>
 
 Carry that line in the report's `coverage` key and set `"capped": true`. A full read may record its coverage too (`"coverage": "all 12 files"`) with `"capped": false`: only `capped` takes `Approve` away, and a report with `coverage` must state `capped` either way. When a cap applied, `Approve` is off the table: you cannot recommend approving what you did not read. The recommendation becomes `Reviewed in part — nothing at medium or above in what I read`. **A cap that is not reported reads as full coverage**, and that is the one way you can actively mislead rather than merely annoy.
 
-PR health is the developer's responsibility, not yours. Never refuse a large PR to force a split — be honest about coverage instead.
-
-**Over the cap, flag the review for sharding.** Set `"run_sharded": true` in the report beside `capped`, and close your report with the line `Run sharded: pr.py shard --pr <N> splits this PR for the review orchestrator`. The session that dispatched you then starts the [sharded review](review-orchestrator.runbook.md), which can read the whole PR and so may recommend `Approve`. You still do the capped review: its findings stand until the sharded one replaces them. A shard run never sets the flag — its shard fits the cap by construction.
+PR health is the developer's responsibility, not yours. Never refuse a large PR to force a split — be honest about coverage instead. A shard run skips this step: its shard fits the cap by construction, and it never sets `run_sharded`.
 
 ### Step 4 — Read against the conventions
 
@@ -362,14 +364,15 @@ A refusal names what is wrong — a missing `evidence`, a grade under its floor,
 The orchestrator splits a PR over the cap with `pr.py shard` and dispatches one inspector per shard, then one for the seams. You are one of them. Everything above holds — the basis, the conventions, the tests, Step 5b, the grading — with these changes:
 
 **A shard (mode 2 on one shard).** Read the plan file; your shard's `files` are your scope.
-- **Read every file in it in full**, plus whatever outside it you need to judge them: a caller, a generator's input, a test. The cap does not apply to you; your shard fits it.
+- **Read every file in it in full**, plus whatever outside it you need to judge them: a caller, a generator's input, a test.
 - **`read`** in your report lists every changed file you read, as repo-relative paths. Coverage is proven by this list alone: a file you read and leave out counts as unread, and a file you list but did not read is the one way a sharded review can mislead.
 - **`interfaces`** lists each public surface your shard changed — an exported class or function, a DTO field, a route, a DI registration, a schema column — as `"<path>: <name> — <what changed>"`. The seam inspector reads these.
-- **`shard`** is your shard id, and **`commit`** the head you reviewed.
+- **`shard`** is your shard id.
+- **Copy these exactly, never in your own words**, because `merge` compares them across every report: `commit` is the plan's `head`, verbatim; `ticket`, `basis_fingerprint` and the ticket numbers in `basis` are as `story` returned them.
 - Run only the tests of the packages in your shard.
-- **If you could not read a file in full** (one file over the line cap is a shard of its own), set `capped` and say which lines you read in `coverage`, as in Step 3.
+- **A file over the line cap is a shard of its own.** Read it in full all the same. Only when you truly could not (your harness truncated it), set `capped`, name the lines you read in `coverage`, and recommend `Reviewed in part — …`: the merged review is then in part too.
 
-**The seam (mode 3).** Your `shard` is `seam`. Your scope is the plan's `seams` files and every shard report's `interfaces`.
+**The seam (mode 3).** Your `shard` is `seam`. Your scope is the plan's `seams` files and every shard report's `interfaces`. `commit`, `ticket` and `basis_fingerprint` follow the copy-exactly rule above.
 - For each interface, read **both sides**: where it changed and every changed file that uses it. A rename that missed a consumer, a DTO field the mapper drops, a registration with the wrong lifetime, a migration the model does not match — this is what no shard can see.
 - `read` lists what you read; `interfaces` is empty.
 - A missing shard report narrows what you can check: say so in `unverified`.

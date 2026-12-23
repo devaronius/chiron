@@ -272,6 +272,10 @@ def cmd_sync(client, config, args) -> str:
             f'PR {args.pr} is release integration ({gate}). Its QA is the release '
             'pipeline, not a per-finding review. Pass --force only if you mean it.')
     report = grading.load_report(args.report, args.pr)
+    if report.get('run_sharded'):
+        raise core.InspectorError(
+            'this review is flagged `run_sharded`: the PR is over the cap, and the sharded '
+            'review posts in its place. Run the review orchestrator rather than posting this.')
     if 'shard' in report:
         raise core.InspectorError(
             f'this is the report of shard {report["shard"]!r}, not a review. The orchestrator '

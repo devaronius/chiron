@@ -59,6 +59,8 @@ Write your report to <scratchpad>/findings-<N>-<id>.json. Do not run `sync`.
 
 Nothing else: no summary of the PR, no view of yours on it. The inspector derives the rest through the client, as in mode 2.
 
+**Grade each report as it comes back:** `python3 aiOS/tools/inspector/grading.py <scratchpad>/findings-<N>-<id>.json --pr <N>`.
+
 **Retry once.** A shard whose inspector crashed, stalled, wrote no file, or wrote one `grading.py` refuses is dispatched again, once, with the same brief and a fresh context. A second failure leaves that shard **missing**: say so, and go on — `merge` will cap the review and name its package.
 
 **Done when** every shard has a report that `grading.py` passes, or has failed twice.
@@ -86,7 +88,7 @@ python3 aiOS/tools/inspector/grading.py <scratchpad>/findings-<N>.json --pr <N>
 python3 aiOS/tools/inspector/pr.py sync --pr <N> --report <scratchpad>/findings-<N>.json
 ```
 
-Pass every report that exists. **A refusal from any of the three is the review's outcome, not an obstacle**: report it verbatim and stop. Never edit the merged file to get past one.
+Pass every report that exists. **When `merge` refuses one report by name** (a shard that reviewed another head, a ticket that differs), dispatch that shard again, once, as in Step 2, and merge again. Any other refusal, and a second one, **is the review's outcome, not an obstacle**: report it verbatim and stop. Never edit a report or the merged file to get past one.
 
 **Done when** `sync` has posted, or a refusal is in your report.
 
