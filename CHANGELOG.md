@@ -13,6 +13,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 - **`wiki-find` matches an alias that is a code identifier only as a whole name**, so a
   common word like `refresh` no longer lists every note whose code names contain it.
+- **The `api-note` runbook ends with a five-part report**: what was implemented, what was
+  left undone, the commands run with their exit codes, issues discovered, and whether each
+  step was followed.
 
 ## [4.13.0] — 2026-12-21
 
