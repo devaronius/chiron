@@ -91,10 +91,10 @@ def check_report(report: dict, expected_pr: int | None = None) -> dict:
     rules = load_rules()
     for finding in report['findings']:
         check_finding(finding, rules)
+    check_own_threads('findings', report['findings'])
     for field in ('handoff', 'test_plan'):
         if not isinstance(report.get(field) or '', str):
             raise InspectorError(f'`{field}` must be one Markdown text, not {report[field]!r}')
-    seen = set()
     for follow_up in report.get('follow_ups', []):
         for field in ('slug', 'summary'):
             if field not in follow_up:
@@ -104,15 +104,28 @@ def check_report(report: dict, expected_pr: int | None = None) -> dict:
                 f'follow-up without a `target`: {follow_up["slug"]}. Name the ticket it '
                 'belongs to, or "new task: <proposed title>". The inspector proposes; it '
                 'never creates the task.')
-        key = core.follow_up_key('', follow_up.get('path') or '', follow_up['slug'])
-        if key in seen:
-            raise InspectorError(
-                f'two follow-ups share the slug {follow_up["slug"]!r} on the same path. Each '
-                'may become its own thread, matched by path and slug: give one another slug.')
-        seen.add(key)
+    check_own_threads('follow-ups', report.get('follow_ups', []))
     check_sharded(report)
     check_verdict(report)
     return report
+
+
+def check_own_threads(kind: str, items: list[dict]) -> None:
+    """Refuse two items `sync` would match to one thread, which it finds by path and slug:
+    the second would overwrite the first, or be answered as superseded while still true."""
+    seen = {}
+    for item in items:
+        slug = item['slug']
+        if not isinstance(slug, str):
+            raise InspectorError(f'`slug` must be text, not {slug!r}')
+        key = core.finding_key('', item.get('path') or '', slug)
+        # Notes only fold into the summary, so two of them may share one.
+        note = item.get('severity') == 'note'
+        if key in seen and not (note and seen[key]):
+            raise InspectorError(
+                f'two {kind} share the slug {slug!r} on the same path. Each may become its '
+                'own thread, matched by path and slug: give one another slug.')
+        seen[key] = note and seen.get(key, True)
 
 
 def check_sharded(report: dict) -> None:

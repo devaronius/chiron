@@ -178,6 +178,12 @@ class GivenShardReports(unittest.TestCase):
         self.assertEqual(out['test_plan'], '**s1**\n\n- AC1')
         self.assertNotIn('handoff', self.merged(*self.full()))
 
+    def test_WHEN_two_shards_spell_one_slug_differently_THEN_it_is_one_finding(self):
+        out = self.merged(shard_report('s1', self.s1, [NAMING]),
+                          shard_report('s2', self.s2, [{**NAMING, 'slug': 'Bad-name'}]),
+                          shard_report('seam', []))
+        self.assertEqual([f['shards'] for f in out['findings']], [['s1', 's2']])
+
     def test_WHEN_shards_share_a_follow_up_THEN_one_per_path_and_slug_is_kept(self):
         def fu(path, slug='rate limit'):
             return {'slug': slug, 'target': '#9', 'summary': 's', 'path': path}

@@ -293,7 +293,7 @@ class Ado:
 
     def anchors(self, pr: int):
         """Azure DevOps anchors a thread to any line of a file the PR changes."""
-        changed = set(self.diff(pr, name_only=True).split())
+        changed = set(self.diff(pr, name_only=True).splitlines())
         return lambda path, line: path in changed
 
     def template(self) -> str | None:

@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 
 SIGNATURE = '— `inspector` (QA agent), run by {login}'
 FOLLOW_UP = 'qa:followup:'
-KEY_RE = re.compile(r'<!--\s*(qa:[^\s>]+)\s*-->')
+KEY_RE = re.compile(r'<!--\s*(qa:.+?)\s*-->')
 SLUG_RE = re.compile(r'[^a-z0-9]+')
 
 SEVERITIES = ('critical', 'high', 'medium', 'low', 'note')

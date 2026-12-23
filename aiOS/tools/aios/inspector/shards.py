@@ -254,7 +254,7 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
             f = dict(f)
             if f.get('path'):
                 f['path'] = normalise(f['path'], changed, root)
-            key = (f.get('path'), f['slug'])
+            key = core.finding_key('', f.get('path') or '', str(f['slug']))
             kept = findings.get(key)
             if kept is None:
                 findings[key] = dict(f, shards=[sid])

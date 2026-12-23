@@ -432,6 +432,8 @@ class GivenAPlanToApply(unittest.TestCase):
                 self.assertIn(f'<!-- qa:followup:5:{place.get("path", "-")}:rate-limit -->',
                               content(writes[0]))
                 self.assertEqual('threadContext' in writes[0][2], anchored)
+                self.assertEqual('At `lib/z.dart:3`.' in content(writes[0]),
+                                 place.get('path') == 'lib/z.dart')
                 self.assertEqual(writes[0][2]['status'], 'active')
                 self.assertIn('**1 follow-up(s) not yet acknowledged**', content(writes[1]))
                 self.assertNotIn('### Follow-ups', content(writes[1]))
@@ -456,6 +458,28 @@ class GivenAPlanToApply(unittest.TestCase):
                                [follow_up_thread()])
         self.assertEqual(writes[0][0], 'PATCH')
         self.assertIn('Follow-up → #12', writes[0][2]['content'])
+
+    def test_WHEN_the_file_later_enters_the_diff_THEN_threads_on_the_PR_are_left_as_they_are(self):
+        f, fu = finding(), {**FOLLOW_UP, 'path': 'lib/a.dart', 'line': 3}
+        key, fu_key = 'qa:5:lib/a.dart:bad-name', 'qa:followup:5:lib/a.dart:rate-limit'
+        _, writes = self.apply({**report(f), 'follow_ups': [fu]}, [
+            thread(9, core.render_finding(f, key, ME, anchored=False), path=None),
+            thread(10, core.render_follow_up(fu, fu_key, ME, anchored=False), path=None)])
+        self.assertEqual([content(w)[:5] for w in writes], ['## QA'])
+
+    def test_WHEN_a_path_has_a_space_THEN_a_rerun_finds_its_thread(self):
+        for path in ('docs/my note.md', 'lib/a > b.md', 'PR body'):
+            with self.subTest(path=path):
+                f, fu = finding(path=path), {**FOLLOW_UP, 'path': path}
+                rep = {**report(f), 'follow_ups': [fu]}
+                _, first = self.apply(rep)
+                old = [thread(i, content(w), path=None) for i, w in enumerate(first)]
+                self.assertEqual(self.apply(rep, old)[1], [])
+
+    def test_WHEN_a_changed_file_has_a_space_in_its_name_THEN_it_anchors(self):
+        can = ado(git=FakeGit(names='docs/my note.md\nlib/a.dart\n')).anchors(7)
+        self.assertTrue(can('docs/my note.md', 1))
+        self.assertFalse(can('note.md', 1))
 
     def test_WHEN_a_finding_and_a_follow_up_share_path_and_slug_THEN_they_stay_apart(self):
         f = finding(slug='rate limit', path=None, line=None)
@@ -511,6 +535,15 @@ class GivenTheCli(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn('posted qa:5:lib/a.dart:bad-name', out)
         self.assertEqual(len(fake.writes()), 2)
+
+    def test_WHEN_the_report_has_no_line_to_anchor_to_THEN_sync_posts_threads_on_the_PR(self):
+        fake = FakeAdo()
+        rep = {**report(finding(path=None, line=None)), 'follow_ups': [FOLLOW_UP]}
+        code, out, err = run_cli(['sync', '--pr', '7', '--report', self.write(rep)], ado(fake))
+        self.assertEqual(code, 0, err)
+        self.assertIn('posted qa:5:-:bad-name', out)
+        self.assertIn('posted qa:followup:5:-:rate-limit', out)
+        self.assertEqual(len(fake.writes()), 3)
 
     def test_WHEN_no_work_item_is_linked_THEN_body_says_so_in_ado_terms(self):
         with tempfile.TemporaryDirectory() as root:

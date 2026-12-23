@@ -355,7 +355,7 @@ Each finding gets one level and one rule. The ladder, and what each level must c
 }
 ```
 
-`pr` is omitted in mode 1. `failure`, `why`, `impact` and `fix` are rendered as four labelled blocks. Write each as its own prose and let the renderer lay them out: do not pre-format a field into headings, and do not fuse observation, cause and remedy into one paragraph. `why` and `impact` are optional; `fix` is not, on anything you post. **A finding from `critical` to `low` with no `fix` is refused** — an ask that does not say what to do sends the author back to you.
+`pr` is omitted in mode 1. Give each finding its own `slug`, and each follow-up too: `sync` finds a thread by path and slug, so two gaps in the PR body need two slugs. `failure`, `why`, `impact` and `fix` are rendered as four labelled blocks. Write each as its own prose and let the renderer lay them out: do not pre-format a field into headings, and do not fuse observation, cause and remedy into one paragraph. `why` and `impact` are optional; `fix` is not, on anything you post. **A finding from `critical` to `low` with no `fix` is refused** — an ask that does not say what to do sends the author back to you.
 
 **Check the file before you deliver it, in both modes:**
 
