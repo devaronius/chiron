@@ -16,6 +16,7 @@ import io
 import json
 import os
 import pathlib
+import runpy
 import shutil
 import subprocess
 import sys
@@ -1229,6 +1230,22 @@ class TestTheConfigIsRead(InstalledHook):
         self.assertEqual(done.returncode, 2, done.stderr)
         self.assertIn('setup scripts exactly as listed', done.stderr)
         self.assertNotIn('Traceback', done.stderr)
+
+    def test_exact_options_are_read_from_the_config_and_filtered(self):
+        # Only long options that are not themselves refused: a short option, an option
+        # that points elsewhere, an empty string and a non-string are dropped.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / '.claude' / 'hooks').mkdir(parents=True)
+            (root / 'aiOS').mkdir()
+            hook = root / '.claude' / 'hooks' / 'testbench-scope.py'
+            shutil.copy(HOOKS_DIR / 'testbench-scope.py', hook)
+            (root / 'aiOS' / 'aios.config.toml').write_text(
+                '[agents.testbench]\ntracker = "github"\n'
+                'exactOptions = ["--project", "-C", "--prefix", "--project-dir", "", 1]\n',
+                encoding='utf-8')
+            scope = runpy.run_path(str(hook), run_name='exact_options_probe')
+        self.assertEqual(scope['EXACT_OPTIONS'], ('--project',))
 
     def test_each_key_grants_what_it_names_and_nothing_more(self):
         with tempfile.TemporaryDirectory() as tmp:

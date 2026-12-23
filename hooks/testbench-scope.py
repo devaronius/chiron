@@ -1020,9 +1020,11 @@ BUILD_ELSEWHERE = ('-C', '--directory', '--prefix', '--cwd', '--manifest-path',
                    '--project-dir', '--chdir')
 #: Long options the project's tools take as spelled, never as an abbreviation of one of
 #: BUILD_ELSEWHERE: `firebase --project demo-x` names a project, not `--project-dir`
-#: (chiron#174). `agents.testbench.exactOptions`, empty by default. An option listed there
-#: is still refused when it IS one of BUILD_ELSEWHERE, and its value still gets the path
-#: rule. List one only for a tool that takes no abbreviations, as firebase's CLI does not.
+#: (chiron#174). `agents.testbench.exactOptions`, empty by default. The list holds for every
+#: head in buildCommands, so list an option only when no build tool reads it as an
+#: abbreviation, such as firebase's CLI. A listed option that IS one of BUILD_ELSEWHERE stays
+#: refused (refuse_build checks BUILD_ELSEWHERE first; the filter below drops it as well),
+#: and the value of a listed one still gets the path rule.
 EXACT_OPTIONS = tuple(o for o in _names(_AGENTS.get('exactOptions'))
                       if o.startswith('--') and o not in BUILD_ELSEWHERE)
 # One listing per worktree per command, cleared at the start of each: a line can run the

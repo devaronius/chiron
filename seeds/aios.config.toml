@@ -104,8 +104,9 @@ appIds = []
 scratchFiles = []
 # Long options the project's tools take exactly as spelled, which the hook would otherwise
 # read as an abbreviation of an option that points a tool at another folder
-# (`--project` of `--project-dir`): ["--project"] for firebase's CLI. Only for a tool that
-# takes no abbreviations; the value still gets the path rule.
+# (`--project` of `--project-dir`): ["--project"] for firebase's CLI. It holds for every
+# tool in buildCommands, so only when none of them reads the option as an abbreviation;
+# the value still gets the path rule.
 exactOptions = []
 
 [agents.researcher]
