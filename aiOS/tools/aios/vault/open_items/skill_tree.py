@@ -1,9 +1,14 @@
 """The side panel's page: an effort's task flow drawn as a skill tree.
 
 Plain SVG and vanilla JS, nothing fetched but `/flow.json` from the server that served
-it, so it draws offline. The server puts each node's place on the wheel (`layout.place`)
-in the JSON; this page only draws it, and redraws only when the flow changed, keeping
-the reader's pan, zoom and pinned drawer across the 3 s polls.
+it, so it draws offline. The server puts each node's place (`layout.place`, and
+`layout.arrange` once several wheels are open) in the JSON; this page only draws it, and
+redraws only when the flow changed, keeping the reader's pan, zoom and pinned drawer
+across the 3 s polls.
+
+A double-click on an outside node opens its effort's wheel beside this one, and one on
+that wheel's centre closes it. Which wheels are open, and where, is held here and sent
+with every poll, so the server keeps no state and a reload starts over.
 
 Read-only like the server: the drawer's one action copies a `--claim` command for the
 reader to run in their own session.
@@ -44,11 +49,16 @@ PAGE = r"""<!doctype html>
   .e.lit { stroke: var(--gold); stroke-width: 2.4; filter: url(#glow); }
   .e.cut { stroke: var(--rust); stroke-width: 1.6; stroke-dasharray: 5 4; opacity: .75; }
   .e.out { stroke: #8a8a8a; stroke-dasharray: 4 3; }
+  .e.bridge { stroke: #8f7f66; stroke-width: 1.8; }
+  .e.bridge.lit { stroke: var(--gold); stroke-width: 2.4; }
+  .e.bridge.cut { stroke: var(--rust); stroke-width: 1.6; }
   .e.trunk { stroke: #6b5a3e; stroke-width: 1; stroke-dasharray: 2 4; opacity: .7; }
   .e.trunk.lit { stroke: #b8995a; }
   .e.hi { stroke: #fff3c4; stroke-width: 2.6; opacity: 1; }
   .e.trunk.hi { stroke: #fff3c4; stroke-width: 1.4; }
+  .e.bridge.hi { stroke: #fff3c4; stroke-width: 2.6; }
   .e.cut.hi { stroke: var(--rust); opacity: 1; }
+  .origin.shut { cursor: pointer; }
   .n { cursor: pointer; }
   .n text { text-anchor: middle; dominant-baseline: central; pointer-events: none; }
   .n .icon { font-size: 10px; fill: #fff; }
@@ -72,6 +82,9 @@ PAGE = r"""<!doctype html>
             overflow: auto; background: var(--card); border: 1px solid #5a4a36;
             border-radius: 6px; padding: 12px 14px; z-index: 2; }
   #drawer[hidden] { display: none; }
+  /* The drawer can open over the node just clicked: the second click of a double-click
+     has to reach the node, not the drawer. */
+  #drawer.through { pointer-events: none; }
   #drawer h2 { margin: 0 28px 4px 0; font-size: 14px; color: var(--gold); }
   #drawer .close { position: absolute; right: 8px; top: 8px; }
   #drawer .meta { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
@@ -102,7 +115,7 @@ PAGE = r"""<!doctype html>
   <h1>{{effort}}</h1><span id="stamp">loading…</span>
   <span id="tools">
     <button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button>
-    <button id="fit" title="Fit the wheel">fit</button>
+    <button id="fit" title="Fit every open wheel">fit</button>
     <button id="keyb" title="Show or hide the key">key</button>
   </span>
 </header>
@@ -132,6 +145,9 @@ const $ = id => document.getElementById(id);
 const svg = $("map");
 let flow = null, last = "", view = null, pinned = null, pinnedSig = "", hovered = null;
 let G = null;            // the graph of the current draw
+// The wheels opened beside the starting one, in order: {effort, x, y} once the server has
+// placed it, {effort, from, node} until then.
+let opened = [], fitNext = false;
 
 function el(tag, attrs, parent) {
   const e = document.createElementNS(NS, tag);
@@ -148,48 +164,77 @@ function h(tag, text, cls) {
 function style(type) { return flow.types[type] || flow.types["?"]; }
 function words(kind) { return (flow.states[kind] || { words: kind }).words; }
 
+// One outside node can hang on two wheels, so its key carries the wheel; an item's is its id.
+function keyOn(w, id) { return w.items.has(id) ? id : w.effort + "/" + id; }
+
 function graph(f) {
-  const mine = new Map(f.nodes.map(n => [n.id, n]));
-  const out = new Map(f.outside.map(n => [n.id, n]));
+  const wheels = [f, ...f.wheels], mine = new Map(), out = new Map(), whole = new Map();
   const par = new Map(), kid = new Map();
-  for (const id of [...mine.keys(), ...out.keys()]) { par.set(id, []); kid.set(id, []); }
-  for (const [a, b] of f.edges) {
-    if (a === f.map_id || !par.has(a) || !par.has(b)) continue;
-    par.get(b).push(a); kid.get(a).push(b);
+  for (const w of wheels) {
+    w.items = new Set(w.nodes.map(n => n.id));
+    whole.set(w.centre, { title: "all of " + w.effort, effort: w.effort });
+    for (const n of w.nodes) { n.wheel = w.effort; mine.set(n.id, n); }
+    for (const n of w.outside) { n.wheel = w.effort; out.set(keyOn(w, n.id), n); }
   }
-  return { mine, out, par, kid, get: id => mine.get(id) || out.get(id) };
+  for (const id of [...mine.keys(), ...out.keys(), ...whole.keys()]) { par.set(id, []); kid.set(id, []); }
+  const join = (a, b) => { if (par.has(a) && par.has(b)) { par.get(b).push(a); kid.get(a).push(b); } };
+  for (const w of wheels) for (const [a, b] of w.edges)
+    if (a !== f.map_id) join(keyOn(w, a), keyOn(w, b));
+  for (const l of f.bridges) join(l.a, l.b);
+  return { wheels, mine, out, whole, par, kid, get: id => mine.get(id) || out.get(id) || whole.get(id) };
 }
 
 function draw(f) {
   flow = f; G = graph(f);
   const rings = $("rings"), edges = $("edges"), nodes = $("nodes");
   rings.replaceChildren(); edges.replaceChildren(); nodes.replaceChildren();
-  $("empty").hidden = f.nodes.length > 0;
-  el("circle", { cx: 0, cy: 0, r: f.inner, class: "ring" }, rings);
-  if (f.outside.length) el("circle", { cx: 0, cy: 0, r: f.outer, class: "ring" }, rings);
+  $("empty").hidden = f.nodes.length > 0 || f.wheels.length > 0;
+  G.lines = []; G.els = new Map(); G.origins = new Map();
+  for (const l of f.bridges)
+    G.lines.push({ a: l.a, b: l.b,
+      el: el("line", { x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, class: `e bridge ${l.state}` }, edges) });
+  for (const w of G.wheels) wheel(w, w !== f, rings, edges, nodes);
+  key();
+  if (pinned && !G.get(pinned)) pinned = null;
+  if (!pinned) $("drawer").hidden = true;
+  else if (pinSig(pinned) === pinnedSig) mark(pinned);
+  else pin(pinned);
+  if (hovered && G.get(hovered)) {
+    const shown = $("card").style.display === "block";
+    trace(hovered);
+    if (shown) card(hovered);  // a poll that changed its state or claim shows at once
+  } else { hovered = null; $("card").style.display = "none"; }
+}
 
-  G.lines = [];
-  const at = id => id === f.map_id ? { x: 0, y: 0 } : G.get(id);
+function wheel(f, shuts, rings, edges, nodes) {
+  const { cx, cy } = f;
+  el("circle", { cx, cy, r: f.inner, class: "ring" }, rings);
+  if (f.outside.length) el("circle", { cx, cy, r: f.outer, class: "ring" }, rings);
+
+  const map = flow.map_id;
+  const at = id => id === map ? { x: cx, y: cy } : G.get(keyOn(f, id));
   const kindOf = id => (G.mine.get(id) || {}).kind;
   // The origin reaches each chain through its named starters; a loose item needs no trunk.
   for (const n of f.nodes) if (n.starter && n.label) {
     const lit = n.kind === "done";
     G.lines.push({ a: null, b: n.id,
-      el: el("line", { x1: 0, y1: 0, x2: n.x, y2: n.y, class: "e trunk" + (lit ? " lit" : "") }, edges) });
+      el: el("line", { x1: cx, y1: cy, x2: n.x, y2: n.y, class: "e trunk" + (lit ? " lit" : "") }, edges) });
   }
   for (const [a, b] of f.edges) {
     const p = at(a), q = at(b);
     if (!p || !q) continue;
     let cls = "e";
     if (kindOf(a) === "removed" || kindOf(b) === "removed") cls += " cut";
-    else if (G.mine.has(a) && G.mine.has(b)) { if (kindOf(a) === "done" && kindOf(b) === "done") cls += " lit"; }
+    else if (f.items.has(a) && f.items.has(b)) { if (kindOf(a) === "done" && kindOf(b) === "done") cls += " lit"; }
     else cls += " out";
-    G.lines.push({ a: a === f.map_id ? null : a, b,
+    G.lines.push({ a: a === map ? null : keyOn(f, a), b: keyOn(f, b),
       el: el("line", { x1: p.x, y1: p.y, x2: q.x, y2: q.y, class: cls }, edges) });
   }
 
   // The origin: the effort, and how much of it is done.
-  const o = el("g", { class: "origin" }, nodes);
+  const o = el("g", { class: "origin" + (shuts ? " shut" : ""), transform: `translate(${cx},${cy})` }, nodes);
+  if (shuts) o.addEventListener("dblclick", () => shut(f.effort));
+  G.origins.set(f.effort, o);
   el("circle", { r: 34, fill: "#1e1912", stroke: "#8a6f45", "stroke-width": 2 }, o);
   const fr = f.total ? f.done / f.total : 0, ar = 29;
   if (fr >= 1) el("circle", { r: ar, fill: "none", stroke: "var(--gold)", "stroke-width": 3 }, o);
@@ -201,22 +246,21 @@ function draw(f) {
   t1.textContent = name;
   const t2 = el("text", { y: 9, "text-anchor": "middle", "font-size": 11, fill: "#ddd" }, o);
   t2.textContent = `${f.done}/${f.total}`;
-  el("title", {}, o).textContent = `${f.effort}: ${f.done} of ${f.total} done`;
+  el("title", {}, o).textContent = `${f.effort}: ${f.done} of ${f.total} done` +
+                                   (shuts ? " · double-click to close" : "");
 
-  G.els = new Map();
   for (const n of f.nodes) G.els.set(n.id, item(n, nodes));
-  for (const n of f.outside) G.els.set(n.id, outside(n, nodes));
-  key();
-  if (pinned && !G.get(pinned)) pinned = null;
-  if (!pinned) $("drawer").hidden = true;
-  else if (pinSig(pinned) === pinnedSig) mark(pinned);
-  else pin(pinned);
-  if (hovered && G.get(hovered)) {
-    const shown = $("card").style.display === "block";
-    trace(hovered);
-    if (shown) card(hovered);  // a poll that changed its state or claim shows at once
-  } else hovered = null;
+  for (const n of f.outside) G.els.set(keyOn(f, n.id), outside(n, keyOn(f, n.id), nodes));
 }
+
+// Open the effort an outside node belongs to, or close one opened before. The next flow
+// says where the new wheel landed; every other one keeps the centre it was given.
+function expand(n) {
+  if (!n.effort || n.effort === flow.effort || opened.some(w => w.effort === n.effort)) return;
+  opened.push({ effort: n.effort, from: n.wheel, node: n.id });
+  fitNext = true; refresh();
+}
+function shut(effort) { opened = opened.filter(w => w.effort !== effort); refresh(); }
 
 function wire(g, id) {
   g.addEventListener("pointerenter", ev => { hovered = id; trace(id); card(id, ev); });
@@ -257,13 +301,21 @@ function item(n, parent) {
   return g;
 }
 
-function outside(n, parent) {
+function outside(n, id, parent) {
   const g = el("g", { class: "n outside", transform: `translate(${n.x},${n.y})` }, parent);
   el("circle", { r: 9, fill: "#17130f", stroke: "#b9a7d0", "stroke-width": 1.5,
                  "stroke-dasharray": "3 2", class: "body" }, g);
   const ic = el("text", { class: "icon" }, g);
   ic.textContent = ICON[n.type] || ICON["?"];
-  wire(g, n.id);
+  wire(g, id);
+  if (n.effort) {
+    let timer;
+    g.addEventListener("click", () => {
+      $("drawer").classList.add("through"); clearTimeout(timer);
+      timer = setTimeout(() => $("drawer").classList.remove("through"), 500);
+    });
+    g.addEventListener("dblclick", () => expand(n));
+  }
   return g;
 }
 
@@ -283,9 +335,11 @@ function trace(id) {
     l.el.classList.toggle("dim", !on);
     l.el.classList.toggle("hi", on);
   }
+  const touched = new Set([...all].map(k => G.get(k)).map(n => n.wheel || n.effort));
+  for (const [effort, o] of G.origins) o.classList.toggle("dim", !touched.has(effort));
 }
 function untrace() {
-  for (const g of G.els.values()) g.classList.remove("dim");
+  for (const g of [...G.els.values(), ...G.origins.values()]) g.classList.remove("dim");
   for (const l of G.lines) l.el.classList.remove("dim", "hi");
   $("card").style.display = "none";
 }
@@ -295,6 +349,7 @@ function card(id, ev) {
   const bits = [n.type === "?" ? "untyped" : n.type, words(n.kind)];
   if (G.mine.has(id)) bits.push(n.assignee || "unassigned");
   if (n.claimed_by) bits.push("claimed by " + n.claimed_by);
+  if (n.effort) bits.push("double-click opens " + n.effort);
   c.append(h("div", bits.join(" · "), "m"));
   c.style.display = "block"; if (ev) move(ev);
 }
@@ -322,6 +377,7 @@ function pin(id) {
   const meta = [n.type === "?" ? "untyped" : n.type, words(n.kind)];
   if (inside) meta.push(n.assignee || "unassigned");
   if (n.claimed_by) meta.push("claimed by " + n.claimed_by);
+  if (n.effort) meta.push("double-click the node to open " + n.effort);
   d.append(h("div", meta.join(" · "), "meta"));
   if (inside) {
     d.append(h("div", n.desc, "desc"));
@@ -343,6 +399,7 @@ function pin(id) {
     if (!ids.length) return;
     d.append(h("h3", title)); const ul = h("ul");
     for (const o of ids) {
+      if (G.whole.has(o)) { ul.append(h("li", G.get(o).title)); continue; }
       const li = h("li"), b = h("button", (G.get(o) || { title: o }).title, "chip");
       b.onclick = () => pin(o); li.append(b); ul.append(li);
     }
@@ -371,21 +428,28 @@ async function copy(text) {
 
 function key() {
   const k = $("key"); k.replaceChildren();
-  const present = new Set([...flow.nodes, ...flow.outside].map(n => n.type));
+  const present = new Set(G.wheels.flatMap(w => [...w.nodes, ...w.outside]).map(n => n.type));
   for (const t of Object.keys(ICON)) if (present.has(t)) {
     const s = h("span"), b = h("b", ICON[t]); b.style.color = style(t).stroke;
     s.append(b, " " + (t === "?" ? "untyped" : t)); k.append(s);
   }
   k.append(h("span", "◆ named diamond = starter · gold = done path · rust dashes = cut (scoped out)"),
-           h("span", "pulsing ring = frontier · half ring = claimed · 🔒 blocked · 👤 waits on a person · ✗ scoped out · dashed ring = outside"));
+           h("span", "pulsing ring = frontier · half ring = claimed · 🔒 blocked · 👤 waits on a person · ✗ scoped out · dashed ring = outside"),
+           h("span", "double-click a dashed ring = open its effort · double-click an opened centre = close it"));
 }
 
 // Pan and zoom, by moving the viewBox. Kept across redraws.
 function setView() { svg.setAttribute("viewBox", view.join(" ")); }
-function fit() { const R = (flow && flow.radius) || 200; view = [-R, -R, 2 * R, 2 * R]; setView(); }
+// The box around every open wheel.
+function extent() {
+  const ws = G ? G.wheels : [{ cx: 0, cy: 0, radius: 200 }];
+  const x = Math.min(...ws.map(w => w.cx - w.radius)), y = Math.min(...ws.map(w => w.cy - w.radius));
+  return [x, y, Math.max(...ws.map(w => w.cx + w.radius)) - x, Math.max(...ws.map(w => w.cy + w.radius)) - y];
+}
+function fit() { view = extent(); setView(); }
 function zoom(k, cx, cy) {
-  const R = (flow && flow.radius) || 200;
-  k = Math.min(Math.max(view[2] * k, R * 0.15), R * 6) / view[2];
+  const [, , w, hh] = extent(), R = flow ? flow.radius : 200;
+  k = Math.min(Math.max(view[2] * k, R * 0.15), Math.max(w, hh) * 3) / view[2];
   if (cx == null) { cx = view[0] + view[2] / 2; cy = view[1] + view[3] / 2; }
   view = [cx - (cx - view[0]) * k, cy - (cy - view[1]) * k, view[2] * k, view[3] * k]; setView();
 }
@@ -420,15 +484,21 @@ $("zout").onclick = () => view && zoom(1.25);
 $("fit").onclick = fit;
 $("keyb").onclick = () => { $("key").hidden = !$("key").hidden; };
 
+function query() { return opened.length ? "?open=" + encodeURIComponent(JSON.stringify(opened)) : ""; }
+
 async function refresh() {
+  const asked = query();
   try {
-    const f = await (await fetch("/flow.json", { cache: "no-store" })).json();
+    const f = await (await fetch("/flow.json" + asked, { cache: "no-store" })).json();
+    if (asked !== query()) return;  // a wheel opened, closed or landed since: a newer answer is due
+    opened = f.wheels.map(w => ({ effort: w.effort, x: w.cx, y: w.cy }));
     $("stamp").textContent = "updated " + new Date().toLocaleTimeString();
-    const k = JSON.stringify([f.nodes, f.outside, f.edges, f.done, f.total]);
+    const opening = fitNext; fitNext = false;
+    const k = JSON.stringify([f.nodes, f.outside, f.edges, f.done, f.total, f.wheels, f.bridges]);
     if (k === last) return;
     last = k;
     draw(f);
-    if (!view) fit();
+    if (!view || opening) fit();
   } catch (e) {
     $("stamp").textContent = "server unreachable: " + e;
   }

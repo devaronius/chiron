@@ -132,7 +132,7 @@ class Drawn(unittest.TestCase):
         items = vault()
         m = flow_model(items, 'lang', {})
         self.assertEqual(m['outside'], [{'id': 'conn', 'kind': 'outside', 'type': 'effort',
-                                         'title': 'active · 2 open'}])
+                                         'title': 'active · 2 open', 'effort': 'conn'}])
         self.assertIn(('conn', item_id(waiting(items).desc), 'blocks'), m['edges'])
         self.assertEqual(m['nodes'][0]['kind'], 'blocked')
 
@@ -149,7 +149,7 @@ class Drawn(unittest.TestCase):
         m = flow_model(items, 'conn', {})
         wid = item_id(waiting(items).desc)
         self.assertEqual(m['outside'], [{'id': wid, 'kind': 'outside', 'type': 'task',
-                                         'title': 'lang · Retry 🔒'}])
+                                         'title': 'lang · Retry 🔒', 'effort': 'lang'}])
         self.assertIn((graph.MAP_ID, wid, 'holds'), m['edges'])
 
     def test_the_holds_edge_leaves_the_box_from_the_map(self):

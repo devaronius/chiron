@@ -12,12 +12,21 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 ### Added
 
 - **`agents.testbench.exactOptions` lets a build tool's own long option through when the hook would read it as an abbreviation of a refused one**, so `firebase --project demo-x` runs (#174).
+- **Double-clicking an outside node in the live task-flow panel opens its effort's wheel beside
+  this one**, any number of efforts deep, with every link between two open wheels drawn item to
+  item, and a double-click on an opened wheel's centre closes it.
 
 ### Changed
 
 - **The live task-flow panel (`open-items.py --serve` / `--show`) draws the effort as a
   radial skill tree** in plain SVG with no CDN, laid out by a new `layout.py`, with hover
   tracing and a pinned drawer per item, while the committed `## Task flow` mermaid is unchanged.
+
+### Fixed
+
+- **An `after::` that names an item in another effort is drawn as an outside node with its
+  effort, title and state**, in the panel and in the committed `## Task flow`, where it was a
+  bare `N<id>` box; the next ledger run redraws the maps that hold such a link.
 
 ## [4.15.0] — 2026-12-23
 

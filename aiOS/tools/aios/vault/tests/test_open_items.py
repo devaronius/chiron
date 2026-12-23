@@ -1873,6 +1873,22 @@ class TestFlowModel(unittest.TestCase):
         odd = self.fog('wire the screen', after=['not a real id'])
         model = oi.flow_model([*self.items, odd], 'onboarding', {})
         self.assertNotIn('not a real id', str(model['edges']))
+        self.assertEqual(model['outside'], [])
+
+    def test_an_after_in_the_same_effort_adds_no_outside_node(self):
+        # 50433-AC2.
+        self.assertEqual(self.model['outside'], [])
+
+    def test_an_after_in_another_effort_is_a_labelled_outside_node(self):
+        # 50433-AC1: it drew an edge from a node nothing declared, a bare `N<id>` box.
+        runner = oi.item_id('pick a CI runner')
+        held = self.fog('wire the pipeline', after=[runner])
+        model = oi.flow_model([*self.items, held], 'onboarding', {})
+        self.assertEqual([(n['id'], n['title'], n['type']) for n in model['outside']],
+                         [(runner, 'ci_pipelines · pick a CI runner ▶', '?')])
+        self.assertIn((runner, oi.item_id(held.desc), 'blocks'), model['edges'])
+        self.assertIn(f'N{runner}["◇ {runner} · ?<br/>ci_pipelines · pick a CI<br/>runner ▶"]',
+                      oi_graph.render(model))
 
 
 class TestFlowDrawsTickets(unittest.TestCase):

@@ -301,6 +301,84 @@ class Arrange(unittest.TestCase):
         self.assertGreaterEqual(b['cx'] - a['cx'], a['radius'] + b['radius'])
         self.assertEqual(laid['bridges'][0][:2], ('p', 'q'))
 
+    def wheel(self, name, *targets, **where):
+        # One item, and an outside node per name in [targets].
+        out = [node(t, 'outside') for t in targets]
+        m = model([node(f'{name}-i')], [(graph.MAP_ID, t, 'holds') for t in targets], out)
+        return {**layout.place(m), 'name': name, **where}
+
+    def assertApart(self, laid):
+        for i, a in enumerate(laid['wheels']):
+            for b in laid['wheels'][i + 1:]:
+                self.assertGreater(math.dist((a['cx'], a['cy']), (b['cx'], b['cy'])),
+                                   a['radius'] + b['radius'], (a['name'], b['name']))
+
+    def test_a_new_wheel_opens_in_the_direction_of_the_clicked_node(self):
+        # 51597-AC2.
+        for target in ('w0', 'w1', 'w2', 'w3'):
+            one = self.wheel('one', target)
+            laid = layout.arrange([one, self.wheel('two', towards=('one', target))])
+            two = laid['wheels'][1]
+            self.assertAlmostEqual(
+                math.cos(math.atan2(two['cy'], two['cx']) - one['outside'][target]['angle']),
+                1, places=5)
+            self.assertGreater(math.hypot(two['cx'], two['cy']), one['outer'] + two['radius'])
+            self.assertApart(laid)
+
+    def test_it_opens_off_the_wheel_it_was_clicked_on(self):
+        two = self.wheel('two', 'x', at=(5000.0, 300.0))
+        three = self.wheel('three', towards=('two', 'x'))
+        at = layout.arrange([self.wheel('one'), two, three])['wheels'][2]
+        self.assertAlmostEqual(math.dist((at['cx'], at['cy']), (5000, 300)),
+                               two['radius'] + three['radius'] + layout.WHEEL_GAP, delta=0.2)
+
+    def test_a_taken_direction_slides_to_the_nearest_free_angle(self):
+        one = self.wheel('one', 'x')
+        aim = one['outside']['x']['angle']
+        first = layout.arrange([one, self.wheel('two', towards=('one', 'x'))])['wheels'][1]
+        laid = layout.arrange([one, self.wheel('two', at=(first['cx'], first['cy'])),
+                               self.wheel('three', towards=('one', 'x'))])
+        three = laid['wheels'][2]
+        self.assertApart(laid)
+        slid = abs(math.remainder(math.atan2(three['cy'], three['cx']) - aim, 2 * math.pi))
+        # Three equal wheels touching: the third sits just past the angle they make.
+        self.assertGreater(slid, 0)
+        self.assertLess(slid, math.radians(62))
+
+    def test_wheels_opened_without_end_never_overlap_and_never_move(self):
+        # 51597-AC2, AC3, AC5: twenty wheels, every one towards the same node, then a
+        # chain hanging off the last. Ringed in, a wheel lands further out.
+        wheels = [self.wheel('w0', 'x')]
+        for k in range(1, 26):
+            source = 'w0' if k < 20 else f'w{k - 1}'
+            before = layout.arrange(wheels)['wheels'] if len(wheels) > 1 else []
+            laid = layout.arrange([*wheels, self.wheel(f'w{k}', 'x', towards=(source, 'x'))])
+            self.assertEqual(laid['wheels'][:-1][:len(before)], before)
+            self.assertApart(laid)
+            new = laid['wheels'][-1]
+            wheels.append(self.wheel(f'w{k}', 'x', at=(new['cx'], new['cy'])))
+
+    def test_closing_a_wheel_leaves_the_others_where_they_are(self):
+        # 51597-AC3, AC6: a wheel opened from the closed one keeps its centre.
+        spots = {'two': (900.0, 0.0), 'three': (1800.0, 50.0)}
+        laid = layout.arrange([self.wheel('one'), self.wheel('three', at=spots['three'])])
+        self.assertEqual((laid['wheels'][1]['cx'], laid['wheels'][1]['cy']), spots['three'])
+
+    def test_a_wheel_whose_source_is_gone_still_opens_clear_of_the_rest(self):
+        self.assertApart(layout.arrange([self.wheel('one'), self.wheel('two', at=(400.0, 0.0)),
+                                         self.wheel('three', towards=('closed', 'x'))]))
+
+    def test_a_bridge_to_a_whole_effort_ends_at_its_centre(self):
+        laid = layout.arrange([self.wheel('one'), self.wheel('two', at=(700.0, 20.0))],
+                              [(layout.centre('two'), 'one-i')])
+        self.assertEqual(laid['bridges'][0][2:4], (700.0, 20.0))
+
+    def test_a_bridge_ends_at_the_item_not_at_its_copy_on_an_outer_ring(self):
+        one = self.wheel('one', 'two-i')
+        two = self.wheel('two', at=(700.0, 0.0))
+        laid = layout.arrange([one, two], [('two-i', 'one-i')])
+        self.assertEqual(laid['nodes']['two-i']['x'], round(two['nodes']['two-i']['x'] + 700, 1))
+
 
 class Page(unittest.TestCase):
     """The panel's page: plain SVG and vanilla JS, nothing fetched but the flow."""
@@ -312,9 +390,14 @@ class Page(unittest.TestCase):
         self.assertNotRegex(page, r'<script[^>]+src=|<link[^>]+href=|@import')
 
     def test_it_only_reads_the_flow(self):
-        # Read-only: the one request it makes is a GET of /flow.json.
-        self.assertEqual(re.findall(r'fetch\(([^,)]+)', skill_tree.PAGE), ['"/flow.json"'])
+        # Read-only: the one request it makes is a GET of /flow.json, naming its open wheels.
+        self.assertEqual(re.findall(r'fetch\(([^,)]+)', skill_tree.PAGE),
+                         ['"/flow.json" + asked'])
         self.assertNotRegex(skill_tree.PAGE, r'method:\s*"(POST|PUT|DELETE|PATCH)"')
+
+    def test_which_wheels_are_open_is_held_by_the_page_alone(self):
+        # 51597-AC7: a reload starts over, so nothing is stored or put in the address.
+        self.assertNotRegex(skill_tree.PAGE, r'localStorage|sessionStorage|cookie|history\.|location')
 
     def test_the_drawer_copies_the_claim_command(self):
         self.assertIn('python3 aiOS/tools/vault/open-items.py --claim ', skill_tree.PAGE)
