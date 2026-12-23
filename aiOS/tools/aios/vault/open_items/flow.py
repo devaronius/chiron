@@ -127,7 +127,7 @@ def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False)
     `blocked-by::` ticket still open. Edges are drawn blocker → waiting item: an
     `after::` from the item it names, a `blocked-by::` from the item carrying that
     ticket. A ticket carried outside this effort, or by no item at all, is drawn as an
-    `outside` node.
+    `outside` node, and so is an `after::` item on another map, named with its effort.
 
     An effort blocker (`[blocked-by:: [[effort]]]`) is an `outside` node too, showing that
     effort's status and open count. The other side is drawn as well: each open item on
@@ -153,13 +153,24 @@ def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False)
             return "blocked"
         return "frontier"
 
+    glyph = {k: v[0] for k, v in graph.GRAPH_STATES.items()}
+
+    def elsewhere_node(i: Item) -> dict:
+        # An item on another map: its effort and state, since this map shows neither.
+        return {"id": item_id(i.desc), "kind": "outside",
+                "type": NEEDS_TO_TYPE.get(i.needs, i.needs or "?"),
+                "title": f"{i.owner} · {short_title(i)} {glyph[kind(i)]}"}
+
     outside: dict[str, dict] = {}
     # Only a ref that names an item is drawn: a raw `after::` value (a typo, a sentence)
     # would be a mermaid node id with spaces, and break the diagram the note embeds. The
     # ledger already reports a dangling ref.
-    known = {item_id(i.desc) for i in items}
+    known = {item_id(i.desc): i for i in items}
     edges = [(ref, item_id(i.desc), "blocks") for i in mine for ref in i.after if ref in known]
     for i in mine:
+        for ref in i.after:
+            if ref in known and known[ref].owner != effort:
+                outside.setdefault(ref, elsewhere_node(known[ref]))
         for t in i.blocked_by:
             found = by_ticket.get(t, [])
             here = [c for c in found if c.owner == effort and c is not i]
@@ -189,14 +200,11 @@ def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False)
                                         "title": label})
             edges.append((source, item_id(i.desc), "blocks"))
 
-    glyph = {k: v[0] for k, v in graph.GRAPH_STATES.items()}
     for w in items:
         if w.owner == effort or w.status == "done" or effort not in (n for n, _ in w.efforts):
             continue
         wid = item_id(w.desc)
-        outside.setdefault(wid, {"id": wid, "kind": "outside",
-                                 "type": NEEDS_TO_TYPE.get(w.needs, w.needs or "?"),
-                                 "title": f"{w.owner} · {short_title(w)} {glyph[kind(w)]}"})
+        outside.setdefault(wid, elsewhere_node(w))
         edges.append((graph.MAP_ID, wid, "holds"))
 
     return {

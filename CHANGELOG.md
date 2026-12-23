@@ -19,6 +19,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
   radial skill tree** in plain SVG with no CDN, laid out by a new `layout.py`, with hover
   tracing and a pinned drawer per item, while the committed `## Task flow` mermaid is unchanged.
 
+### Fixed
+
+- **An `after::` that names an item in another effort is drawn as an outside node with its
+  effort, title and state**, in the panel and in the committed `## Task flow`, where it was a
+  bare `N<id>` box; the next ledger run redraws the maps that hold such a link.
+
 ## [4.15.0] — 2026-12-23
 
 ### Added
