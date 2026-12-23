@@ -1032,6 +1032,26 @@ EXACT_OPTIONS = tuple(o for o in _names(_AGENTS.get('exactOptions'))
 LISTINGS: dict[pathlib.Path, list[pathlib.Path] | None] = {}
 
 
+def _possible_verbs(words: list[str]) -> list[str]:
+    """The words of [words] the tool could read as its verb: its first word that is not an
+    option, and, since the hook cannot know which options take a value (`npm --loglevel
+    silent exec`), the word after one that may be an option's value. An `=value` counts
+    too: npm splits it off, and after a flag that takes none it is the verb
+    (`npm --yes=exec`) or one more option (`npm --yes=--silent=exec`) (chiron#185)."""
+    verbs, after_option = [], False
+    for word in words[1:]:
+        if word.startswith('-'):
+            values = word.split('=')[1:]
+            after_option = word != '--' and (not values or values[-1].startswith('-'))
+            verbs += values
+            continue
+        verbs.append(word)
+        if not after_option:
+            break
+        after_option = False
+    return verbs
+
+
 def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
     """A configured build command, run where its output stays in the scratchpad.
 
@@ -1063,10 +1083,6 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
     root = next(r for r in sorted(_registered_roots(), key=len, reverse=True)
                 if _within(_land('.', where), r))
     for word in words[1:]:
-        if word is words[1] and word.lower() in RUN_ANYTHING:
-            return (f'`{words[0]} {word}` runs a command given on the line rather than the '
-                    'branch\'s own code, so it is refused here: build and set up with the '
-                    'commands the project\'s note names.')
         if _carries_code(word):
             return (f'`{word}` hands `{words[0]}` code or a program to run, or a host to fetch '
                     'from, so it is refused: the build runs only what the branch holds, from '
@@ -1087,6 +1103,12 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
                 name not in EXACT_OPTIONS and _abbreviates(word, longs)):
             return (f'`{word}` points `{words[0]}` at a folder other than the one the hook '
                     f'checked. Run it as `cd <folder> && {words[0]} …`.')
+    for verb in _possible_verbs(words):
+        if verb.lower() in RUN_ANYTHING:
+            return (f'`{words[0]} {verb}` runs a command given on the line rather than the '
+                    'branch\'s own code, so it is refused here: build and set up with the '
+                    'commands the project\'s note names. If it is only an argument, put the '
+                    'options after the verb.')
     return refuse_linked_output(where)
 
 

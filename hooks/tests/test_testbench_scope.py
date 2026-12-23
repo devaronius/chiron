@@ -339,6 +339,26 @@ class TestToolchain(TempTree):
             with self.subTest(command=command):
                 self.assertIn('given on the line', self.assertRefused(command, self.wt))
 
+    def test_an_option_before_the_verb_does_not_hide_it(self):
+        # chiron#185: only the first word was read, so any option in front let `exec` run.
+        for command in ('npm --loglevel silent exec git', 'npm --loglevel=silent exec git',
+                        'npm -s exec git', "npm --loglevel silent exec -c 'git push'",
+                        'npm -s --loglevel silent EXEC git', 'npm --loglevel silent -- exec git',
+                        'npm -- exec git', 'npm --a b --z d dlx x',
+                        "npm --yes=exec -c 'git push'", 'npm -s=exec git',
+                        'npm --yes=--silent=exec git',
+                        'npm --yes=--loglevel silent exec git'):
+            with self.subTest(command=command):
+                self.assertIn('given on the line', self.assertRefused(command, self.wt))
+
+    def test_a_build_with_options_before_its_verb_still_runs(self):
+        for command in ('npm --loglevel silent test', 'npm -s test', 'npm --silent run build',
+                        'npm --loglevel=silent run x', 'npm test -- x', 'npm run --silent x',
+                        'npm --loglevel silent run x', 'npm -- run x',
+                        'npm test --workspace x'):
+            with self.subTest(command=command):
+                self.assertAllowed(command, self.wt)
+
     def test_a_path_argument_outside_the_worktree_is_refused(self):
         for command in (f'flutter run {self.pad}/own/x.dart', f'npm --cache={self.outside}/x',
                         'flutter build ../../x'):
