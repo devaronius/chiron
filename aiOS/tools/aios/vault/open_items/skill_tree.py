@@ -216,9 +216,9 @@ function wheel(f, shuts, rings, edges, nodes) {
   const kindOf = id => (G.mine.get(id) || {}).kind;
   // The origin reaches each chain through its named starters; a loose item needs no trunk.
   for (const n of f.nodes) if (n.starter && n.label) {
-    const lit = n.kind === "done";
+    const look = n.kind === "removed" ? "cut" : n.kind === "done" ? "trunk lit" : "trunk";
     G.lines.push({ a: null, b: n.id,
-      el: el("line", { x1: cx, y1: cy, x2: n.x, y2: n.y, class: "e trunk" + (lit ? " lit" : "") }, edges) });
+      el: el("line", { x1: cx, y1: cy, x2: n.x, y2: n.y, class: "e " + look }, edges) });
   }
   for (const [a, b] of f.edges) {
     const p = at(a), q = at(b);
