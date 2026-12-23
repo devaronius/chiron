@@ -10,6 +10,7 @@ Usage:
   python3 aiOS/tools/inspector/pr.py tree   --pr 207
   python3 aiOS/tools/inspector/pr.py body   --pr 207
   python3 aiOS/tools/inspector/pr.py policy --pr 207
+  python3 aiOS/tools/inspector/pr.py threads --pr 207 [--full]
   python3 aiOS/tools/inspector/pr.py sync   --pr 207 --report <scratchpad>/findings-207.json
 """
 import pathlib

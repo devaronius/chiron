@@ -27,7 +27,10 @@ query($owner: String!, $name: String!, $pr: Int!, $after: String) {
     pullRequest(number: $pr) {
       reviewThreads(first: 100, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { id isResolved comments(first: 100) { nodes { databaseId body } } }
+        nodes {
+          id isResolved path line originalLine
+          comments(first: 100) { nodes { databaseId body author { login } } }
+        }
       }
     }
   }
@@ -194,24 +197,26 @@ class GitHub:
         return (f'git fetch origin pull/{pr["number"]}/head && '
                 f'git worktree add --detach <scratchpad>/wt {pr["head_sha"][:12]}')
 
-    def _threads(self, pr: int) -> dict[int, tuple[str, bool, list[str]]]:
-        """First comment id → (thread node id, resolved?, every comment body in order)."""
+    def _review_threads(self, pr: int) -> list[dict]:
+        """Every review thread that holds a comment, as GraphQL returns it."""
         owner, name = self.repo()
-        out, after = {}, None
+        out, after = [], None
         while True:
             args = ['api', 'graphql', '-f', f'query={THREADS_QUERY}', '-f', f'owner={owner}',
                     '-f', f'name={name}', '-F', f'pr={pr}']
             if after:
                 args += ['-f', f'after={after}']
             page = self._json(args)['data']['repository']['pullRequest']['reviewThreads']
-            for node in page['nodes']:
-                comments = node['comments']['nodes']
-                if comments:
-                    out[comments[0]['databaseId']] = (node['id'], node['isResolved'],
-                                                      [c['body'] for c in comments])
+            out += [node for node in page['nodes'] if node['comments']['nodes']]
             if not page['pageInfo']['hasNextPage']:
                 return out
             after = page['pageInfo']['endCursor']
+
+    def _threads(self, pr: int) -> dict[int, tuple[str, bool, list[str]]]:
+        """First comment id → (thread node id, resolved?, every comment body in order)."""
+        return {node['comments']['nodes'][0]['databaseId']:
+                (node['id'], node['isResolved'], [c['body'] for c in node['comments']['nodes']])
+                for node in self._review_threads(pr)}
 
     def _lines(self, path: str) -> list[dict]:
         raw = self.run(['api', path, '--paginate', '--jq', '.[] | {id, body, user: .user.login}'])
@@ -238,6 +243,33 @@ class GitHub:
             key = core.key_of(c['body'])
             if key and c['user'] == me:
                 out.append(core.Posted(key, str(c['id']), c['body'], False))
+        return out
+
+    def threads(self, pr: int) -> list[dict]:
+        """Every place someone wrote on the PR: review threads, the conversation, and the
+        text a review was submitted with. Only a review thread has a status."""
+        ours, out = {p.id for p in self.mine(pr)}, []
+        for node in self._review_threads(pr):
+            comments = node['comments']['nodes']
+            out.append({'id': str(comments[0]['databaseId']),
+                        'status': 'resolved' if node['isResolved'] else 'active',
+                        'mine': str(comments[0]['databaseId']) in ours,
+                        'path': node.get('path'),
+                        # `line` is null once a push made the thread outdated.
+                        'line': node.get('line') or node.get('originalLine'),
+                        'comments': [{'author': (c.get('author') or {}).get('login'),
+                                      'content': c['body']} for c in comments]})
+        # A review `sync` submits carries no key, only our signature as its whole last
+        # line; a human quoting one of ours, from the same login, has it behind a `>`.
+        for kind in ('issues/{}/comments', 'pulls/{}/reviews'):
+            for c in self._lines('repos/{owner}/{repo}/' + kind.format(pr)):
+                if (c['body'] or '').strip():
+                    out.append({'id': str(c['id']), 'status': None,
+                                'mine': str(c['id']) in ours or
+                                (c['user'] == self.login()
+                                 and c['body'].rstrip().splitlines()[-1] == core.signature(self.login())),
+                                'path': None, 'line': None,
+                                'comments': [{'author': c['user'], 'content': c['body']}]})
         return out
 
     # ---------------------------------------------------------------- writes

@@ -19,7 +19,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/too
 
 from aios.inspector import pr as cli  # noqa: E402
 from aios.inspector.client import core  # noqa: E402
-from aios.inspector.client.github import REVIEW_EVENT, GitHub, build_state, commentable_lines  # noqa: E402
+from aios.inspector.client.github import (  # noqa: E402
+    REVIEW_EVENT, THREADS_QUERY, GitHub, build_state, commentable_lines)
 
 LOGIN = 'devaronius'
 RULES = {'naming': {'level': 'medium'}, 'pr-body': {'level': 'low'},
@@ -852,6 +853,106 @@ class GivenBody(unittest.TestCase):
         code, out, err = run_cli(['body', '--pr', '7'], GitHub(run=fake))
         self.assertEqual(code, 0, err)
         self.assertEqual([p['rule'] for p in json.loads(out)], ['missing-work-item'])
+
+
+class GivenTheProjectsOwnBodyScript(unittest.TestCase):
+    PROBLEM = {'rule': 'pr-body-build', 'summary': 'a stale citation', 'fix': 'Tick it.'}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = pathlib.Path(tmp.name) / 'repo'
+        self.root.mkdir()
+        patch = mock.patch.object(cli, 'REPO_ROOT', self.root)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def body(self, code, script='check.py'):
+        (self.root / 'check.py').write_text(code)
+        config = {'agents': {'inspector': {'tracker': 'github', 'bodyScript': script}}}
+        fake = cli_gh()
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            status = cli.main(['body', '--pr', '7'], GitHub(config, run=fake), config)
+        self.assertEqual(fake.calls, [])
+        return status, out.getvalue(), err.getvalue()
+
+    def test_THEN_its_problems_are_the_verbs_in_place_of_the_template_check(self):
+        status, out, err = self.body(
+            f'import json, os, sys\nassert sys.argv[1:] == ["--pr", "7"]\n'
+            f'assert os.path.samefile(os.getcwd(), {str(self.root)!r})\nprint(json.dumps([{self.PROBLEM!r}]))')
+        self.assertEqual((status, err), (0, ''))
+        self.assertEqual(json.loads(out), [self.PROBLEM])
+
+    def test_WHEN_it_fails_or_prints_no_problem_list_THEN_the_body_is_not_passed(self):
+        for code, said in (('raise SystemExit("no token")', 'exited 1: no token'),
+                           ('print("fine")', 'did not print JSON'),
+                           ('print("{}")', 'JSON list'),
+                           ('print(\'[{"rule": "pr-body"}]\')', 'JSON list')):
+            with self.subTest(code):
+                status, out, err = self.body(code)
+                self.assertEqual((status, out), (1, ''))
+                self.assertIn(said, err)
+
+    def test_WHEN_it_is_missing_or_outside_the_repository_THEN_it_is_refused(self):
+        (self.root.parent / 'outside.py').write_text('print("[]")')
+        for script in ('gone.py', '../outside.py'):
+            with self.subTest(script):
+                status, _, err = self.body('print("[]")', script)
+                self.assertEqual(status, 1)
+                self.assertIn('no file in this repository', err)
+
+
+class GivenThreadsToRead(unittest.TestCase):
+    def fake(self):
+        key = 'qa:5:lib/a.dart:bad-name'
+        rows = lambda *r: '\n'.join(json.dumps(x) for x in r)
+        node = lambda id, body, who, resolved, line: {
+            'id': f'T{id}', 'isResolved': resolved, 'path': 'lib/a.dart', 'line': line,
+            'originalLine': 9, 'comments': {'nodes': [
+                {'databaseId': id, 'body': body, 'author': who and {'login': who}}]}}
+        fake = gh_with(pr_comments=[{'id': 1, 'body': f'x <!-- {key} -->', 'user': LOGIN}],
+                       issue_comments=[{'id': 4, 'body': 'Ship it?\nOr wait.', 'user': 'ann'}])
+        fake.answers['api graphql'] = json.dumps({'data': {'repository': {'pullRequest': {
+            'reviewThreads': {'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': [
+                node(1, f'x <!-- {key} -->', LOGIN, True, 3),
+                node(2, 'Why?', None, False, None)]}}}}})
+        fake.answers = {'api graphql': fake.answers.pop('api graphql'),
+                        **{k: v for k, v in fake.answers.items() if 'graphql' not in k}}
+        fake.answers['api repos/{owner}/{repo}/pulls/7/reviews'] = rows(
+            {'id': 5, 'body': '', 'user': 'ann'},
+            {'id': 6, 'body': 'Needs a test.', 'user': 'ann'},
+            {'id': 7, 'body': f'1 new finding(s)\n\n{core.signature(LOGIN)}', 'user': LOGIN},
+            {'id': 8, 'body': f'> {core.signature(LOGIN)}\n\nThis is wrong.', 'user': LOGIN},
+            {'id': 10, 'body': f'This is wrong:\n\n> {core.signature(LOGIN)}', 'user': LOGIN},
+            {'id': 9, 'body': f'Theirs.\n\n{core.signature(LOGIN)}', 'user': 'colleague'})
+        return fake
+
+    def read(self, *flags):
+        fake = self.fake()
+        code, out, err = run_cli(['threads', '--pr', '7', *flags], GitHub(run=fake))
+        self.assertEqual((code, fake.writes()), (0, []), err)
+        return json.loads(out)
+
+    def test_WHEN_full_THEN_threads_comments_and_review_texts_are_whole(self):
+        found = self.read('--full')
+        self.assertEqual([(t['id'], t['mine'], t['status'], t['line']) for t in found],
+                         [('1', True, 'resolved', 3), ('2', False, 'active', 9),
+                          ('4', False, None, None), ('6', False, None, None), ('7', True, None, None),
+                          ('8', False, None, None), ('10', False, None, None),
+                          ('9', False, None, None)])
+        self.assertEqual(found[1]['comments'], [{'author': None, 'content': 'Why?'}])
+        self.assertEqual(found[2]['comments'], [{'author': 'ann', 'content': 'Ship it?\nOr wait.'}])
+
+    def test_THEN_the_query_asks_for_what_the_threads_carry(self):
+        query = ' '.join(THREADS_QUERY.split())
+        self.assertIn('id isResolved path line originalLine', query)
+        self.assertIn('databaseId body author { login }', query)
+
+    def test_WHEN_not_full_THEN_each_is_its_first_line(self):
+        ann = self.read()[2]
+        self.assertEqual((ann['author'], ann['first_line'], ann['replies']), ('ann', 'Ship it?', 0))
+        self.assertNotIn('comments', ann)
 
 
 class GivenSync(unittest.TestCase):

@@ -3,7 +3,8 @@ ado — the inspector client's Azure DevOps adapter. It fetches and it posts; `c
 
 Talks to the Azure DevOps REST API directly, with the board's identity from the `ado`
 section of `aios.config.toml`: `org`, `project`, `repoName`, and optionally `repoId`,
-which the API then uses in place of the name.
+which the API then uses in place of the name, and `bodyFields`, the board's own fields a
+ticket's body should carry.
 The token is read per invocation and never printed, from the first of:
 
   * `SYSTEM_ACCESSTOKEN` — a pipeline job's token, sent as a bearer token;
@@ -186,6 +187,12 @@ class Ado:
             raise core.InspectorError(
                 'the ado tracker needs ' + ', '.join(f'`ado.{k}`' for k in missing) +
                 ' in aios.config.toml')
+        self.body_fields = section.get('bodyFields') or {}
+        if not (isinstance(self.body_fields, dict)
+                and all(isinstance(h, str) and h.strip() for h in self.body_fields.values())):
+            raise core.InspectorError(
+                '`ado.bodyFields` in aios.config.toml must map a field to its heading, such '
+                f'as {{ "Custom.ActualResult" = "Actual result" }}; it is {self.body_fields!r}')
         self.org, self.project = section['org'], section['project']
         self.repo_name = section['repoName']  # the web URL needs the name; the API takes either
         repo = urllib.parse.quote(section.get('repoId') or section['repoName'])
@@ -236,9 +243,11 @@ class Ado:
         # A Bug keeps its prose in Repro Steps, not the description; reading only the
         # description reports a well-documented bug as blank.
         parts = [html_text(fields.get('System.Description') or '')]
-        repro = html_text(fields.get('Microsoft.VSTS.TCM.ReproSteps') or '')
-        if repro:
-            parts.append(f'## Repro steps\n\n{repro}')
+        for field, heading in {'Microsoft.VSTS.TCM.ReproSteps': 'Repro steps',
+                               **self.body_fields}.items():
+            text = html_text(str(fields.get(field) or ''))
+            if text:
+                parts.append(f'## {heading}\n\n{text}')
         return {
             'number': number, 'title': fields.get('System.Title'),
             'state': fields.get('System.State'),
@@ -363,6 +372,26 @@ class Ado:
                                    [c['content'] for c in comments],
                                    # `wontFix`, `byDesign` and `closed` are the author's call.
                                    claimed_fixed=thread.get('status') == 'fixed'))
+        return out
+
+    def threads(self, pr: int) -> list[dict]:
+        """Every thread someone wrote in, whoever they are. Azure DevOps records votes,
+        pushes and policy events as threads too; those are its own, and are skipped."""
+        ours, out = {p.thread for p in self.mine(pr)}, []
+        for thread in self._get(f'{self._pr(pr)}/threads').get('value') or []:
+            comments = [{'author': (c.get('author') or {}).get('uniqueName'),
+                         'content': c['content']}
+                        for c in thread.get('comments') or []
+                        if (c.get('content') or '').strip() and not c.get('isDeleted')
+                        and c.get('commentType') != 'system']
+            if thread.get('isDeleted') or not comments:
+                continue
+            where = thread.get('threadContext') or {}
+            out.append({'id': str(thread['id']), 'status': thread.get('status'),
+                        'mine': str(thread['id']) in ours,
+                        'path': (where.get('filePath') or '').lstrip('/') or None,
+                        'line': (where.get('rightFileStart') or {}).get('line'),
+                        'comments': comments})
         return out
 
     # ---------------------------------------------------------------- writes

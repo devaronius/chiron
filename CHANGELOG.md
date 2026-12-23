@@ -15,6 +15,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **Double-clicking an outside node in the live task-flow panel opens its effort's wheel beside
   this one**, any number of efforts deep, with every link between two open wheels drawn item to
   item, and a double-click on an opened wheel's centre closes it.
+- **`pr.py threads --pr N [--full]` lists every thread on a pull request**, on GitHub and
+  Azure DevOps, so the inspector does not repeat a point a human already made.
+- **`agents.inspector.bodyScript` names a project's own PR-body check**, which `pr.py body`
+  runs in place of the template check.
+- **`ado.bodyFields` reads a board's own work-item fields into a ticket's body**, such as a
+  Bug's Actual Result.
 
 ### Changed
 

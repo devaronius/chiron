@@ -256,7 +256,7 @@ wiring as well as the hooks.
 ### The inspector's pull-request client
 
 Reviewing a PR (the inspector's mode 2) goes through `aiOS/tools/inspector/pr.py`: the verbs
-`show`, `story`, `diff`, `tree`, `body`, `policy` and `sync`, on a tracker-neutral core with
+`show`, `story`, `diff`, `tree`, `body`, `policy`, `threads`, `shard`, `merge` and `sync`, on a tracker-neutral core with
 one adapter per tracker. **GitHub** goes through `gh`, so it posts as whoever `gh` is logged
 in as. **Azure DevOps** goes through its REST API, with a token from `SYSTEM_ACCESSTOKEN`
 (a pipeline), `AZURE_DEVOPS_EXT_PAT`, or the macOS Keychain (service `ado-pat`, account
@@ -295,8 +295,10 @@ and the seeded file says what each key does in a comment beside it.
 | `agents.inspector.releaseSources` | PRs out of these branches are release integration too | `[]` |
 | `agents.inspector.acHeadings` | the headings a ticket's acceptance criteria sit under, matched at level 2 or 3 in any case; the list replaces the default, so name every one your tickets use (`["Done when"]`) | `["Acceptance", "Acceptance criteria"]` |
 | `agents.inspector.bodyCheck` | GitHub only: the CI check that already fails a body missing a template heading, so `body` leaves that to it | `""` |
+| `agents.inspector.bodyScript` | the project's own PR-body check, a Python script in this repository that `body` runs **instead of** the template check and the linked-ticket check: `<script> --pr N` prints a JSON list of `{"rule", "summary", "fix"}`, each `rule` one in `severity-rules.toml`, whose `level` and `ceiling` decide whether it blocks or only reports, and exits non-zero only when it could not check | `""` (the template check) |
 | `ado.org`, `ado.project`, `ado.repoName` | the Azure DevOps board (`--ado-org`, `--ado-project`, `--ado-repo`) | none; required for `ado` |
 | `ado.repoId` | optional; the API uses it in place of the name | none |
+| `ado.bodyFields` | optional; the board's own work-item fields to read into a ticket's body, each under a heading (`{ "Custom.ActualResult" = "Actual result" }`); Repro Steps is always read | none |
 
 **Narrowing a build tool.** `buildCommands` grants a tool whole: the hook judges where it
 starts, not which of its verbs run, so with `dart` listed `dart test` and `dart run` both
@@ -358,7 +360,7 @@ An upgrade lists any of these a vault's config does not set under **CONFIG** in 
 use while it stays unset — so the agent running it can ask for each. Setting a key, even to
 its default, clears it from the list.
 
-`body` checks the PR against the repo's own template: `.github/PULL_REQUEST_TEMPLATE.md`
+Unless `agents.inspector.bodyScript` replaces it, `body` checks the PR against the repo's own template: `.github/PULL_REQUEST_TEMPLATE.md`
 on GitHub, and `pull_request_template.md` in `.azuredevops/`, `.vsts/`, `docs/` or the
 repo root on Azure DevOps.
 
