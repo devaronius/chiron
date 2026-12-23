@@ -24,8 +24,9 @@ from dataclasses import dataclass, field
 
 SIGNATURE = '— `inspector` (QA agent), run by {login}'
 FOLLOW_UP = 'qa:followup:'
-# A path may hold a space, so the slug's own shape is what tells a key from text quoting one.
-KEY_RE = re.compile(r'<!--\s*(qa:.+?:[a-z0-9-]*)\s*-->')
+# A path may hold a space, so the shape of the ticket before it and the slug after it is
+# what tells a key from text that quotes one.
+KEY_RE = re.compile(r'<!--\s*(qa:[^\s<>:]+:(?:.+?:)?[a-z0-9-]*)\s*-->')
 SLUG_RE = re.compile(r'[^a-z0-9]+')
 
 SEVERITIES = ('critical', 'high', 'medium', 'low', 'note')
