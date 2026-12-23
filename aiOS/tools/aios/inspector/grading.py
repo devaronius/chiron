@@ -29,6 +29,8 @@ import sys
 import tomllib
 
 from aios.core.config import REPO_ROOT
+from aios.inspector import shards
+from aios.inspector.client import core
 
 # The ladder, highest first. Medium and up send a PR back.
 SEVERITIES = ('critical', 'high', 'medium', 'low', 'note')
@@ -98,8 +100,32 @@ def check_report(report: dict, expected_pr: int | None = None) -> dict:
                 f'follow-up without a `target`: {follow_up["slug"]}. Name the ticket it '
                 'belongs to, or "new task: <proposed title>". The inspector proposes; it '
                 'never creates the task.')
+    check_sharded(report)
     check_verdict(report)
     return report
+
+
+def check_sharded(report: dict) -> None:
+    """A sharded review earns full coverage only by what its shards say they read (#173).
+
+    The merge computes `capped`; this recomputes it, because the merge is the step the
+    grader exists to distrust. Every changed file outside the exempt patterns must be in
+    some reporting shard's read-list, and the seam inspector must have reported. A gap
+    with `capped` false is refused; `check_verdict` then keeps `Approve` off a capped one.
+    """
+    sharded = report.get('sharded')
+    if sharded is None:
+        return
+    try:
+        unread, seam_missing = shards.coverage_gaps(sharded)
+    except (core.InspectorError, KeyError, TypeError) as e:
+        raise InspectorError(f'the `sharded` block cannot be checked: {e}') from None
+    if (unread or seam_missing) and not report.get('capped'):
+        gaps = ([f'not read: {", ".join(unread[:10])}' + (' …' if len(unread) > 10 else '')]
+                if unread else []) + (['no seam report'] if seam_missing else [])
+        raise InspectorError(
+            'the sharded review is not complete (' + '; '.join(gaps) + '), so it is '
+            '`capped`. Set `capped` and say what was not read in `coverage`.')
 
 
 def check_finding(finding: dict, rules: dict[str, dict]) -> None:

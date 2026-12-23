@@ -53,6 +53,27 @@ bodyCheck = ""
 # The list replaces this default: name every heading your tickets use.
 acHeadings = ["Acceptance", "Acceptance criteria"]
 
+# A sharded review (#173): above the cap, `pr.py shard` splits a PR into shards that each
+# fit, one inspector reads each in full, a seam inspector reads the joins, and `pr.py merge`
+# combines them into one report that may recommend Approve. Globs over the repo-relative
+# path: `*` stays in one directory, `**/` crosses any number. Each list replaces its default.
+[agents.inspector.shard]
+capFiles = 40
+capLines = 2000
+# A package is the deepest directory above a file holding one of these, else its top-level
+# directory. A package is never split while it fits the cap.
+packageMarkers = ["pubspec.yaml", "package.json", "pyproject.toml", "setup.py", "go.mod",
+                  "Cargo.toml", "pom.xml", "build.gradle", "build.gradle.kts",
+                  "Package.swift", "*.csproj"]
+# Generated code and assets: no shard reads them, and the report names them. A shard still
+# reads each generator's input.
+exempt = ["**/*.g.dart", "**/*.freezed.dart", "**/*.lock", "**/package-lock.json",
+          "**/pnpm-lock.yaml", "**/*.png", "**/*.jpg", "**/*.jpeg", "**/*.gif", "**/*.webp",
+          "**/*.ico", "**/*.ttf", "**/*.otf", "**/*.woff", "**/*.woff2", "**/*.pdf"]
+# The joins between shards — barrels, DI, schemas, migrations — listed for the seam inspector.
+seams = ["**/__init__.py", "**/index.ts", "**/index.js", "**/migrations/**", "**/*.proto",
+         "**/openapi*.yaml", "**/openapi*.json"]
+
 [agents.testbench]
 tracker = "{{INSPECTOR_TRACKER}}"    # github or ado: where `evidence.py attach` puts a package
 scripts = ["aiOS/tools/testbench/evidence.py"]

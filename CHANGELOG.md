@@ -9,6 +9,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Added
+
+- **`pr.py shard` and `pr.py merge` split a pull request over the inspector's cap into
+  shards and combine their reports**, and `grading.py` lets a sharded review recommend
+  `Approve` only when its shards read every changed file outside the exempt patterns.
+
 ### Changed
 
 - **`wiki-find` matches an alias that is a code identifier only as a whole name**, so a

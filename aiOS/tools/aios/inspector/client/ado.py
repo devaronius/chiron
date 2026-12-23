@@ -269,6 +269,17 @@ class Ado:
         base, source = self._fetch(self.pull_request(pr))
         return self.run_git('diff', *(['--name-only'] if name_only else []), base, source)
 
+    def shard_inputs(self, pr: int) -> dict:
+        """What `shard` plans from: each changed file with its changed lines, and every
+        path in the head tree (for the package manifests). Renames count as a delete and
+        an add, so both paths are read."""
+        found = self.pull_request(pr)
+        base, source = self._fetch(found)
+        return {'changes': core.numstat(self.run_git('diff', '--numstat', '--no-renames',
+                                                     base, source)),
+                'tree': self.run_git('ls-tree', '-r', '--name-only', source).splitlines(),
+                'base': base, 'head': found['head_sha']}
+
     def anchors(self, pr: int):
         """Azure DevOps anchors a thread to any line of a file the PR changes."""
         changed = set(self.diff(pr, name_only=True).split())
