@@ -211,7 +211,11 @@ function draw(f) {
   if (!pinned) $("drawer").hidden = true;
   else if (pinSig(pinned) === pinnedSig) mark(pinned);
   else pin(pinned);
-  if (hovered && G.get(hovered)) trace(hovered); else hovered = null;
+  if (hovered && G.get(hovered)) {
+    const shown = $("card").style.display === "block";
+    trace(hovered);
+    if (shown) card(hovered);  // a poll that changed its state or claim shows at once
+  } else hovered = null;
 }
 
 function wire(g, id) {
@@ -292,7 +296,7 @@ function card(id, ev) {
   if (G.mine.has(id)) bits.push(n.assignee || "unassigned");
   if (n.claimed_by) bits.push("claimed by " + n.claimed_by);
   c.append(h("div", bits.join(" · "), "m"));
-  c.style.display = "block"; move(ev);
+  c.style.display = "block"; if (ev) move(ev);
 }
 function move(ev) {
   const c = $("card"), w = c.offsetWidth, hh = c.offsetHeight;

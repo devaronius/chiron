@@ -197,7 +197,10 @@ def place(model: dict) -> dict:
         a0 += span + gap
 
     reach = max([inner] + [math.hypot(p["x"], p["y"]) for p in nodes.values()])
-    outer = reach + OUTER_GAP
+    # A crowded ring grows until every outside node has its gap (it is never crowded
+    # in practice: the largest real map has two outside nodes).
+    outer = max(reach + OUTER_GAP,
+                len(model["outside"]) * NODE_PX * 1.4 / (2 * math.pi))
     outside = _outer_ring(model, nodes, outer)
     return {"nodes": nodes, "outside": outside, "wedges": wedges, "inner": round(inner, 1),
             "outer": round(outer, 1) if outside else round(reach, 1),
@@ -339,9 +342,12 @@ def _unit(key: str) -> float:
 
 def _outer_ring(model: dict, nodes: dict, r: float) -> dict:
     """Each outside node on a ring of radius [r], facing the items it points at. One that
-    only waits on the whole effort (`holds`) takes an angle from its id alone, so another
-    waiter coming or going moves it nowhere. Neighbours too close are pushed apart along
-    the ring, in angle order then id, and the last is kept clear of the first."""
+    only waits on the whole effort (`holds`) takes an angle from its id alone, not from
+    how many others there are. Neighbours too close are pushed apart along the ring, in
+    angle order then id, and the last is kept clear of the first.
+
+    So another outside node coming or going moves a node only when the two were close
+    enough that one pushed the other, and then by at most that push."""
     targets: dict[str, list[float]] = {o["id"]: [] for o in model["outside"]}
     for a, b, _ in model["edges"]:
         if a in targets and b in nodes:

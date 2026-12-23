@@ -270,6 +270,14 @@ class Outside(unittest.TestCase):
         nearest = min(math.dist(a, b) for i, a in enumerate(pts) for b in pts[i + 1:])
         self.assertGreater(nearest, layout.NODE_PX)
 
+    def test_a_ring_too_crowded_for_its_radius_grows(self):
+        out = [node(f'w{k:02}', 'outside') for k in range(60)]
+        m = model([node('x')], [(graph.MAP_ID, o['id'], 'holds') for o in out], out)
+        at = layout.place(m)['outside']
+        pts = [(p['x'], p['y']) for p in at.values()]
+        nearest = min(math.dist(a, b) for i, a in enumerate(pts) for b in pts[i + 1:])
+        self.assertGreater(nearest, layout.NODE_PX)
+
     def test_two_outside_nodes_on_one_target_do_not_overlap(self):
         m = model([node('x')], blocks(('o1', 'x'), ('o2', 'x')),
                   [node('o1', 'outside'), node('o2', 'outside')])
