@@ -1022,7 +1022,7 @@ BUILD_ELSEWHERE = ('-C', '--directory', '--prefix', '--cwd', '--manifest-path',
 #: BUILD_ELSEWHERE: `firebase --project demo-x` names a project, not `--project-dir`
 #: (chiron#174). `agents.testbench.exactOptions`, empty by default. The list holds for every
 #: head in buildCommands, so list an option only when no build tool reads it as an
-#: abbreviation, such as firebase's CLI. A listed option that IS one of BUILD_ELSEWHERE stays
+#: abbreviation (firebase's CLI, for one, does not). A listed option that IS one of BUILD_ELSEWHERE stays
 #: refused (refuse_build checks BUILD_ELSEWHERE first; the filter below drops it as well),
 #: and the value of a listed one still gets the path rule.
 EXACT_OPTIONS = tuple(o for o in _names(_AGENTS.get('exactOptions'))
