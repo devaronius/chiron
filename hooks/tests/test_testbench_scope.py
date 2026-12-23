@@ -38,7 +38,16 @@ DEVICE = '/opt/tools/agent-device'
 class ScopeCase(unittest.TestCase):
     def setUp(self):
         # The remotes come from the repository's config; a test never reads the machine's.
+        # Nor the installing project's: its aios.config.toml and local/ rules would decide
+        # these tests in a consumer repo (chiron#174), so each starts from the defaults.
         for patch in (mock.patch.object(scope, '_remote_names', return_value={'origin'}),
+                      mock.patch.object(scope, 'PROJECT_TOOLCHAIN',
+                                        HOOKS_DIR / 'local' / 'no-such-toolchain.py'),
+                      mock.patch.object(scope, 'EXACT_OPTIONS', ()),
+                      mock.patch.object(scope, 'SETUP_SCRIPTS', ()),
+                      mock.patch.object(scope, 'WIPE_SERIALS', ()),
+                      mock.patch.object(scope, 'APP_IDS', ()),
+                      mock.patch.object(scope, 'SCRATCH_FILES', ()),
                       mock.patch.object(scope, 'SCRIPTS', (CLIENT,)),
                       mock.patch.object(scope, 'BUILD_HEADS', {'flutter', 'npm'}),
                       mock.patch.object(scope, 'BUILD_PREFIXES', [('flutter',), ('npm',)]),
