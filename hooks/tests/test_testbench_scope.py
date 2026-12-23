@@ -16,6 +16,7 @@ import io
 import json
 import os
 import pathlib
+import runpy
 import shutil
 import subprocess
 import sys
@@ -37,7 +38,16 @@ DEVICE = '/opt/tools/agent-device'
 class ScopeCase(unittest.TestCase):
     def setUp(self):
         # The remotes come from the repository's config; a test never reads the machine's.
+        # Nor the installing project's: its aios.config.toml and local/ rules would decide
+        # these tests in a consumer repo (chiron#174), so each starts from the defaults.
         for patch in (mock.patch.object(scope, '_remote_names', return_value={'origin'}),
+                      mock.patch.object(scope, 'PROJECT_TOOLCHAIN',
+                                        HOOKS_DIR / 'local' / 'no-such-toolchain.py'),
+                      mock.patch.object(scope, 'EXACT_OPTIONS', ()),
+                      mock.patch.object(scope, 'SETUP_SCRIPTS', ()),
+                      mock.patch.object(scope, 'WIPE_SERIALS', ()),
+                      mock.patch.object(scope, 'APP_IDS', ()),
+                      mock.patch.object(scope, 'SCRATCH_FILES', ()),
                       mock.patch.object(scope, 'SCRIPTS', (CLIENT,)),
                       mock.patch.object(scope, 'BUILD_HEADS', {'flutter', 'npm'}),
                       mock.patch.object(scope, 'BUILD_PREFIXES', [('flutter',), ('npm',)]),
@@ -454,6 +464,27 @@ class TestToolchain(TempTree):
         for command in (f'flutter build -C {self.outside}', 'flutter pub get --directory=/x',
                         'flutter --prefix /x build', f'npm -wC {self.outside} x'):
             self.assertIn('points', self.assertRefused(command, self.wt))
+
+    def test_an_exact_option_is_not_read_as_an_abbreviation(self):
+        # chiron#174: `firebase --project demo-x` names a project, not `--project-dir`.
+        with mock.patch.object(scope, 'BUILD_HEADS', {'firebase'}), \
+             mock.patch.object(scope, 'BUILD_PREFIXES', [('firebase',)]):
+            command = 'firebase emulators:start --project demo-gcms'
+            self.assertIn('points', self.assertRefused(command, self.wt))
+            with mock.patch.object(scope, 'EXACT_OPTIONS', ('--project',)):
+                self.assertAllowed(command, self.wt)
+                self.assertAllowed('firebase emulators:start --project=demo-gcms', self.wt)
+                # Still the path rule on its value, and every other abbreviation refused.
+                self.assertIn('outside the worktree', self.assertRefused(
+                    f'firebase emulators:start --project {self.outside}/x', self.wt))
+                self.assertIn('points', self.assertRefused(
+                    'firebase emulators:start --project-d x', self.wt))
+
+    def test_an_option_that_points_elsewhere_stays_refused_when_listed(self):
+        with mock.patch.object(scope, 'EXACT_OPTIONS', ('--prefix', '--directory')):
+            for command in ('flutter build --prefix /x', 'flutter pub get --directory=/x'):
+                with self.subTest(command=command):
+                    self.assertIn('points', self.assertRefused(command, self.wt))
 
     def test_an_unconfigured_toolchain_is_refused(self):
         for command in ('npm install', 'make', 'gradle build', 'dart run'):
@@ -1208,6 +1239,22 @@ class TestTheConfigIsRead(InstalledHook):
         self.assertEqual(done.returncode, 2, done.stderr)
         self.assertIn('setup scripts exactly as listed', done.stderr)
         self.assertNotIn('Traceback', done.stderr)
+
+    def test_exact_options_are_read_from_the_config_and_filtered(self):
+        # Only long options that are not themselves refused: a short option, an option
+        # that points elsewhere, an empty string and a non-string are dropped.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            (root / '.claude' / 'hooks').mkdir(parents=True)
+            (root / 'aiOS').mkdir()
+            hook = root / '.claude' / 'hooks' / 'testbench-scope.py'
+            shutil.copy(HOOKS_DIR / 'testbench-scope.py', hook)
+            (root / 'aiOS' / 'aios.config.toml').write_text(
+                '[agents.testbench]\ntracker = "github"\n'
+                'exactOptions = ["--project", "-C", "--prefix", "--project-dir", "", 1]\n',
+                encoding='utf-8')
+            scope = runpy.run_path(str(hook), run_name='exact_options_probe')
+        self.assertEqual(scope['EXACT_OPTIONS'], ('--project',))
 
     def test_each_key_grants_what_it_names_and_nothing_more(self):
         with tempfile.TemporaryDirectory() as tmp:

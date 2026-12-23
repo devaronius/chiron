@@ -102,6 +102,12 @@ appIds = []
 # procedure (["apps/*/test/zz_*_test.dart"]). Never a file the branch tracks. Listing one
 # lets a test the testbench wrote run unchecked by the hook: see the README.
 scratchFiles = []
+# Long options the project's tools take exactly as spelled, which the hook would otherwise
+# read as an abbreviation of an option that points a tool at another folder
+# (`--project` of `--project-dir`): ["--project"] for firebase's CLI. It holds for every
+# tool in buildCommands, so only when none of them reads the option as an abbreviation;
+# the value still gets the path rule.
+exactOptions = []
 
 [agents.researcher]
 scripts = []
