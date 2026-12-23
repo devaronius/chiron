@@ -197,6 +197,12 @@ def check_verdict(report: dict) -> None:
     capped = report.get('capped', False)
     if not isinstance(capped, bool):
         raise InspectorError(f'`capped` is {capped!r}; it is true or false.')
+    # Over the cap the inspector flags the PR for a sharded review (#173). The flag means
+    # "this review read in part", so it rides only on a capped one.
+    if report.get('run_sharded') and not capped:
+        raise InspectorError(
+            '`run_sharded` is set on a review that is not `capped`. Only a review over the '
+            'cap is flagged for sharding.')
     if capped and not report.get('coverage'):
         raise InspectorError(
             'the review is `capped`, but the report carries no `coverage`. Name what '

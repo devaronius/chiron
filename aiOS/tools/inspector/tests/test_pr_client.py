@@ -887,6 +887,26 @@ class GivenSync(unittest.TestCase):
         self.assertIn('below the floor', err)
         self.assertEqual(fake.writes(), [])
 
+    def test_WHEN_the_review_is_flagged_run_sharded_THEN_nothing_is_posted(self):
+        fake = cli_gh()
+        rep = {**report(), 'recommendation': 'Reviewed in part — nothing at medium or above '
+               'in what I read', 'capped': True, 'coverage': 'none: over the cap',
+               'run_sharded': True}
+        code, _, err = run_cli(['sync', '--pr', '7', '--report', self.write(rep)],
+                               GitHub(run=fake))
+        self.assertEqual(code, 1)
+        self.assertIn('flagged `run_sharded`', err)
+        self.assertEqual(fake.writes(), [])
+
+    def test_WHEN_the_report_is_one_shards_THEN_nothing_is_posted(self):
+        fake = cli_gh()
+        code, _, err = run_cli(['sync', '--pr', '7', '--report',
+                                self.write({**report(), 'shard': 's1', 'read': []})],
+                               GitHub(run=fake))
+        self.assertEqual(code, 1)
+        self.assertIn("shard 's1', not a review", err)
+        self.assertEqual(fake.writes(), [])
+
     def test_WHEN_the_PR_is_release_integration_THEN_it_is_refused(self):
         fake = cli_gh({**PR7, 'baseRefName': 'production'})
         code, _, err = run_cli(['sync', '--pr', '7', '--report', self.write(report())],

@@ -218,6 +218,17 @@ class TestTheVerdict(GradingCase):
                       self.refused(report(findings=[PUNCTUATION], recommendation=CAPPED,
                                           capped='yes', coverage=COVERAGE)))
 
+    def test_a_capped_review_may_be_flagged_for_sharding(self):
+        rep = report(recommendation=CAPPED, findings=[], capped=True, coverage=COVERAGE,
+                     run_sharded=True)
+        self.assertTrue(self.passes(rep)['run_sharded'])
+
+    def test_a_full_review_flagged_for_sharding_is_refused(self):
+        rep = report(recommendation='Approve', findings=[], capped=False, coverage='all',
+                     run_sharded=True)
+        self.assertIn('`run_sharded` is set on a review that is not `capped`',
+                      self.refused(rep))
+
     def test_a_capped_review_with_a_medium_finding_still_sends_it_back(self):
         self.passes(report(findings=[NAMING], capped=True, coverage=COVERAGE))
 

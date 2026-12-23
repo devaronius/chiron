@@ -231,13 +231,22 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
                 raise core.InspectorError(
                     f'the report for shard {sid!r} has a finding without a known `severity` '
                     f'and a `slug`: {f!r}. Grade each shard report before merging it.')
-    commit, basis = _one(reports, 'commit'), _one(reports, 'basis')
-    head = the_plan.get('head') or ''
-    if commit and head and not (head.startswith(commit) or commit.startswith(head)):
-        raise core.InspectorError(
-            f'the shards reviewed {commit}, but the plan is for head {head[:12]}. Re-run '
-            '`shard` and the review at the current head.')
-    fingerprint = _one(reports, 'basis_fingerprint')
+    # Each shard names its head; a short and a full SHA of the same commit agree. With a
+    # plan head, each must be that head; without one, they must agree with each other.
+    head = (the_plan.get('head') or '').lower()
+    if head:
+        for r in reports:
+            c = str(r['commit']).lower()
+            if not (re.fullmatch(r'[0-9a-f]{7,64}', c) and head.startswith(c)):
+                raise core.InspectorError(
+                    f'shard {r["shard"]!r} reviewed {c}, but the plan is for head {head[:12]}. '
+                    'Re-run that shard at the plan\'s head.')
+        commit = head
+    else:
+        commit = _one(reports, 'commit')
+    # The basis line is prose each inspector writes; distinct ones are kept, not refused.
+    basis = ' | '.join(dict.fromkeys(str(r['basis']) for r in reports if r.get('basis')))
+    fingerprint = _one(reports, 'basis_fingerprint')  # criteria that changed mid-review
 
     findings: dict[tuple, dict] = {}
     for sid in [*ids, SEAM]:
@@ -317,9 +326,11 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
         report['commit'] = commit
     if fingerprint:
         report['basis_fingerprint'] = fingerprint
-    for key in ('ticket',):
-        if (value := _one(reports, key)) is not None:
-            report[key] = value
+    tickets = {str(r['ticket']) for r in reports if r.get('ticket') is not None}
+    if len(tickets) > 1:
+        raise core.InspectorError(f'the shard reports name different tickets: {sorted(tickets)}')
+    if tickets:
+        report['ticket'] = tickets.pop()
     return report
 
 
