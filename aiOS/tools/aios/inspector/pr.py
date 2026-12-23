@@ -272,6 +272,10 @@ def cmd_sync(client, config, args) -> str:
             f'PR {args.pr} is release integration ({gate}). Its QA is the release '
             'pipeline, not a per-finding review. Pass --force only if you mean it.')
     report = grading.load_report(args.report, args.pr)
+    if 'shard' in report:
+        raise core.InspectorError(
+            f'this is the report of shard {report["shard"]!r}, not a review. The orchestrator '
+            'merges every shard report with `merge` and posts that one.')
     check_changed(client, args.pr, report, config)
     if warning := basis_warning(client, report, ac_headings(config)):
         print(warning, file=sys.stderr)

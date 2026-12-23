@@ -179,6 +179,8 @@ done
                                               || bad "inspector scope hook installed"
 [ -f "$T/.claude/hooks/testbench-scope.py" ]  && ok "testbench scope hook installed" \
                                               || bad "testbench scope hook installed"
+[ -f "$T/aiOS/runbooks/review-orchestrator.runbook.md" ] && ok "review-orchestrator runbook installed" \
+                                              || bad "review-orchestrator runbook installed"
 [ -f "$T/aiOS/runbooks/inspector/severity-rules.toml" ] && ok "severity rules seeded" \
                                                         || bad "severity rules seeded"
 # The payload ships its own suites so a consumer can verify their copy after an upgrade.

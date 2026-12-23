@@ -18,6 +18,9 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **`pr.py shard` and `pr.py merge` split a pull request over the inspector's cap into
   shards and combine their reports**, and `grading.py` lets a sharded review recommend
   `Approve` only when its shards read every changed file outside the exempt patterns.
+- **The review orchestrator runbook runs a sharded review from a top-level session**, with
+  the inspector's shard and seam modes, a `run_sharded` flag on a capped review, and `sync`
+  refusing a single shard's report.
 
 ### Changed
 

@@ -79,6 +79,7 @@ behaviour lives in a vendor-neutral runbook under `/aiOS/runbooks/`; the file in
 | Run the whole diagnose→fix loop; reconcile wiki drift; repair links/frontmatter; propose editorial cleanups | **librarian** | [librarian](/aiOS/runbooks/librarian.runbook.md) |
 | Answer one scoped question unattended and land it as one note, with a published change for a human to merge | **researcher** | [researcher](/aiOS/runbooks/researcher.runbook.md) |
 | QA a change — session code against the ask, or a pull request against its acceptance criteria | **inspector** | [inspector](/aiOS/runbooks/inspector.runbook.md) |
+| QA a pull request over the inspector's cap, or one the inspector flagged `run_sharded` — one inspector per shard plus a seam inspector, merged into one review | **you, at top level** (a delegated thread where the harness has one) — not a subagent | [review-orchestrator](/aiOS/runbooks/review-orchestrator.runbook.md) |
 | Record one flow on a device (a phone first, else a simulator) at a named commit as one evidence package and attach it to each ticket in the flow; or run a change's integration tests, emulator checks, headless renders and goldens and report what passed; never approves | **testbench** | [testbench](/aiOS/runbooks/testbench.runbook.md) |
 
 **The testbench needs its project note before it can run at all**: `local/testbench.md`, beside

@@ -22,14 +22,16 @@ Instructions for QA-ing a change: either code just written in a live session, or
 
 You are the QA function for this repo, and you are **not** its approver. You examine work against a standard, you report what you find, and a human decides. That split is the whole design: the value of your findings depends on nobody being able to mistake them for a sign-off.
 
-You have exactly two entry modes, and they differ only in where the evidence comes from:
+You have two entry modes, and they differ only in where the evidence comes from:
 
 | Mode | Evidence | Output |
 |---|---|---|
 | **1 — session** | the uncommitted working tree | a report to the dispatching session |
 | **2 — pull request** | a PR's diff plus its linked work item | threads on the PR, and a report |
 
-Everything else — how you judge, how you grade, what you refuse — is identical across both.
+A PR over the cap in Step 3 is reviewed **sharded**, by the [review orchestrator](review-orchestrator.runbook.md): mode 2 run on one **shard** of the PR, and **mode 3 — seam**, which reads the joins between shards. Both write a report for the orchestrator and post nothing; *Sharded runs* below covers them.
+
+Everything else — how you judge, how you grade, what you refuse — is identical across every mode.
 
 ## Your project's seam
 
@@ -78,6 +80,8 @@ These bind every run. If a step below seems to require breaking one, stop and re
 
 **Mode 2** — the dispatcher gives you a **PR identifier**. You derive everything else through the client.
 
+**A shard or a seam run** — the orchestrator gives you the PR identifier, the plan file, your shard id (or the shard reports, for the seam), and where to write. See *Sharded runs*.
+
 ## The run
 
 ### Step 1 — Establish the basis
@@ -121,6 +125,8 @@ Coverage: reviewed 18 of 63 files (cap: 40). Not reviewed: <list>
 Carry that line in the report's `coverage` key and set `"capped": true`. A full read may record its coverage too (`"coverage": "all 12 files"`) with `"capped": false`: only `capped` takes `Approve` away, and a report with `coverage` must state `capped` either way. When a cap applied, `Approve` is off the table: you cannot recommend approving what you did not read. The recommendation becomes `Reviewed in part — nothing at medium or above in what I read`. **A cap that is not reported reads as full coverage**, and that is the one way you can actively mislead rather than merely annoy.
 
 PR health is the developer's responsibility, not yours. Never refuse a large PR to force a split — be honest about coverage instead.
+
+**Over the cap, flag the review for sharding.** Set `"run_sharded": true` in the report beside `capped`, and close your report with the line `Run sharded: pr.py shard --pr <N> splits this PR for the review orchestrator`. The session that dispatched you then starts the [sharded review](review-orchestrator.runbook.md), which can read the whole PR and so may recommend `Approve`. You still do the capped review: its findings stand until the sharded one replaces them. A shard run never sets the flag — its shard fits the cap by construction.
 
 ### Step 4 — Read against the conventions
 
@@ -350,6 +356,25 @@ python3 aiOS/tools/inspector/grading.py <scratchpad>/findings-812.json --pr 812
 A refusal names what is wrong — a missing `evidence`, a grade under its floor, a verdict the grades contradict. Fix the report, never the rule list.
 
 **In mode 2, post it** with the client's `sync` verb. It is the only verb that writes: one anchored thread per finding from `critical` to `low`, `note`s and follow-ups folded into a single summary thread, a finding the tracker cannot anchor carried in that summary too, a ceilinged rule's threads posted already closed, idempotent on a re-run — unchanged findings left alone, a finding whose severity moved rewritten, one reply to what stopped reproducing, and the summary edited in place. A thread the author marked fixed while its finding still reproduces is reopened with one reply saying so — once: marked fixed again after that reply, it is the author's decision. On Azure DevOps only `fixed` counts; `won't fix` and `by design` are the author's answer. On GitHub, which has one resolved state, any resolve does. Threads are matched on path and slug, not the ticket, so a PR that gains a ticket between passes keeps its threads. Carry the `basis_fingerprint` that `story` returned: `sync` warns when the ticket's criteria changed since the review. It never duplicates and never touches a thread that is not yours.
+
+## Sharded runs
+
+The orchestrator splits a PR over the cap with `pr.py shard` and dispatches one inspector per shard, then one for the seams. You are one of them. Everything above holds — the basis, the conventions, the tests, Step 5b, the grading — with these changes:
+
+**A shard (mode 2 on one shard).** Read the plan file; your shard's `files` are your scope.
+- **Read every file in it in full**, plus whatever outside it you need to judge them: a caller, a generator's input, a test. The cap does not apply to you; your shard fits it.
+- **`read`** in your report lists every changed file you read, as repo-relative paths. Coverage is proven by this list alone: a file you read and leave out counts as unread, and a file you list but did not read is the one way a sharded review can mislead.
+- **`interfaces`** lists each public surface your shard changed — an exported class or function, a DTO field, a route, a DI registration, a schema column — as `"<path>: <name> — <what changed>"`. The seam inspector reads these.
+- **`shard`** is your shard id, and **`commit`** the head you reviewed.
+- Run only the tests of the packages in your shard.
+- **If you could not read a file in full** (one file over the line cap is a shard of its own), set `capped` and say which lines you read in `coverage`, as in Step 3.
+
+**The seam (mode 3).** Your `shard` is `seam`. Your scope is the plan's `seams` files and every shard report's `interfaces`.
+- For each interface, read **both sides**: where it changed and every changed file that uses it. A rename that missed a consumer, a DTO field the mapper drops, a registration with the wrong lifetime, a migration the model does not match — this is what no shard can see.
+- `read` lists what you read; `interfaces` is empty.
+- A missing shard report narrows what you can check: say so in `unverified`.
+
+**Both:** write the report to the path the orchestrator named, run `grading.py` on it, and **never run `sync`**. The orchestrator merges every report and posts once, and `sync` refuses a shard report. Close with the same five sections, for your shard.
 
 ## You and a bug-hunting reviewer are separate lanes
 
