@@ -7,6 +7,14 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Changed
+
+- **The live task-flow panel (`open-items.py --serve` / `--show`) draws the effort as a
+  radial skill tree** in plain SVG with no CDN, laid out by a new `layout.py`, with hover
+  tracing and a pinned drawer per item, while the committed `## Task flow` mermaid is unchanged.
+
 ## [4.15.0] — 2026-12-23
 
 ### Added

@@ -2084,21 +2084,53 @@ class TestServeTheTaskFlow(unittest.TestCase):
         self.flow()
         self.assertEqual(self.bases, ['origin/main'])
 
-    def test_the_flow_carries_the_mermaid_and_the_frontier(self):
+    def test_the_flow_carries_the_nodes_and_the_frontier(self):
         flow = self.flow()
-        self.assertIn('N3e103343', flow.get('mermaid', ''))
+        self.assertEqual([n['id'] for n in flow['nodes']], ['3e103343'])
         self.assertEqual([i['id'] for i in flow.get('frontier', [])], ['3e103343'])
 
-    def test_the_flow_carries_each_nodes_description_for_its_tooltip(self):
-        self.assertEqual(self.flow().get('nodes'), [
-            {'id': '3e103343', 'title': 'pick the PIN length', 'desc': 'pick the PIN length'}])
+    def test_the_flow_no_longer_carries_mermaid(self):
+        # The panel draws its own skill tree; mermaid is the committed note's only.
+        self.assertNotIn('mermaid', self.flow())
+
+    def test_each_node_carries_its_place_and_what_the_drawer_shows(self):
+        node = self.flow()['nodes'][0]
+        self.assertEqual({k: node[k] for k in ('id', 'title', 'desc', 'kind', 'type',
+                                               'assignee', 'src', 'trail', 'starter')},
+                         {'id': '3e103343', 'title': 'pick the PIN length',
+                          'desc': 'pick the PIN length', 'kind': 'frontier',
+                          'type': 'grilling', 'assignee': 'stefan',
+                          'src': 'efforts/works/onboarding.md', 'trail': [],
+                          'starter': True})
+        self.assertIsInstance(node['x'], float)
+        self.assertIsInstance(node['y'], float)
+
+    def test_the_centre_counts_done_and_total(self):
+        self.items.append(oi.Item(desc='name the screen', status='done', due='', raised='',
+                                  owner='onboarding', src='efforts/works/onboarding.md'))
+        flow = self.flow()
+        self.assertEqual((flow['done'], flow['total']), (1, 2))
 
     def test_each_request_rescans_so_a_claim_shows_up(self):
         self.flow()
         self.claims[oi.item_id('pick the PIN length')] = 't3/other'
         flow = self.flow()
         self.assertEqual(flow.get('frontier'), [])
-        self.assertIn('claimed', flow.get('mermaid', ''))
+        self.assertEqual(flow['nodes'][0]['kind'], 'claimed')
+        self.assertEqual(flow['nodes'][0]['claimed_by'], 't3/other')
+
+    def test_the_page_draws_offline(self):
+        # Nothing fetched from a CDN: the panel must draw with no network (AC6).
+        page = self.get('/')
+        self.assertNotIn('://', page.replace('http://www.w3.org/2000/svg', ''))
+        self.assertNotIn('<script src', page)
+        self.assertNotIn('mermaid', page)
+        self.assertIn('<svg', page)
+
+    def test_the_page_offers_the_claim_command_and_writes_nothing(self):
+        page = self.get('/')
+        self.assertIn('open-items.py --claim', page)
+        self.assertNotIn('method: "POST"', page)
 
     def test_the_page_polls_the_flow(self):
         page = self.get('/')

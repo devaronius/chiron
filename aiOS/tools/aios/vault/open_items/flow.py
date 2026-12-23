@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import html
 import http.server
 import json
 import re
@@ -9,10 +10,11 @@ import threading
 import time
 from pathlib import Path
 
-from aios.vault.open_items import graph
+from aios.vault.open_items import graph, layout
 from aios.vault.open_items.claims import claims_dir, read_claims
+from aios.vault.open_items.skill_tree import PAGE
 from aios.vault.open_items.items import (Item, approved, blockers_done, efforts_done, item_id, scan,
-                                        seen_by, sort_key, ticket_of)
+                                        scoped_out, seen_by, sort_key, ticket_of)
 
 
 def carriers(items) -> dict[str, list[Item]]:
@@ -117,7 +119,7 @@ def short_title(it: Item, words: int = 8) -> str:
     return " ".join(cut[:words]) + ("…" if len(cut) > words else "")
 
 
-def flow_model(items, effort: str, claims: dict[str, str]) -> dict:
+def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False) -> dict:
     """One effort's fog questions as the task-flow model `graph.render` draws.
 
     Fill is the `needs::` type, the state is where the item stands: done, claimed,
@@ -130,11 +132,17 @@ def flow_model(items, effort: str, claims: dict[str, str]) -> dict:
     An effort blocker (`[blocked-by:: [[effort]]]`) is an `outside` node too, showing that
     effort's status and open count. The other side is drawn as well: each open item on
     another map that waits on this effort is an `outside` node the map box `holds`.
+
+    With [cut], an item closed as scoped out (`items.scoped_out`) is `removed` rather than
+    done. Only the live panel asks for it: the committed task flow keeps drawing it done,
+    so no note's graph block changes until the panel's reading is chosen for it too.
     """
     mine = [i for i in items if i.owner == effort]
     by_ticket = carriers(items)
 
     def kind(i: Item) -> str:
+        if cut and scoped_out(i):
+            return "removed"
         if i.status == "done":
             # A plan done without a person's approval still waits on that person.
             return "done" if approved(i) else "blocked"
@@ -202,21 +210,49 @@ def flow_model(items, effort: str, claims: dict[str, str]) -> dict:
     }
 
 
+TICKET_LINK_RE = re.compile(r"Tracked as \[#(\d+)\]\(([^)\s]+)\)")
+
+
 def flow_json(effort: str, source: Path, *, self_handle: str,
               base: str | None = None) -> dict:
-    """A fresh scan of one effort: the mermaid source, its legend and the frontier;
-    [base] is the branch efforts merge into, as `scan` takes it."""
+    """A fresh scan of one effort as the side panel draws it: each node with its place on
+    the wheel (`layout.place`) and what the drawer shows, the edges, and the frontier;
+    [base] is the branch efforts merge into, as `scan` takes it.
+
+    Read-only, like the server: nothing here writes.
+    """
     today = dt.date.today()
     items, claims = scan(today, source, base=base), read_claims(today)
-    model = flow_model(items, effort, claims)
-    text = graph.render(model)
-    fenced, _, legend = text.partition("```\n")
+    model = flow_model(items, effort, claims, cut=True)
+    wheel = layout.place(model)
+    by_id = {item_id(i.desc): i for i in items if i.owner == effort}
+
+    def node(n: dict) -> dict:
+        i, at = by_id[n["id"]], wheel["nodes"][n["id"]]
+        link = TICKET_LINK_RE.search(i.desc)
+        # A blocked item waits on a person when it says so, or is a plan nobody approved.
+        person = n["kind"] == "blocked" and (i.status == "blocked" or i.status == "done")
+        return {"id": n["id"], "title": n["title"], "desc": i.desc, "kind": n["kind"],
+                "type": n["type"], "assignee": i.assignee, "claimed_by": claims.get(n["id"], ""),
+                "person": person, "src": i.src, "trail": i.trail,
+                "ticket": ticket_of(i.desc), "ticket_url": link.group(2) if link else "",
+                "x": at["x"], "y": at["y"], "depth": at["depth"], "chain": at["chain"],
+                "starter": at["starter"], "label": at["label"]}
+
     return {
         "effort": effort,
-        "nodes": [{"id": n["id"], "title": n["title"], "desc": n["desc"]}
-                  for n in model["nodes"]],
-        "mermaid": fenced.removeprefix("```mermaid\n"),
-        "legend": legend.strip(),
+        "done": sum(1 for n in model["nodes"] if n["kind"] == "done"),
+        # A scoped-out item leaves the total too, as the morning summary's rings count it.
+        "total": sum(1 for n in model["nodes"] if n["kind"] != "removed"),
+        "inner": wheel["inner"], "outer": wheel["outer"], "radius": wheel["radius"],
+        "nodes": [node(n) for n in model["nodes"]],
+        "outside": [{**o, **{k: wheel["outside"][o["id"]][k] for k in ("x", "y")}}
+                    for o in model["outside"]],
+        "edges": [list(e) for e in model["edges"]],
+        "map_id": graph.MAP_ID,
+        "types": {t: {"live": v[0], "dim": v[1], "stroke": v[2]}
+                  for t, v in graph.TYPE_STYLES.items()},
+        "states": {k: {"glyph": v[0], "words": v[1]} for k, v in graph.GRAPH_STATES.items()},
         "frontier": [{"id": item_id(i.desc), "desc": i.desc, "needs": i.needs,
                       "assignee": i.assignee}
                      for i in frontier(items, effort, claims, today,
@@ -224,76 +260,8 @@ def flow_json(effort: str, source: Path, *, self_handle: str,
     }
 
 
-# The side-panel page. It polls and redraws only when the flow changed, so the panel
-# does not flicker every few seconds while nothing moves.
-FLOW_PAGE = """<!doctype html>
-<html><head><meta charset="utf-8"><title>{{effort}} · task flow</title>
-<style>
-  body { font: 14px -apple-system, system-ui, sans-serif; margin: 16px;
-         background: #1e1e1e; color: #ddd; }
-  h1 { font-size: 16px; margin: 0 0 8px; }
-  #stamp, #legend { color: #999; font-size: 12px; }
-  #flow { margin: 12px 0; }
-  li { margin: 4px 0; }
-  dt { margin-top: 8px; color: #8ecae6; font-family: ui-monospace, monospace; }
-  dd { margin: 2px 0 0 0; color: #bbb; }
-  code { color: #8ecae6; }
-</style></head>
-<body>
-<h1>{{effort}}</h1>
-<div id="stamp">loading…</div>
-<div id="flow"></div>
-<div id="legend"></div>
-<h1>Frontier</h1>
-<ol id="frontier"></ol>
-<h1>All items</h1>
-<dl id="items"></dl>
-<script type="module">
-import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
-mermaid.initialize({ startOnLoad: false, theme: "dark" });
-let last = "";
-async function refresh() {
-  try {
-    const flow = await (await fetch("/flow.json", { cache: "no-store" })).json();
-    document.getElementById("stamp").textContent =
-      "updated " + new Date().toLocaleTimeString();
-    const key = JSON.stringify([flow.mermaid, flow.frontier, flow.nodes]);
-    if (key === last) return;
-    last = key;
-    const { svg } = await mermaid.render("g" + Date.now(), flow.mermaid);
-    document.getElementById("flow").innerHTML = svg;
-    // A node shows its short title; hovering it shows the whole description.
-    const descs = Object.fromEntries(flow.nodes.map(n => [n.id, n.desc]));
-    for (const g of document.querySelectorAll("#flow g.node")) {
-      const id = (g.id.match(/N([0-9a-f]{8})/) || [])[1];
-      if (!descs[id]) continue;
-      const tip = document.createElementNS("http://www.w3.org/2000/svg", "title");
-      tip.textContent = descs[id];
-      g.prepend(tip);
-    }
-    document.getElementById("items").replaceChildren(...flow.nodes.flatMap(n => {
-      const dt = document.createElement("dt"), dd = document.createElement("dd");
-      dt.textContent = n.id + " · " + n.title;
-      dd.textContent = n.desc;
-      return [dt, dd];
-    }));
-    document.getElementById("legend").textContent = flow.legend;
-    const list = document.getElementById("frontier");
-    list.replaceChildren(...flow.frontier.map(i => {
-      const li = document.createElement("li");
-      li.innerHTML = "<code>" + i.id + "</code> ";
-      li.append(i.desc + (i.needs ? " — needs:: " + i.needs : ""));
-      return li;
-    }));
-  } catch (e) {
-    document.getElementById("stamp").textContent = "server unreachable: " + e;
-  }
-}
-refresh();
-setInterval(refresh, 3000);
-</script>
-</body></html>
-"""
+# The side-panel page: the skill tree, drawn from `/flow.json` (skill_tree.py).
+FLOW_PAGE = PAGE
 
 
 def make_server(effort: str, port: int, source: Path, *, self_handle: str,
@@ -311,7 +279,8 @@ def make_server(effort: str, port: int, source: Path, *, self_handle: str,
                 self.send_error(403)
                 return
             if self.path == "/":
-                body, kind = FLOW_PAGE.replace("{{effort}}", effort), "text/html"
+                body = FLOW_PAGE.replace("{{effort}}", html.escape(effort))
+                kind = "text/html"
             elif self.path == "/alive":
                 # `--panel`'s liveness check: names the effort, and is not a poll, so it
                 # never keeps a server with no tab open from idling out.
