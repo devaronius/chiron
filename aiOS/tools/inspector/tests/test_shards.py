@@ -226,6 +226,20 @@ class GivenShardReports(unittest.TestCase):
         with self.assertRaises(core.InspectorError):
             self.merged(*self.full())
 
+    def test_WHEN_the_plan_has_a_head_and_one_shard_names_no_commit_THEN_refused(self):
+        self.plan['head'] = 'abc1234ffff'
+        quiet = shard_report('s2', self.s2)
+        del quiet['commit']
+        with self.assertRaises(core.InspectorError) as caught:
+            self.merged(shard_report('s1', self.s1), quiet, shard_report('seam', []))
+        self.assertIn("'s2' names no `commit`", str(caught.exception))
+
+    def test_WHEN_findings_is_not_a_list_THEN_refused_by_name(self):
+        bad = shard_report('s1', self.s1)
+        bad['findings'] = None
+        with self.assertRaises(core.InspectorError):
+            self.merged(bad, shard_report('s2', self.s2), shard_report('seam', []))
+
     def test_WHEN_the_commit_is_the_plans_head_abbreviated_THEN_it_merges(self):
         self.plan['head'] = 'abc1234ffff'
         self.assertEqual(self.merged(*self.full())['commit'], 'abc1234')

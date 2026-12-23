@@ -220,6 +220,12 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
                 f'the report for shard {sid!r} has no `read` list: a sharded review proves '
                 'its coverage by what each shard says it read')
         seen[sid] = r
+        if the_plan.get('head') and not r.get('commit'):
+            raise core.InspectorError(
+                f'the report for shard {sid!r} names no `commit`: each shard says which head '
+                'it reviewed, so a stale one cannot merge unseen')
+        if not isinstance(r.get('findings', []), list):
+            raise core.InspectorError(f'the report for shard {sid!r} has no `findings` list')
         for f in r.get('findings', []):
             if not isinstance(f, dict) or f.get('severity') not in SEVERITIES or not f.get('slug'):
                 raise core.InspectorError(
