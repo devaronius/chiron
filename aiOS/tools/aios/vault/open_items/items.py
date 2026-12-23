@@ -26,6 +26,12 @@ BRANCH_RE = re.compile(r"\[branch::\s*([^\]\s]+)\s*\]")
 # A person's approval of a `needs:: plan` item, on an indented line under it:
 # `→ <date> approved: <person>`. Only a plan reads it; the build waits on it (#150).
 APPROVAL_RE = re.compile(r"^\s+→\s*\S+\s+approved:\s*\**([\w.-]+)")
+# Any dated line under an item, `→ <date> <what happened>`: its history, as the side
+# panel's drawer lists it.
+TRAIL_RE = re.compile(r"^\s+(→.*\S)\s*$")
+# An item closed as scoped out: `→ <date> scoped out: …` under it (wayfinder's
+# *Propagation*), read as the morning summary's `maps.py` reads it.
+SCOPED_OUT_RE = re.compile(r"^→\s*\S+\s+scoped out\b[^:]*:")
 
 # `agent` is a reserved literal, deliberately not configurable — the routing table names
 # it directly, and a vault that could rename it would need every runbook reworded too.
@@ -38,11 +44,12 @@ NO_DUE = "9999-12-31"
 class Item:
     __slots__ = ("desc", "status", "due", "raised", "owner", "assignee", "src",
                  "needs", "after", "step", "title", "blocked_by", "completed", "efforts",
-                 "branch", "read_from", "away", "home", "approved")
+                 "branch", "read_from", "away", "home", "approved", "trail")
 
     def __init__(self, desc, status, due, raised, owner, src, assignee="",
                  needs="", after=(), step="", title="", blocked_by=(), completed="",
-                 efforts=(), branch="", read_from="", away=False, home=None, approved=""):
+                 efforts=(), branch="", read_from="", away=False, home=None, approved="",
+                 trail=()):
         self.desc, self.status, self.due = desc, status, due
         self.raised, self.owner, self.src = raised, owner, src
         self.assignee = assignee
@@ -71,6 +78,8 @@ class Item:
         self.home = status if home is None and not read_from else home
         # Who approved a plan, from the `→ <date> approved: <person>` line under it.
         self.approved = approved
+        # The dated `→` lines under the item, in order, as written.
+        self.trail = list(trail)
 
     def age(self, today: dt.date):
         if not self.raised:
@@ -172,6 +181,11 @@ def seen_by(waiter: Item, blocker: Item) -> str | None:
     if not blocker.read_from or (waiter.branch and waiter.branch == blocker.branch):
         return blocker.status
     return blocker.home
+
+
+def scoped_out(it: Item) -> bool:
+    """Closed as scoped out: done, with a `→ <date> scoped out: …` line under it."""
+    return it.status == "done" and any(SCOPED_OUT_RE.match(t) for t in it.trail)
 
 
 def is_plan(it: Item) -> bool:
@@ -622,6 +636,9 @@ def scan_notes(notes: list[tuple[str, str]],
                 approval = APPROVAL_RE.match(line)
                 if approval and last is not None:
                     last.approved = approval.group(1)
+                trail = TRAIL_RE.match(line)
+                if trail and last is not None:
+                    last.trail.append(trail.group(1))
                 elif not line.strip() or not line[0].isspace():
                     last = None                # a blank or unindented line ends the item
                 continue

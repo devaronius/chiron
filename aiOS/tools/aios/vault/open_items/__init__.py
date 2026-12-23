@@ -39,6 +39,8 @@ The package, one concern per module:
   claims    this machine's same-day claims: read, write, release
   flow      wayfinder's view of one effort: frontier, coverage, task flow, live panel
   graph     the task flow as mermaid, and its splice into the effort note
+  layout    where the live panel's skill tree puts each node, wheel by wheel
+  skill_tree the live panel's page: the skill tree in plain SVG
   dispatch  where each frontier item goes when it is handed off
   edit      closing an item or adding to its trail without rewording it
   ledger    the ledger table and the lane digests, as Markdown, text and JSON
@@ -54,15 +56,15 @@ from aios.vault.open_items.flow import (
     serve_until_idle, short_title)
 from aios.vault.open_items.items import (
     AGENT, BACKTICKED, CALLOUT_RE, FENCE_RE, FIELD_RE, GLYPH, GLYPH_RE, Item, NO_DUE, PATHISH,
-    TASK_RE, TICKET_RE, assignee_for, bare_path_re, blockers_done, clean_desc, dangling_after,
+    SCOPED_OUT_RE, TASK_RE, TICKET_RE, assignee_for, bare_path_re, blockers_done, clean_desc, dangling_after,
     approved, dedupe, is_plan, efforts_done, unapproved_plans, unknown_efforts, untethered_stories, is_ready, is_ripe, is_view,
     item_id, lane_items, lane_of, malformed_due_items, owner_of, path_roots, paths_in, scan,
-    sort_key, ticket_of, why_ripe)
+    scoped_out, sort_key, ticket_of, why_ripe)
 from aios.vault.open_items.ledger import lane_json, ledger_path, render, render_lane
 
 __all__ = [
     'AGENT', 'BACKTICKED', 'CALLOUT_RE', 'FENCE_RE', 'FIELD_RE', 'GLYPH', 'GLYPH_RE', 'Item',
-    'NO_DUE', 'PATHISH', 'TASK_RE', 'TICKET_RE', 'assignee_for', 'bare_path_re',
+    'NO_DUE', 'PATHISH', 'SCOPED_OUT_RE', 'scoped_out', 'TASK_RE', 'TICKET_RE', 'assignee_for', 'bare_path_re',
     'approved', 'is_plan', 'blockers_done', 'clean_desc', 'path_roots', 'efforts_done',
     'unapproved_plans', 'unknown_efforts',
     'redraw_graphs',
