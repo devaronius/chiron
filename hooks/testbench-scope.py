@@ -31,7 +31,8 @@ Two rules:
           project's toolchain (`buildCommands`); the device CLI (`deviceCli`); and adb in
           three fixed forms.
   Write — the session scratchpad only, never inside a `.git` directory, and never inside
-          a worktree, where the toolchain would run what was written. A `>` redirect and
+          a worktree, where the toolchain would run what was written — but for a file
+          `scratchFiles` lists, through the Write tool alone. A `>` redirect and
           every path the device CLI writes get the same rule; `git worktree add` and
           `remove` the scratchpad rule; all judged where the OS lands them, symlinks
           followed.
@@ -81,8 +82,22 @@ interpreter such as `node`, …) is refused in `buildCommands` and `deviceCli` w
 `xcrun curl` would walk around every rule here (QA on chiron PR 153).
 A project narrows its toolchain and device CLI further in `local/testbench_toolchain.py`,
 the inspector's seam under its own name: `refuse_toolchain(words, where, scope)` returns
-None or the refusal, for a command this hook already allowed. The inspector's
-`local/inspector_toolchain.py` is not read here.
+None or the refusal, for a command this hook already allowed. `scope.line` holds every
+command of the call, `scope.index` this one's place and `scope.joins` the operators between
+them, so a rule can tie a step to the one before it; a wrapper's own steps (a script runner's body) are judged by handing each to
+`scope.refuse_bash` (chiron#174). The inspector's `local/inspector_toolchain.py` is not
+read here.
+
+The checks (chiron#174). The same toolchain runs a project's tests, analysers and emulator
+checks for the runbook's *Checks* procedure: they are `buildCommands` prefixes like any
+other (`flutter test`, `melos run check:`), under every rule above. A throwaway test that
+renders a screen headlessly is the one file the testbench may write inside its worktree,
+with the Write tool, when the project lists its glob in `agents.testbench.scratchFiles`
+and the branch does not track that file in any spelling. **Listing one turns every Bash
+rule here into a promise for whatever that test does**: a test runner runs it as though
+the branch held it, so code the testbench wrote can reach the network or run a program.
+A project lists one only when it accepts that, and the runbook keeps the test off any
+backend.
 
 The device CLI (`agents.testbench.deviceCli`). Each entry is a command head, matched
 exactly as spelled — an absolute path, or a bare name the shell finds on PATH. A leading
@@ -113,6 +128,7 @@ Exit codes (PreToolUse contract):
 """
 from __future__ import annotations
 
+import fnmatch
 import json
 import pathlib
 import os
@@ -1022,7 +1038,8 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
     (`npm exec -c …`, `pnpm dlx`, `bundle exec git …`) are refused, and so is a path
     argument that lands outside the worktree (`dart run <scratchpad file>`, `gradle -I
     <file>`). Writes into the worktree are refused too (`refuse_file_write`), so the
-    committed code is what runs (QA on chiron PR 153).
+    committed code is what runs (QA on chiron PR 153) — and, when the project lists one,
+    a `scratchFiles` test the testbench wrote.
     """
     if not in_review_tree('.', where) or not in_scratchpad(where):
         return (f'Run `{words[0]}` in the worktree you made under your scratchpad (`cd '
@@ -1066,12 +1083,24 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
 PROJECT_TOOLCHAIN = pathlib.Path(__file__).resolve().parent / 'local' / 'testbench_toolchain.py'
 
 
-def refuse_project_toolchain(words: list[str], where: pathlib.Path) -> str | None:
+def refuse_project_toolchain(words: list[str], where: pathlib.Path,
+                             line: tuple = (), index: int = 0,
+                             joins: tuple = ()) -> str | None:
     """What the project's `refuse_toolchain(words, where, scope)` says of a build command or
     device CLI command this hook already allowed: None to allow it, or the refusal. The
     inspector's seam, under its own file name: `scope` holds this hook's names
-    (`in_scratchpad`, `in_review_tree`). No file, no further rule; a file that cannot be
-    loaded or run refuses, since its rules are then unknown."""
+    (`in_scratchpad`, `in_review_tree`, `refuse_bash`), plus `line`, every command of the
+    call as words (`timeout` taken off), `index`, this command's place in it, and `joins`,
+    the operator after each command but the last (`&&` or `|`), so a rule can tie one step
+    to the one finished before it (an install only after its build): a step joined by `|`
+    runs at the same time as the one before, and a `cd` between two steps is a command of
+    the line too, so a rule looks past it.
+
+    A wrapper that runs steps of its own (a script runner's body, an emulator's `exec`
+    script) is judged by handing each step to `scope.refuse_bash(step, where)`, as though
+    the testbench had typed it; a rule that does so bounds its own depth. No file, no
+    further rule; a file that cannot be loaded or run refuses, since its rules are then
+    unknown."""
     if not PROJECT_TOOLCHAIN.is_file():
         return None
     try:
@@ -1080,7 +1109,9 @@ def refuse_project_toolchain(words: list[str], where: pathlib.Path) -> str | Non
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         import types
-        reason = module.refuse_toolchain(words, where, types.SimpleNamespace(**globals()))
+        reason = module.refuse_toolchain(words, where, types.SimpleNamespace(
+            **globals(), line=tuple(tuple(w) for w in line), index=index,
+            joins=tuple(joins)))
     except Exception as error:
         return (f'{PROJECT_TOOLCHAIN.name} in the hooks\' local/ folder holds this project\'s '
                 f'toolchain rules and could not be used ({type(error).__name__}: {error}), so '
@@ -1388,10 +1419,10 @@ def refuse_device(words: list[str], cwd: pathlib.Path) -> str | None:
                 'can point the CLI at another device; run it from a folder without one.')
     for path, plain in _device_writes(words):
         landed = _land(path, cwd)
-        if (plain and words[1:2] == ['install'] and _in_worktree(landed)
+        if (plain and words[1:2] in (['install'], ['reinstall']) and _in_worktree(landed)
                 and in_scratchpad(landed) and landed.exists()
                 and landed.name.lower().endswith(APP_BUILDS)):
-            continue    # `install` of an app a worktree built: a read
+            continue    # `install` or `reinstall` of an app a worktree built: a read
         reason = refuse_file_write(path, cwd)
         if reason:
             return (f'`{words[0]}` writes its recordings and screenshots where you point it, '
@@ -1561,7 +1592,7 @@ def refuse_bash(command: str, cwd: pathlib.Path | None = None) -> str | None:
         if head in BUILD_HEADS or device:
             reason = ((refuse_build(words, cwd) if head in BUILD_HEADS else None)
                       or (refuse_device(words, cwd) if device else None)
-                      or refuse_project_toolchain(words, cwd))
+                      or refuse_project_toolchain(words, cwd, parsed, index, joins))
             if reason:
                 return reason
             continue
@@ -1663,20 +1694,70 @@ def _in_worktree(path) -> bool:
     return any(root != repo and _within(landed, root) for root in _registered_roots())
 
 
-def refuse_file_write(path: str, cwd: pathlib.Path | None = None) -> str | None:
+#: The files the testbench may write into its own worktree with the Write tool, as globs
+#: relative to the worktree's root, `*` within one path segment: a throwaway test that
+#: renders a screen headlessly (`apps/*/test/zz_*_test.dart`). `agents.testbench.scratchFiles`,
+#: empty by default. Such a file runs as though the branch held it, which is the point and
+#: the cost: what it does is the testbench's to keep (no backend, no network). Never a file
+#: the branch tracks, never through a redirect or the device CLI.
+SCRATCH_FILES = _names(_AGENTS.get('scratchFiles'))
+
+
+def _scratch_file(landed: pathlib.Path) -> str | None:
+    """None when [landed], inside a worktree, matches a `scratchFiles` glob and is not a
+    file the branch tracks; otherwise why not."""
+    root = next((r for r in sorted(_registered_roots(), key=len, reverse=True)
+                 if _within(landed, r)), None)
+    if root is None or not SCRATCH_FILES:
+        return 'no scratch file is listed'
+    rel = os.path.relpath(landed, root)
+    parts = pathlib.PurePath(rel).parts
+    # A glob whose file name is all wildcards and dots (`*`, `test/*`, `*.*`) would grant
+    # any file of a folder, a build file included, so it matches nothing; so does one with a
+    # bracket expression (`[!_]*`), which can say the same (QA on chiron PR 175).
+    if not any(len(segs) == len(parts) and re.sub(r'[*?.]', '', segs[-1])
+               and not any(c in glob for c in '[]')
+               and all(fnmatch.fnmatchcase(part, seg) for part, seg in zip(parts, segs))
+               for glob, segs in ((g, g.split('/')) for g in SCRATCH_FILES)):
+        return f'it matches none of `agents.testbench.scratchFiles` ({", ".join(SCRATCH_FILES)})'
+    # Tracked, in any case: macOS opens `zz_KEPT_test.dart` as the tracked `zz_kept_test.dart`,
+    # and a plain `ls-files` compares case-sensitively. Only a clean, empty answer allows the
+    # write; git failing for any reason refuses it. No `GIT_*` from the environment and
+    # fsmonitor off, as `_links_out` runs it (QA on chiron PR 175).
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    try:
+        listed = subprocess.run(['git', '-C', root, '-c', 'core.fsmonitor=false', 'ls-files',
+                                 '-z', '--', f':(icase,literal){rel}'],
+                                capture_output=True, env=env, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return 'git could not say whether the branch tracks it'
+    if listed.returncode != 0:
+        return 'git could not say whether the branch tracks it'
+    if listed.stdout:
+        return 'the branch tracks it, in some spelling, and the build would then run your copy'
+    return None
+
+
+def refuse_file_write(path: str, cwd: pathlib.Path | None = None,
+                      scratch: bool = False) -> str | None:
     """The Write rule, and never into a worktree: the toolchain runs the code there, so a
     file the testbench wrote into one would run as if the branch held it (QA on chiron PR
     153). Used for the Write tool, redirects and the device CLI's paths — not for `git
-    worktree add`, whose target is a worktree by design."""
+    worktree add`, whose target is a worktree by design. [scratch] is the Write tool's
+    call alone: it may place a `scratchFiles` file in a worktree under the scratchpad."""
     cwd = cwd or pathlib.Path.cwd()
     reason = refuse_write(path, cwd)
     if reason is None and path and _land(path, cwd).name.lower() in DEVICE_CONFIG_FILES:
         reason = (f'{path} is a config file the device CLI reads by itself, and it can point '
                   'the CLI at another device; the testbench never writes one.')
     if reason is None and path and _in_worktree(_land(path, cwd)):
-        reason = (f'{path} is inside a worktree, where the toolchain runs what it finds. Write '
-                  'only into the evidence package or your working notes, outside every '
-                  'worktree; the build runs what the branch holds.')
+        why = _scratch_file(_land(path, cwd)) if scratch else 'it is not the Write tool'
+        if why is not None:
+            reason = (f'{path} is inside a worktree, where the toolchain runs what it finds. '
+                      'Write only into the evidence package or your working notes, outside '
+                      'every worktree; the build runs what the branch holds. Only a file the '
+                      'project lists in `agents.testbench.scratchFiles` may be written there, '
+                      f'with the Write tool ({why}).')
     return reason
 
 
@@ -1724,7 +1805,8 @@ def decide(payload: dict) -> int:
         # arrives from `_lex` already expanded wherever the shell expands it.
         path = supplied.get('file_path', '')
         reason = refuse_file_write(os.path.expanduser(path) if isinstance(path, str) else path,
-                                   pathlib.Path(payload.get('cwd') or pathlib.Path.cwd()))
+                                   pathlib.Path(payload.get('cwd') or pathlib.Path.cwd()),
+                                   scratch=True)
     else:
         return 0
 

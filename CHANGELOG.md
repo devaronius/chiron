@@ -9,6 +9,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Added
+
+- **The testbench runs a change's checks as well as recording a flow** (#174): a *Checks* procedure for integration tests, emulator checks, headless renders and goldens; `agents.testbench.scratchFiles` for a throwaway render test in its worktree; `scope.line`, `scope.index` and `scope.refuse_bash` in `local/testbench_toolchain.py`; and `reinstall` of a worktree's app build.
+
 ### Changed
 
 - **`wiki-find` matches an alias that is a code identifier only as a whole name**, so a
