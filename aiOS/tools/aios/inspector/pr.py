@@ -240,11 +240,18 @@ def cmd_merge(client, config, args) -> dict:
     return shards.merge(the_plan, reports, root=_git('rev-parse', '--show-toplevel').strip())
 
 
-def check_changed(client, pr: int, report: dict) -> None:
-    """A sharded report's `changed` list is what coverage is measured against, so it must
-    be the PR's: a list the report wrote itself could leave a file out of the count."""
-    if 'sharded' not in report:
+def check_changed(client, pr: int, report: dict, config: dict | None = None) -> None:
+    """A sharded report's `changed` list and exempt patterns are what coverage is measured
+    against, so both must be the PR's and the config's: a list or pattern the report wrote
+    itself could leave a file out of the count (`**` would exempt everything)."""
+    if report.get('sharded') is None:
         return
+    patterns = report['sharded'].get('exempt_patterns')
+    configured = shards.settings(config or {})['exempt']
+    if patterns != configured:
+        raise core.InspectorError(
+            f'the sharded report exempts {patterns!r}, but agents.inspector.shard.exempt is '
+            f'{configured!r}. Only the configured patterns exempt a file; re-run `shard`.')
     actual = {p for p, _ in client.shard_inputs(pr)['changes']}
     claimed = set(report['sharded'].get('changed') or [])
     if actual != claimed:
@@ -265,7 +272,7 @@ def cmd_sync(client, config, args) -> str:
             f'PR {args.pr} is release integration ({gate}). Its QA is the release '
             'pipeline, not a per-finding review. Pass --force only if you mean it.')
     report = grading.load_report(args.report, args.pr)
-    check_changed(client, args.pr, report)
+    check_changed(client, args.pr, report, config)
     if warning := basis_warning(client, report, ac_headings(config)):
         print(warning, file=sys.stderr)
     plan = core.plan_sync(report, args.pr, client.login(), client.mine(args.pr),

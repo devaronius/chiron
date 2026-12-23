@@ -96,6 +96,12 @@ class GivenTheShardVerb(unittest.TestCase):
         self.assertTrue(p['sharded'])
         self.assertEqual([s['packages'] for s in p['shards']], [['.'], ['modules/a']])
 
+    def test_WHEN_a_cap_is_set_to_a_boolean_THEN_it_is_refused(self):
+        config = {'agents': {'inspector': {'shard': {'capFiles': True}}}}
+        code, _, err = run(['shard', '--pr', '7'], FakeClient([]), config)
+        self.assertEqual(code, 1)
+        self.assertIn('capFiles', err)
+
     def test_WHEN_the_config_names_an_unknown_setting_THEN_it_is_refused(self):
         config = {'agents': {'inspector': {'shard': {'capfiles': 1}}}}
         code, _, err = run(['shard', '--pr', '7'], FakeClient([]), config)
@@ -139,14 +145,29 @@ class GivenTheMergeVerb(unittest.TestCase):
 
 
 class GivenASyncOfAShardedReport(unittest.TestCase):
+    EXEMPT = shards.DEFAULTS['exempt']
+
     def test_WHEN_its_changed_list_is_the_PRs_THEN_it_passes(self):
-        cli.check_changed(FakeClient([('a.x', 1)]), 7, {'sharded': {'changed': ['a.x']}})
+        cli.check_changed(FakeClient([('a.x', 1)]), 7,
+                          {'sharded': {'changed': ['a.x'], 'exempt_patterns': self.EXEMPT}})
 
     def test_WHEN_its_changed_list_leaves_a_file_out_THEN_sync_is_refused(self):
         with self.assertRaises(core.InspectorError) as caught:
             cli.check_changed(FakeClient([('a.x', 1), ('b.x', 1)]), 7,
-                              {'sharded': {'changed': ['a.x']}})
+                              {'sharded': {'changed': ['a.x'], 'exempt_patterns': self.EXEMPT}})
         self.assertIn("missing ['b.x']", str(caught.exception))
+
+    def test_WHEN_it_names_its_own_exempt_patterns_THEN_sync_is_refused(self):
+        with self.assertRaises(core.InspectorError) as caught:
+            cli.check_changed(FakeClient([('a.x', 1)]), 7,
+                              {'sharded': {'changed': ['a.x'], 'exempt_patterns': ['**']}})
+        self.assertIn("exempts ['**']", str(caught.exception))
+
+    def test_WHEN_the_config_sets_the_patterns_THEN_those_are_the_ones_required(self):
+        config = {'agents': {'inspector': {'shard': {'exempt': ['gen/**']}}}}
+        cli.check_changed(FakeClient([('a.x', 1)]), 7,
+                          {'sharded': {'changed': ['a.x'], 'exempt_patterns': ['gen/**']}},
+                          config)
 
     def test_WHEN_the_report_is_not_sharded_THEN_nothing_is_asked(self):
         cli.check_changed(None, 7, {})

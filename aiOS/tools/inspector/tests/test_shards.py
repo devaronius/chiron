@@ -213,6 +213,36 @@ class GivenShardReports(unittest.TestCase):
         with self.assertRaises(core.InspectorError):
             self.merged(shard_report('s1', self.s1, pr=8), shard_report('s2', self.s2))
 
+    def test_WHEN_a_shard_was_itself_capped_THEN_the_merge_is_capped_and_says_so(self):
+        out = self.merged(shard_report('s1', self.s1, capped=True,
+                                       coverage='read lines 1-2000 of lib/f00.dart'),
+                          shard_report('s2', self.s2), shard_report('seam', []))
+        self.assertTrue(out['capped'])
+        self.assertIn('s1 read in part: read lines 1-2000', out['coverage'])
+        self.assertEqual(shards.coverage_gaps(out['sharded'])[2], ['s1'])
+
+    def test_WHEN_the_shards_reviewed_another_head_than_the_plan_THEN_refused(self):
+        self.plan['head'] = 'abc9999ffff'
+        with self.assertRaises(core.InspectorError):
+            self.merged(*self.full())
+
+    def test_WHEN_the_commit_is_the_plans_head_abbreviated_THEN_it_merges(self):
+        self.plan['head'] = 'abc1234ffff'
+        self.assertEqual(self.merged(*self.full())['commit'], 'abc1234')
+
+    def test_WHEN_a_finding_has_an_unknown_severity_THEN_refused_by_name(self):
+        with self.assertRaises(core.InspectorError) as caught:
+            self.merged(shard_report('s1', self.s1, [dict(NAMING, severity='urgent')]),
+                        shard_report('s2', self.s2), shard_report('seam', []))
+        self.assertIn('severity', str(caught.exception))
+
+    def test_WHEN_a_finding_has_no_slug_THEN_refused_by_name(self):
+        bad = dict(NAMING)
+        del bad['slug']
+        with self.assertRaises(core.InspectorError):
+            self.merged(shard_report('s1', self.s1, [bad]),
+                        shard_report('s2', self.s2), shard_report('seam', []))
+
     def test_WHEN_a_shard_report_has_no_read_list_THEN_it_is_refused(self):
         bad = shard_report('s1', self.s1)
         del bad['read']
@@ -229,13 +259,13 @@ class GivenAShardedReportToGrade(unittest.TestCase):
         out = shards.merge(self.plan, [shard_report('s1', self.s1),
                                        shard_report('s2', [*self.s2, 'lib/gen_input.dart']),
                                        shard_report('seam', [])], root='/repo')
-        self.assertEqual(shards.coverage_gaps(out['sharded']), ([], False))
+        self.assertEqual(shards.coverage_gaps(out['sharded']), ([], False, []))
 
     def test_WHEN_one_file_is_unread_THEN_it_is_named(self):
         out = shards.merge(self.plan, [shard_report('s1', self.s1[1:]),
                                        shard_report('s2', self.s2),
                                        shard_report('seam', [])], root='/repo')
-        self.assertEqual(shards.coverage_gaps(out['sharded']), ([self.s1[0]], False))
+        self.assertEqual(shards.coverage_gaps(out['sharded']), ([self.s1[0]], False, []))
 
     def test_WHEN_the_exempt_list_claims_a_file_its_patterns_do_not_match_THEN_refused(self):
         out = shards.merge(self.plan, [shard_report('s1', self.s1),
@@ -245,9 +275,6 @@ class GivenAShardedReportToGrade(unittest.TestCase):
         with self.assertRaises(core.InspectorError):
             shards.coverage_gaps(out['sharded'])
 
-
-if __name__ == '__main__':
-    unittest.main()
 
 
 class GivenTheSeededConfig(unittest.TestCase):
@@ -261,3 +288,7 @@ class GivenTheSeededConfig(unittest.TestCase):
         section = re.search(r'^\[agents\.inspector\.shard\]\n(.*?)(?=^\[)', text, re.M | re.S)
         self.assertIsNotNone(section)
         self.assertEqual(tomllib.loads(section.group(1)), shards.DEFAULTS)
+
+
+if __name__ == '__main__':
+    unittest.main()

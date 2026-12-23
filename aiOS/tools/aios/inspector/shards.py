@@ -58,7 +58,7 @@ def settings(config: dict) -> dict:
         if key not in DEFAULTS:
             raise core.InspectorError(
                 f'agents.inspector.shard.{key} is not a setting; one of {sorted(DEFAULTS)}')
-        if isinstance(DEFAULTS[key], int) != isinstance(value, int) or (
+        if (type(DEFAULTS[key]) is int) != (type(value) is int) or (
                 isinstance(DEFAULTS[key], list) and not (
                     isinstance(value, list) and all(isinstance(v, str) for v in value))):
             raise core.InspectorError(
@@ -220,7 +220,17 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
                 f'the report for shard {sid!r} has no `read` list: a sharded review proves '
                 'its coverage by what each shard says it read')
         seen[sid] = r
+        for f in r.get('findings', []):
+            if not isinstance(f, dict) or f.get('severity') not in SEVERITIES or not f.get('slug'):
+                raise core.InspectorError(
+                    f'the report for shard {sid!r} has a finding without a known `severity` '
+                    f'and a `slug`: {f!r}. Grade each shard report before merging it.')
     commit, basis = _one(reports, 'commit'), _one(reports, 'basis')
+    head = the_plan.get('head') or ''
+    if commit and head and not (head.startswith(commit) or commit.startswith(head)):
+        raise core.InspectorError(
+            f'the shards reviewed {commit}, but the plan is for head {head[:12]}. Re-run '
+            '`shard` and the review at the current head.')
     fingerprint = _one(reports, 'basis_fingerprint')
 
     findings: dict[tuple, dict] = {}
@@ -244,18 +254,22 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
 
     shard_rows = [{'id': s['id'], 'packages': s['packages'], 'files': s['files'],
                    'status': 'reported' if s['id'] in seen else 'missing',
+                   'capped': bool((seen.get(s['id']) or {}).get('capped')),
+                   'coverage': (seen.get(s['id']) or {}).get('coverage') or '',
                    'read': sorted({normalise(p, changed, root)
                                    for p in (seen.get(s['id']) or {}).get('read', [])})}
                   for s in the_plan['shards']]
     seam = {'files': the_plan['seams'], 'status': 'reported' if SEAM in seen else 'missing',
+            'capped': bool((seen.get(SEAM) or {}).get('capped')),
+            'coverage': (seen.get(SEAM) or {}).get('coverage') or '',
             'read': sorted({normalise(p, changed, root)
                             for p in (seen.get(SEAM) or {}).get('read', [])})}
     sharded = {'shards': shard_rows, 'seam': seam, 'changed': the_plan['changed'],
                'exempt': list(the_plan['exempt']),
                'exempt_patterns': the_plan['exempt_patterns']}
-    unread, seam_missing = coverage_gaps(sharded)
+    unread, seam_missing, partial = coverage_gaps(sharded)
     sharded['unread'] = unread
-    capped = bool(unread) or seam_missing
+    capped = bool(unread) or seam_missing or bool(partial)
     missing = [s for s in shard_rows if s['status'] == 'missing']
     parts = [f'sharded: {len(ids)} shard(s) + seam; read {len(changed) - len(sharded["exempt"]) - len(unread)} '
              f'of {len(changed) - len(sharded["exempt"])} non-exempt files; '
@@ -265,6 +279,9 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
             f'{s["id"]} ({", ".join(s["packages"])})' for s in missing))
     if seam_missing:
         parts.append('no report from the seam inspector')
+    for row in [*shard_rows, seam]:
+        if row['status'] == 'reported' and row['capped']:
+            parts.append(f'{row.get("id", SEAM)} read in part: {row["coverage"] or "no coverage given"}')
     if unread:
         parts.append('not read: ' + ', '.join(unread[:10]) + (' …' if len(unread) > 10 else ''))
 
@@ -300,9 +317,10 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
     return report
 
 
-def coverage_gaps(sharded: dict) -> tuple[list[str], bool]:
+def coverage_gaps(sharded: dict) -> tuple[list[str], bool, list[str]]:
     """(changed, non-exempt files no reporting shard read; whether the seam report is
-    missing). Recomputes the exemption from the patterns, so a file listed as exempt
+    missing; the reporting shards that were themselves capped — a file over the line cap
+    cannot be read within it, so its shard reads it in part). Recomputes the exemption from the patterns, so a file listed as exempt
     that no pattern matches is refused rather than excused."""
     changed = list(sharded['changed'])
     patterns = sharded.get('exempt_patterns') or []
@@ -320,4 +338,8 @@ def coverage_gaps(sharded: dict) -> tuple[list[str], bool]:
     if seam.get('status') == 'reported':
         read |= set(seam.get('read') or [])
     unread = sorted(p for p in changed if p not in exempt and p not in read)
-    return unread, seam.get('status') != 'reported'
+    partial = [s.get('id', '?') for s in sharded.get('shards', [])
+               if s.get('status') == 'reported' and s.get('capped')]
+    if seam.get('status') == 'reported' and seam.get('capped'):
+        partial.append(SEAM)
+    return unread, seam.get('status') != 'reported', partial

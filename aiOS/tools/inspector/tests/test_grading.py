@@ -321,9 +321,6 @@ class TestTheInstalledRuleList(unittest.TestCase):
         self.assertNotIn('unlisted', grading.load_rules())
 
 
-if __name__ == '__main__':
-    unittest.main()
-
 
 class TestAShardedReview(GradingCase):
     """#173: a sharded report proves coverage by its shards' read-lists, recomputed here."""
@@ -360,7 +357,22 @@ class TestAShardedReview(GradingCase):
                      sharded=self.sharded([]))
         self.assertEqual(self.passes(rep)['recommendation'], CAPPED)
 
+    def test_a_shard_that_was_itself_capped_with_capped_false_is_refused(self):
+        sharded = self.sharded(['lib/a.x'])
+        sharded['shards'][0]['capped'] = True
+        rep = report(recommendation='Approve', findings=[], capped=False, coverage='sharded',
+                     sharded=sharded)
+        self.assertIn('read in part by s1', self.refused(rep))
+
+    def test_a_sharded_block_that_is_not_a_block_is_refused(self):
+        rep = report(recommendation='Approve', findings=[], sharded=None)
+        self.assertIn('`sharded` is None', self.refused(rep))
+
     def test_an_exempt_file_no_pattern_matches_is_refused(self):
         rep = report(recommendation='Approve', findings=[], capped=False, coverage='sharded',
                      sharded=self.sharded(['lib/a.x'], exempt=['lib/b.x']))
         self.assertIn('no exempt pattern matches', self.refused(rep))
+
+
+if __name__ == '__main__':
+    unittest.main()

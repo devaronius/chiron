@@ -113,16 +113,19 @@ def check_sharded(report: dict) -> None:
     some reporting shard's read-list, and the seam inspector must have reported. A gap
     with `capped` false is refused; `check_verdict` then keeps `Approve` off a capped one.
     """
-    sharded = report.get('sharded')
-    if sharded is None:
+    if 'sharded' not in report:
         return
+    sharded = report['sharded']
+    if not isinstance(sharded, dict):
+        raise InspectorError(f'`sharded` is {sharded!r}; it is the block `pr.py merge` writes')
     try:
-        unread, seam_missing = shards.coverage_gaps(sharded)
+        unread, seam_missing, partial = shards.coverage_gaps(sharded)
     except (core.InspectorError, KeyError, TypeError) as e:
         raise InspectorError(f'the `sharded` block cannot be checked: {e}') from None
-    if (unread or seam_missing) and not report.get('capped'):
+    if (unread or seam_missing or partial) and not report.get('capped'):
         gaps = ([f'not read: {", ".join(unread[:10])}' + (' …' if len(unread) > 10 else '')]
-                if unread else []) + (['no seam report'] if seam_missing else [])
+                if unread else []) + (['no seam report'] if seam_missing else []) + (
+                [f'read in part by {", ".join(partial)}'] if partial else [])
         raise InspectorError(
             'the sharded review is not complete (' + '; '.join(gaps) + '), so it is '
             '`capped`. Set `capped` and say what was not read in `coverage`.')
