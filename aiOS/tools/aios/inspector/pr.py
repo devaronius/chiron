@@ -327,7 +327,7 @@ def cmd_sync(client, config, args) -> str:
     if warning := basis_warning(client, report, ac_headings(config)):
         print(warning, file=sys.stderr)
     plan = core.plan_sync(report, args.pr, client.login(), client.mine(args.pr),
-                          client.anchors(args.pr), grading.load_rules())
+                          client.anchors(args.pr), grading.load_rules(), client.PR_THREADS)
     done = client.apply(pr, plan)
     return '\n'.join([*done, f'vote left to the human: {pr["url"]}'])
 

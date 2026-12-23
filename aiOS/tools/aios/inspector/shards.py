@@ -265,7 +265,11 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
     follow_ups = {}
     for sid in [*ids, SEAM]:
         for fu in (seen.get(sid) or {}).get('follow_ups', []):
-            follow_ups.setdefault(fu.get('slug'), fu)
+            if fu.get('path'):
+                fu = dict(fu, path=normalise(fu['path'], changed, root))
+            # Keyed as the grader and `sync` match them, so a merge never fails on a duplicate.
+            key = core.follow_up_key('', fu.get('path') or '', str(fu.get('slug') or ''))
+            follow_ups.setdefault(key, fu)
 
     shard_rows = [{'id': s['id'], 'packages': s['packages'], 'files': s['files'],
                    'status': 'reported' if s['id'] in seen else 'missing',
@@ -322,6 +326,11 @@ def merge(the_plan: dict, reports: list[dict], root: str) -> dict:
                        for u in (seen.get(sid) or {}).get('unverified', [])],
         'sharded': sharded,
     }
+    for field in ('handoff', 'test_plan'):
+        texts = [f'**{sid}**\n\n{seen[sid][field]}' for sid in [*ids, SEAM]
+                 if sid in seen and seen[sid].get(field)]
+        if texts:
+            report[field] = '\n\n'.join(texts)
     if commit:
         report['commit'] = commit
     if fingerprint:

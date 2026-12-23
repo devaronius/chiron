@@ -177,6 +177,8 @@ def criteria_items(raw: str) -> list[str] | None:
 
 
 class Ado:
+    # A thread may sit on the PR as a whole, and a comment-resolution policy counts it too.
+    PR_THREADS = True
     # How to link the ticket, for the `missing-work-item` problem `body` reports.
     LINK_FIX = 'Link the work item to the PR (Work items → Add), so the PR names what it answers.'
 

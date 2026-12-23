@@ -251,6 +251,17 @@ class TestThePullRequestItNames(GradingCase):
         rep = report(follow_ups=[{'slug': 'rate limit', 'summary': 'a 429 next story'}])
         self.assertIn('follow-up without a `target`', self.refused(rep))
 
+    def test_two_follow_ups_that_would_share_a_thread_are_refused(self):
+        one = {'slug': 'rate limit', 'target': '#9', 'summary': 'a'}
+        self.assertIn('share the slug', self.refused(
+            report(follow_ups=[one, {**one, 'slug': 'Rate-limit'}])))
+        self.passes(report(follow_ups=[one, {**one, 'path': 'lib/a.dart'}]))
+
+    def test_a_handoff_or_test_plan_that_is_not_text_is_refused(self):
+        for field in ('handoff', 'test_plan'):
+            self.assertIn(f'`{field}`', self.refused(report(**{field: ['a']})))
+            self.passes(report(**{field: 'a'}))
+
 
 class TestTheCommandLine(GradingCase):
     def run_cli(self, rep: dict, *extra: str) -> tuple[int, str, str]:

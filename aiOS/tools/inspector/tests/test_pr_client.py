@@ -262,6 +262,30 @@ class GivenASyncPlan(unittest.TestCase):
         self.assertIn('Findings outside the diff', plan.summary[1])
         self.assertIn('`lib/b.dart:9`', plan.summary[1])
 
+    def test_WHEN_the_tracker_has_no_PR_threads_THEN_the_summary_lists_follow_ups(self):
+        plan = self.plan(report(follow_ups=[{'slug': 'x', 'target': '#9', 'summary': 'later'}]))
+        self.assertEqual(plan.new, [])
+        self.assertIn('### Follow-ups\n\n- **#9** — later', plan.summary[1])
+        self.assertNotIn('acknowledged', plan.summary[1])
+
+    def test_WHEN_the_report_says_where_to_go_on_THEN_the_summary_shows_it_uncollapsed(self):
+        body = self.plan(report(handoff='Build the banner.', checked=['AC1'])).summary[1]
+        self.assertIn('### Where to pick this up\n\nBuild the banner.', body)
+        self.assertLess(body.index('Where to pick'), body.index('### Checked'))
+
+    def test_WHEN_there_is_a_test_plan_THEN_it_is_collapsed(self):
+        self.assertIn('<details><summary>Manual test plan</summary>\n\n- AC3\n\n</details>',
+                      self.plan(report(test_plan='- AC3\n')).summary[1])
+
+    def test_WHEN_no_rule_covers_a_finding_THEN_the_summary_proposes_one(self):
+        body = self.plan(report(finding(rule='unlisted'), finding(slug='other'))).summary[1]
+        self.assertIn('### Proposed rules\n\n- `bad name` (medium) — bad name summary\n\n', body)
+
+    def test_WHEN_the_report_has_none_of_these_THEN_no_heading_is_left(self):
+        body = self.plan(report(finding())).summary[1]
+        for heading in ('pick this up', 'Proposed', 'test plan', 'Follow-up', 'follow-up'):
+            self.assertNotIn(heading, body)
+
     def test_WHEN_a_note_is_reported_THEN_it_is_never_its_own_post(self):
         plan = self.plan(report(finding(severity='note', rule='naming', line=3)))
         self.assertEqual(plan.new, [])

@@ -83,6 +83,8 @@ def build_state(runs: list[dict]) -> str:
 
 
 class GitHub:
+    # Only a review comment on a line of the diff can be resolved; the conversation cannot.
+    PR_THREADS = False
     # How to link the ticket, for the `missing-work-item` problem `body` reports.
     LINK_FIX = 'Write `Closes #<ticket>`, so the PR links the ticket it answers.'
 

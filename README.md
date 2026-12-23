@@ -261,7 +261,9 @@ one adapter per tracker. **GitHub** goes through `gh`, so it posts as whoever `g
 in as. **Azure DevOps** goes through its REST API, with a token from `SYSTEM_ACCESSTOKEN`
 (a pipeline), `AZURE_DEVOPS_EXT_PAT`, or the macOS Keychain (service `ado-pat`, account
 `$USER`). No verb votes or moves a ticket, and `sync`, the only one that writes, posts
-nothing the grader refuses.
+nothing the grader refuses. On Azure DevOps a finding with no line in the diff, and each
+follow-up, gets a thread on the PR, which a comment-resolution policy counts; GitHub has no
+resolvable thread outside the diff, so there the summary lists them.
 
 Choose the tracker when you install, and the interview asks:
 

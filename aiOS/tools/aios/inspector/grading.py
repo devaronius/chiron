@@ -91,6 +91,10 @@ def check_report(report: dict, expected_pr: int | None = None) -> dict:
     rules = load_rules()
     for finding in report['findings']:
         check_finding(finding, rules)
+    for field in ('handoff', 'test_plan'):
+        if not isinstance(report.get(field) or '', str):
+            raise InspectorError(f'`{field}` must be one Markdown text, not {report[field]!r}')
+    seen = set()
     for follow_up in report.get('follow_ups', []):
         for field in ('slug', 'summary'):
             if field not in follow_up:
@@ -100,6 +104,12 @@ def check_report(report: dict, expected_pr: int | None = None) -> dict:
                 f'follow-up without a `target`: {follow_up["slug"]}. Name the ticket it '
                 'belongs to, or "new task: <proposed title>". The inspector proposes; it '
                 'never creates the task.')
+        key = core.follow_up_key('', follow_up.get('path') or '', follow_up['slug'])
+        if key in seen:
+            raise InspectorError(
+                f'two follow-ups share the slug {follow_up["slug"]!r} on the same path. Each '
+                'may become its own thread, matched by path and slug: give one another slug.')
+        seen.add(key)
     check_sharded(report)
     check_verdict(report)
     return report

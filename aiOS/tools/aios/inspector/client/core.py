@@ -9,7 +9,8 @@ mechanism — idempotency — is written once for every tracker.
 Every post ends in a hidden key derived from the *finding*, never from a line number,
 which shifts under any edit above it:
 
-    <!-- qa:<ticket>:<path>:<slug> -->
+    <!-- qa:<ticket>:<path>:<slug> -->             a finding
+    <!-- qa:followup:<ticket>:<path>:<slug> -->    a follow-up, where it has its own thread
 
 `plan_sync` reads the keys already on the PR and plans only the difference: post what is
 new, rewrite what changed, reply once to what stopped reproducing, edit the summary in
@@ -22,6 +23,7 @@ import re
 from dataclasses import dataclass, field
 
 SIGNATURE = '— `inspector` (QA agent), run by {login}'
+FOLLOW_UP = 'qa:followup:'
 KEY_RE = re.compile(r'<!--\s*(qa:[^\s>]+)\s*-->')
 SLUG_RE = re.compile(r'[^a-z0-9]+')
 
@@ -54,6 +56,19 @@ def finding_key(ticket: str, path: str, slug: str) -> str:
     return f'qa:{ticket or "none"}:{path or "-"}:{clean}'
 
 
+def follow_up_key(ticket: str, path: str, slug: str) -> str:
+    """A follow-up's identity. Its own prefix keeps it out of the sweep that answers a
+    finding as gone: closing a follow-up is the developer's acknowledgement."""
+    return FOLLOW_UP + finding_key(ticket, path, slug)[len('qa:'):]
+
+
+def _split(key: str) -> tuple[str, str, str]:
+    """A finding's or follow-up's key as (prefix, ticket, path and slug)."""
+    prefix = FOLLOW_UP if key.startswith(FOLLOW_UP) else 'qa:'
+    ticket, _, rest = key[len(prefix):].partition(':')
+    return prefix, ticket, rest
+
+
 def identity(key: str) -> str:
     """A key without its ticket: what makes two passes' posts the same post.
 
@@ -63,7 +78,8 @@ def identity(key: str) -> str:
     posted again beside it.
     """
     if key.startswith('qa:') and not key.startswith('qa:summary:'):
-        return 'qa:' + key[3:].partition(':')[2]
+        prefix, _, rest = _split(key)
+        return prefix + rest
     return key
 
 
@@ -88,8 +104,9 @@ def signature(login: str) -> str:
     return SIGNATURE.format(login=login)
 
 
-def render_finding(finding: dict, key: str, login: str) -> str:
+def render_finding(finding: dict, key: str, login: str, anchored: bool = True) -> str:
     lines = [f'**{finding["severity"].upper()}** · `{finding["rule"]}` — {finding["summary"]}', '']
+    lines += _place(finding, anchored)
     if finding.get('ac'):
         lines += [f'Breaks **{finding["ac"]}**.', '']
     for name, label in SECTIONS:
@@ -100,12 +117,29 @@ def render_finding(finding: dict, key: str, login: str) -> str:
     return '\n'.join(lines)
 
 
+def render_follow_up(follow_up: dict, key: str, login: str, anchored: bool = True) -> str:
+    return '\n'.join([
+        f'**Follow-up → {follow_up["target"]}** — {follow_up["summary"]}', '',
+        *_place(follow_up, anchored),
+        'Not a change for this PR. Close this thread to acknowledge it — ideally with a '
+        'reply naming the ticket it went to, or why it will not be done.', '',
+        signature(login), '', f'<!-- {key} -->'])
+
+
+def _place(item: dict, anchored: bool) -> list[str]:
+    """Where a thread on the PR as a whole points, since no line of the diff shows it."""
+    return [] if anchored or not item.get('path') else [f'At {_where(item)}.', '']
+
+
 def _where(finding: dict) -> str:
     path = finding.get('path') or '-'
     return f'`{path}:{finding["line"]}`' if finding.get('line') else f'`{path}`'
 
 
-def render_summary(report: dict, key: str, login: str, unanchored: list[dict]) -> str:
+def render_summary(report: dict, key: str, login: str, unanchored: list[dict],
+                   open_follow_ups: int | None = None) -> str:
+    """The summary post. `open_follow_ups` counts the follow-up threads nobody closed yet;
+    None means the tracker gives a follow-up no thread, so the summary lists them itself."""
     counts = {s: sum(f['severity'] == s for f in report['findings']) for s in SEVERITIES}
     lines = [
         f'## QA — {report["recommendation"]}', '',
@@ -115,26 +149,41 @@ def render_summary(report: dict, key: str, login: str, unanchored: list[dict]) -
     if report.get('coverage'):
         lines.append(f'**Coverage:** {report["coverage"]}')
     lines += ['', ' · '.join(f'{n} {s}' for s, n in counts.items())]
+    if open_follow_ups:
+        lines += ['', f'**{open_follow_ups} follow-up(s) not yet acknowledged** — close each '
+                      'thread once it has a home.']
+    if (report.get('handoff') or '').strip():
+        # Uncollapsed and high up: a review that sends a PR back is half an answer
+        # without saying where to pick the work up.
+        lines += ['', '### Where to pick this up', '', report['handoff'].strip()]
     if unanchored:
-        # A tracker anchors a comment only where it can place it — GitHub only on a line
-        # inside the diff — so a finding whose fix goes elsewhere is carried here rather
-        # than dropped.
+        # GitHub holds a resolvable thread only on a line inside the diff, so a finding
+        # whose fix goes elsewhere is carried here rather than dropped.
         lines += ['', '### Findings outside the diff', '']
         for f in unanchored:
             lines.append(f'- **{f["severity"].upper()}** · `{f["rule"]}` {_where(f)} — '
                          f'{f["summary"]} **Fix:** {(f.get("fix") or "").strip()}')
-    if report.get('follow_ups'):
+    if open_follow_ups is None and report.get('follow_ups'):
         lines += ['', '### Follow-ups', '']
         lines += [f'- **{u["target"]}** — {u["summary"]}' for u in report['follow_ups']]
     for name, heading in (('checked', 'Checked'), ('unverified', 'Not verified')):
         if report.get(name):
             lines += ['', f'### {heading}', '']
             lines += [f'- {item}' for item in report[name]]
+    # The rule list grows only by a human's edit, so a finding no rule covers is put in
+    # front of that human here.
+    unlisted = [f for f in report['findings'] if f['rule'] == 'unlisted']
+    if unlisted:
+        lines += ['', '### Proposed rules', '']
+        lines += [f'- `{f["slug"]}` ({f["severity"]}) — {f["summary"]}' for f in unlisted]
     notes = [f for f in report['findings'] if f['severity'] == 'note']
     if notes:
         lines += ['', '<details><summary>Notes</summary>', '']
         lines += [f'- {_where(f)} — {f["summary"]}' for f in notes]
         lines += ['', '</details>']
+    if (report.get('test_plan') or '').strip():
+        lines += ['', '<details><summary>Manual test plan</summary>', '',
+                  report['test_plan'].strip(), '', '</details>']
     lines += ['', 'The vote is not mine to cast — a human decides this PR.', '',
               signature(login), '', f'<!-- {key} -->']
     return '\n'.join(lines)
@@ -173,7 +222,9 @@ def last_action(post: 'Posted', login: str) -> str | None:
 
 @dataclass
 class Posted:
-    """One of our posts already on the PR. `thread` is set for an anchored comment.
+    """One of our posts already on the PR. `thread` is set when it can be resolved, and
+    `anchored` when it sits on a line of the diff: on Azure DevOps a thread may do the
+    first without the second.
 
     `claimed_fixed` is a resolve that says *fixed*, as the adapter reads its tracker:
     Azure DevOps' `fixed` status, where `wontFix`, `byDesign` and `closed` are the
@@ -191,7 +242,8 @@ class Posted:
 
 @dataclass
 class Plan:
-    new: list[dict] = field(default_factory=list)       # {key, path, line, body, resolve}
+    new: list[dict] = field(default_factory=list)       # {key, path, line, body, resolve};
+    # path and line are None for a thread on the PR as a whole
     edits: list[tuple[Posted, str]] = field(default_factory=list)
     stale: list[tuple[Posted, str]] = field(default_factory=list)  # (post, reply body)
     reopen: list[tuple[Posted, str]] = field(default_factory=list)  # (post, reply body)
@@ -200,13 +252,15 @@ class Plan:
 
 
 def plan_sync(report: dict, pr: int | str, login: str, mine: list[Posted],
-              can_anchor, rules: dict[str, dict]) -> Plan:
+              can_anchor, rules: dict[str, dict], pr_threads: bool = False) -> Plan:
     """What it takes to bring the PR in line with `report`.
 
     `mine` is only our own posts — the adapter has already dropped everything without
     our key or not authored by `login`. `can_anchor(path, line)` says whether the tracker
     can anchor a comment there. `rules` supplies each rule's `ceiling`: a report-only
-    rule's comment is resolved as it is posted.
+    rule's comment is resolved as it is posted. `pr_threads` says the tracker holds a
+    thread on the PR as a whole: a finding with no line in the diff, and every follow-up,
+    then gets a thread of its own instead of a line in the summary.
     """
     plan = Plan()
     ticket = str(report.get('ticket') or '')
@@ -219,8 +273,7 @@ def plan_sync(report: dict, pr: int | str, login: str, mine: list[Posted],
     # With none under this run's key, the open thread wins over one already closed, the
     # superseded one above all — reopening that one would say a live finding had gone.
     existing = {
-        ident: next((p for p in group if p.key == f'qa:{ticket or "none"}:{ident[3:]}'),
-                    None)
+        ident: next((p for p in group if _split(p.key)[1] == (ticket or 'none')), None)
         or min(group, key=lambda p: (p.resolved or last_action(p, login) == 'closed'))
         for ident, group in groups.items()}
     live, unanchored = set(), []
@@ -230,20 +283,23 @@ def plan_sync(report: dict, pr: int | str, login: str, mine: list[Posted],
     still = f'{STILL} `{commit}`.\n\n{signature(login)}'
     for finding in report['findings']:
         key = finding_key(ticket, finding.get('path', ''), finding['slug'])
-        body = render_finding(finding, key, login)
+        path, line = finding.get('path'), finding.get('line')
         post = existing.get(identity(key))
+        anchored = (post.anchored if post and post.thread
+                    else bool(path and line and can_anchor(path, line)))
+        body = render_finding(finding, key, login, anchored)
         if finding['severity'] not in POSTED:
             # A note folds into the summary. If it was posted at a higher grade, its post
             # is rewritten to say note and its thread closed, since a note asks for
             # nothing — but never answered as fixed: it is still reported.
-            if post and post.anchored:
+            if post and post.thread:
                 live.add(identity(key))
                 if not same_body(post.body, body):
                     plan.edits.append((post, body))
                 if not post.resolved and last_action(post, login) != 'closed':
                     plan.settle.append((post, noted))
             continue
-        if post and post.anchored:
+        if post and post.thread:
             live.add(identity(key))
             if not same_body(post.body, body):
                 plan.edits.append((post, body))
@@ -260,24 +316,44 @@ def plan_sync(report: dict, pr: int | str, login: str, mine: list[Posted],
                   and not (rules.get(finding['rule']) or {}).get('ceiling')):
                 plan.reopen.append((post, still))
             continue
-        path, line = finding.get('path'), finding.get('line')
-        if path and line and can_anchor(path, line):
+        if anchored or pr_threads:
             live.add(identity(key))
-            plan.new.append({'key': key, 'path': path, 'line': line, 'body': body,
+            plan.new.append({'key': key, 'body': body, 'path': path if anchored else None,
+                             'line': line if anchored else None,
                              'resolve': bool((rules.get(finding['rule']) or {}).get('ceiling'))})
         else:
             unanchored.append(finding)
+    open_follow_ups = None
+    if pr_threads:
+        # Never answered or closed here: one left out of a later report is still owed the
+        # developer's acknowledgement, which is closing it.
+        open_follow_ups = sum(p.key.startswith(FOLLOW_UP) and not p.resolved for p in mine)
+        for item in report.get('follow_ups') or []:
+            path, line = item.get('path'), item.get('line')
+            key = follow_up_key(ticket, path or '', item['slug'])
+            post = existing.get(identity(key))
+            anchored = post.anchored if post else bool(path and line and can_anchor(path, line))
+            body = render_follow_up(item, key, login, anchored)
+            if post is None:
+                open_follow_ups += 1
+                plan.new.append({'key': key, 'body': body, 'path': path if anchored else None,
+                                 'line': line if anchored else None, 'resolve': False})
+            elif not same_body(post.body, body):
+                plan.edits.append((post, body))
     gone = f'{GONE} `{commit}`.\n\n{signature(login)}'
     superseded = f'{SUPERSEDED} `{commit}`.\n\n{signature(login)}'
     for post in mine:
-        if not post.anchored or post.resolved or last_action(post, login) == 'closed':
+        if not post.thread or post.key.startswith((FOLLOW_UP, 'qa:summary:')):
+            continue
+        if post.resolved or last_action(post, login) == 'closed':
             continue
         if existing[identity(post.key)] is not post:
             plan.stale.append((post, superseded))
         elif identity(post.key) not in live:
             plan.stale.append((post, gone))
     key = summary_key(pr)
-    plan.summary = (existing.get(identity(key)), render_summary(report, key, login, unanchored))
+    plan.summary = (existing.get(identity(key)), render_summary(report, key, login, unanchored,
+                                                                   open_follow_ups))
     return plan
 
 
