@@ -7,11 +7,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
-## [4.14.0] — 2026-12-23
-
-### Added
-
-- **The testbench runs a change's checks as well as recording a flow** (#174): a *Checks* procedure for integration tests, emulator checks, headless renders and goldens; `agents.testbench.scratchFiles` for a throwaway render test in its worktree; `scope.line`, `scope.index` and `scope.refuse_bash` in `local/testbench_toolchain.py`; and `reinstall` of a worktree's app build.
+## [Unreleased]
 
 ### Added
 
@@ -21,6 +17,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **The review orchestrator runbook runs a sharded review from a top-level session**, with
   the inspector's shard and seam modes, Step 3 asking `pr.py shard` whether a PR is over the
   cap, and `sync` refusing a shard's report or one flagged `run_sharded`.
+
+## [4.14.0] — 2026-12-23
+
+### Added
+
+- **The testbench runs a change's checks as well as recording a flow** (#174): a *Checks* procedure for integration tests, emulator checks, headless renders and goldens; `agents.testbench.scratchFiles` for a throwaway render test in its worktree; `scope.line`, `scope.index` and `scope.refuse_bash` in `local/testbench_toolchain.py`; and `reinstall` of a worktree's app build.
 
 ### Changed
 
