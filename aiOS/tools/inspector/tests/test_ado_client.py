@@ -173,6 +173,20 @@ class GivenAWorkItem(unittest.TestCase):
         item = self.item(**{'Microsoft.VSTS.TCM.ReproSteps': '<p>tap save</p>'})
         self.assertIn('## Repro steps\n\ntap save', item['body'])
 
+    def test_WHEN_the_board_names_its_own_fields_THEN_each_is_in_the_body_under_its_heading(self):
+        config = {**CONFIG, 'ado': {**CONFIG['ado'],
+                                    'bodyFields': {'Custom.ActualResult': 'Actual result'}}}
+        fake = FakeAdo({('GET', '/_apis/wit/workitems/5'): {'fields': {
+            'Microsoft.VSTS.TCM.ReproSteps': '<p>tap save</p>',
+            'Custom.ActualResult': '<p>a crash log</p>'}}})
+        body = Ado(config, request=fake).ticket(5)['body']
+        self.assertEqual(body, '## Repro steps\n\ntap save\n\n## Actual result\n\na crash log')
+
+    def test_WHEN_bodyFields_is_not_a_table_of_headings_THEN_it_is_refused_by_name(self):
+        for wrong in (['Custom.ActualResult'], {'Custom.ActualResult': ''}):
+            with self.subTest(wrong), self.assertRaisesRegex(core.InspectorError, 'ado.bodyFields'):
+                Ado({'ado': {**CONFIG['ado'], 'bodyFields': wrong}})
+
     def test_THEN_links_and_images_keep_their_targets(self):
         self.assertEqual(html_text('<p><a href="https://f.ig/x">design</a> <img src="s.png"></p>'),
                          'design (https://f.ig/x) [image] (s.png)')
@@ -263,6 +277,26 @@ class GivenThreadsOnThePr(unittest.TestCase):
         mine = ado(fake).mine(7)
         self.assertEqual([(p.thread, p.anchored, p.resolved) for p in mine],
                          [('1', True, False), ('5', False, True)])
+
+
+class GivenThreadsToRead(unittest.TestCase):
+    def test_THEN_people_are_listed_and_ours_flagged_but_not_system_or_deleted_threads(self):
+        human = thread(2, 'Why not reuse it?\nSecond line.', author='ann@example.com', replies=['Done.'])
+        human['comments'].append({'id': 9, 'content': 'withdrawn', 'isDeleted': True})
+        human['threadContext']['rightFileStart'] = {'line': 12}
+        fake = FakeAdo({('GET', f'{REPO}/pullRequests/7/threads'): {'value': [
+            thread(1, 'x <!-- qa:5:lib/a.dart:bad-name -->', status='fixed'), human,
+            {'id': 3, 'status': 'active', 'comments': [
+                {'id': 1, 'commentType': 'system', 'content': 'Ann voted 10'}]},
+            {**thread(4, 'gone', author='ann@example.com'), 'isDeleted': True}]}})
+        found = ado(fake).threads(7)
+        self.assertEqual([(t['id'], t['mine'], t['status']) for t in found],
+                         [('1', True, 'fixed'), ('2', False, 'active')])
+        self.assertEqual((found[1]['path'], found[1]['line']), ('lib/a.dart', 12))
+        self.assertEqual(found[1]['comments'], [
+            {'author': 'ann@example.com', 'content': 'Why not reuse it?\nSecond line.'},
+            {'author': 'x', 'content': 'Done.'}])
+        self.assertEqual(fake.writes(), [])
 
 
 class GivenAPlanToApply(unittest.TestCase):

@@ -18,6 +18,7 @@ Usage:
   python3 aiOS/tools/inspector/pr.py tree   --pr 207
   python3 aiOS/tools/inspector/pr.py body   --pr 207
   python3 aiOS/tools/inspector/pr.py policy --pr 207
+  python3 aiOS/tools/inspector/pr.py threads --pr 207 [--full]
   python3 aiOS/tools/inspector/pr.py sync   --pr 207 --report <scratchpad>/findings-207.json
   python3 aiOS/tools/inspector/pr.py shard  --pr 207
   python3 aiOS/tools/inspector/pr.py merge  --pr 207 --plan <scratchpad>/shards-207.json <report>…
@@ -30,7 +31,7 @@ import pathlib
 import subprocess
 import sys
 
-from aios.core.config import Config
+from aios.core.config import REPO_ROOT, Config
 from aios.inspector import grading, shards
 from aios.inspector.client import core
 from aios.inspector.client.ado import Ado
@@ -203,7 +204,38 @@ def cmd_tree(client, config, args) -> str:
         'paths) — <packages>, <result>'])
 
 
+def body_script(script: str, pr: int) -> list[dict]:
+    """The problems the project's own body check found: `agents.inspector.bodyScript`.
+
+    Run from this checkout, never the working directory, so a review worktree's copy cannot
+    answer for its own PR. A script that fails or prints anything else is an error: read as
+    "no problems", it would pass every body.
+    """
+    path = (REPO_ROOT / str(script)).resolve()
+    if not (path.is_relative_to(REPO_ROOT.resolve()) and path.is_file()):
+        raise core.InspectorError(
+            f'agents.inspector.bodyScript is {script!r}, which is no file in this repository')
+    done = subprocess.run([sys.executable, str(path), '--pr', str(pr)], cwd=REPO_ROOT,
+                          capture_output=True, text=True)
+    if done.returncode != 0:
+        raise core.InspectorError(
+            f'{script} exited {done.returncode}: {(done.stderr or done.stdout).strip()}')
+    try:
+        problems = json.loads(done.stdout)
+    except ValueError as e:
+        raise core.InspectorError(f'{script} did not print JSON ({e})') from None
+    fields = ('rule', 'summary', 'fix')
+    if not (isinstance(problems, list) and all(
+            isinstance(p, dict) and all(isinstance(p.get(f), str) for f in fields)
+            for p in problems)):
+        raise core.InspectorError(
+            f'{script} must print a JSON list of problems, each with `rule`, `summary` and `fix`')
+    return problems
+
+
 def cmd_body(client, config, args) -> list[dict]:
+    if script := settings(config).get('bodyScript'):
+        return body_script(script, args.pr)
     template = client.template()
     if template is None:
         return [{'rule': 'pr-body', 'severity': 'note',
@@ -220,6 +252,17 @@ def cmd_body(client, config, args) -> list[dict]:
 
 def cmd_policy(client, config, args) -> dict:
     return client.build(client.pull_request(args.pr))
+
+
+def cmd_threads(client, config, args) -> list[dict]:
+    """Every thread on the PR, flagged by whether it is ours. `--full` gives each comment
+    whole: a first line does not show whether someone already made a point."""
+    found = client.threads(args.pr)
+    if args.full:
+        return found
+    return [{**{k: v for k, v in t.items() if k != 'comments'},
+             'author': t['comments'][0]['author'], 'replies': len(t['comments']) - 1,
+             'first_line': t['comments'][0]['content'].strip().splitlines()[0]} for t in found]
 
 
 def cmd_shard(client, config, args) -> dict:
@@ -298,6 +341,9 @@ def main(argv: list[str] | None = None, client=None, config: dict | None = None)
     diff = sub.add_parser('diff')
     diff.add_argument('--pr', type=int, required=True)
     diff.add_argument('--name-only', action='store_true')
+    threads = sub.add_parser('threads')
+    threads.add_argument('--pr', type=int, required=True)
+    threads.add_argument('--full', action='store_true')
     sync = sub.add_parser('sync')
     sync.add_argument('--pr', type=int, required=True)
     sync.add_argument('--report', required=True)
@@ -318,7 +364,7 @@ def main(argv: list[str] | None = None, client=None, config: dict | None = None)
         else:
             out = {'show': cmd_show, 'tree': cmd_tree, 'body': cmd_body,
                    'policy': cmd_policy, 'sync': cmd_sync, 'shard': cmd_shard,
-                   'merge': cmd_merge}[args.cmd](client, config, args)
+                   'merge': cmd_merge, 'threads': cmd_threads}[args.cmd](client, config, args)
     except (core.InspectorError, grading.InspectorError, OSError, ValueError,
             subprocess.CalledProcessError) as e:
         print(f'✗ {e}', file=sys.stderr)

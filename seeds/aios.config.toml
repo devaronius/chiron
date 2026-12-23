@@ -49,6 +49,9 @@ releaseTargets = []
 releaseSources = []
 # GitHub only: the CI check that already fails a PR body missing a template heading.
 bodyCheck = ""
+# The project's own PR-body check, a Python script `pr.py body` runs instead of the template
+# check: `<script> --pr N` prints a JSON list of {rule, summary, fix}.
+bodyScript = ""
 # The headings a ticket's acceptance criteria sit under, at level 2 or 3, any case.
 # The list replaces this default: name every heading your tickets use.
 acHeadings = ["Acceptance", "Acceptance criteria"]
