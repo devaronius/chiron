@@ -455,6 +455,27 @@ class TestToolchain(TempTree):
                         'flutter --prefix /x build', f'npm -wC {self.outside} x'):
             self.assertIn('points', self.assertRefused(command, self.wt))
 
+    def test_an_exact_option_is_not_read_as_an_abbreviation(self):
+        # chiron#174: `firebase --project demo-x` names a project, not `--project-dir`.
+        with mock.patch.object(scope, 'BUILD_HEADS', {'firebase'}), \
+             mock.patch.object(scope, 'BUILD_PREFIXES', [('firebase',)]):
+            command = 'firebase emulators:start --project demo-gcms'
+            self.assertIn('points', self.assertRefused(command, self.wt))
+            with mock.patch.object(scope, 'EXACT_OPTIONS', ('--project',)):
+                self.assertAllowed(command, self.wt)
+                self.assertAllowed('firebase emulators:start --project=demo-gcms', self.wt)
+                # Still the path rule on its value, and every other abbreviation refused.
+                self.assertIn('outside the worktree', self.assertRefused(
+                    f'firebase emulators:start --project {self.outside}/x', self.wt))
+                self.assertIn('points', self.assertRefused(
+                    'firebase emulators:start --project-d x', self.wt))
+
+    def test_an_option_that_points_elsewhere_stays_refused_when_listed(self):
+        with mock.patch.object(scope, 'EXACT_OPTIONS', ('--prefix', '--directory')):
+            for command in ('flutter build --prefix /x', 'flutter pub get --directory=/x'):
+                with self.subTest(command=command):
+                    self.assertIn('points', self.assertRefused(command, self.wt))
+
     def test_an_unconfigured_toolchain_is_refused(self):
         for command in ('npm install', 'make', 'gradle build', 'dart run'):
             self.assertRefused(command)

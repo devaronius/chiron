@@ -9,6 +9,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Added
+
+- **`agents.testbench.exactOptions` lets a build tool's own long option through when the hook would read it as an abbreviation of a refused one**, so `firebase --project demo-x` runs (#174).
+
 ### Changed
 
 - **The live task-flow panel (`open-items.py --serve` / `--show`) draws the effort as a

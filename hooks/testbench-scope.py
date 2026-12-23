@@ -1018,6 +1018,13 @@ def refuse_head(words: list[str]) -> str | None:
 #: spelled `cd <folder> && <command>`, which it follows.
 BUILD_ELSEWHERE = ('-C', '--directory', '--prefix', '--cwd', '--manifest-path',
                    '--project-dir', '--chdir')
+#: Long options the project's tools take as spelled, never as an abbreviation of one of
+#: BUILD_ELSEWHERE: `firebase --project demo-x` names a project, not `--project-dir`
+#: (chiron#174). `agents.testbench.exactOptions`, empty by default. An option listed there
+#: is still refused when it IS one of BUILD_ELSEWHERE, and its value still gets the path
+#: rule. List one only for a tool that takes no abbreviations, as firebase's CLI does not.
+EXACT_OPTIONS = tuple(o for o in _names(_AGENTS.get('exactOptions'))
+                      if o.startswith('--') and o not in BUILD_ELSEWHERE)
 # One listing per worktree per command, cleared at the start of each: a line can run the
 # toolchain more than once, and every listing is a git call inside the hook's time limit.
 LISTINGS: dict[pathlib.Path, list[pathlib.Path] | None] = {}
@@ -1074,7 +1081,8 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
         # `-C`, `-Cdir`, and a short-flag cluster carrying it (`-sC dir`) — lowercase
         # flags up to the `C`, so `-DCMAKE_…` and `-ldflags '-X …'` are not taken for one.
         clustered = re.match(r'-[a-z]*C', word) is not None
-        if name in BUILD_ELSEWHERE or clustered or _abbreviates(word, longs):
+        if name in BUILD_ELSEWHERE or clustered or (
+                name not in EXACT_OPTIONS and _abbreviates(word, longs)):
             return (f'`{word}` points `{words[0]}` at a folder other than the one the hook '
                     f'checked. Run it as `cd <folder> && {words[0]} …`.')
     return refuse_linked_output(where)
