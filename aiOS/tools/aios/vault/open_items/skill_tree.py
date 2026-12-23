@@ -130,7 +130,7 @@ const ICON = { grilling: "?", research: "◎", plan: "☰", prototype: "✦", ta
 const CLAIM = "python3 aiOS/tools/vault/open-items.py --claim ";
 const $ = id => document.getElementById(id);
 const svg = $("map");
-let flow = null, last = "", view = null, pinned = null, hovered = null;
+let flow = null, last = "", view = null, pinned = null, pinnedSig = "", hovered = null;
 let G = null;            // the graph of the current draw
 
 function el(tag, attrs, parent) {
@@ -208,7 +208,9 @@ function draw(f) {
   for (const n of f.outside) G.els.set(n.id, outside(n, nodes));
   key();
   if (pinned && !G.get(pinned)) pinned = null;
-  if (pinned) pin(pinned); else $("drawer").hidden = true;
+  if (!pinned) $("drawer").hidden = true;
+  else if (pinSig(pinned) === pinnedSig) mark(pinned);
+  else pin(pinned);
   if (hovered && G.get(hovered)) trace(hovered); else hovered = null;
 }
 
@@ -298,9 +300,16 @@ function move(ev) {
   c.style.top = Math.min(ev.clientY + 12, innerHeight - hh - 8) + "px";
 }
 
+// What the drawer shows for [id]: rebuilt only when this changes, so a poll that changed
+// some other item keeps the drawer's scroll and its "Copied" label.
+function pinSig(id) {
+  const names = ids => (ids || []).map(x => [x, (G.get(x) || {}).title]);
+  return JSON.stringify([G.get(id), names(G.par.get(id)), names(G.kid.get(id))]);
+}
+function mark(id) { for (const [k, g] of G.els) g.classList.toggle("pinned", k === id); }
 function pin(id) {
-  pinned = id;
-  for (const [k, g] of G.els) g.classList.toggle("pinned", k === id);
+  pinned = id; pinnedSig = pinSig(id);
+  mark(id);
   const n = G.get(id), d = $("drawer");
   d.replaceChildren();
   const x = h("button", "×", "close"); x.title = "Close"; x.onclick = unpin; d.append(x);
@@ -371,6 +380,8 @@ function key() {
 function setView() { svg.setAttribute("viewBox", view.join(" ")); }
 function fit() { const R = (flow && flow.radius) || 200; view = [-R, -R, 2 * R, 2 * R]; setView(); }
 function zoom(k, cx, cy) {
+  const R = (flow && flow.radius) || 200;
+  k = Math.min(Math.max(view[2] * k, R * 0.15), R * 6) / view[2];
   if (cx == null) { cx = view[0] + view[2] / 2; cy = view[1] + view[3] / 2; }
   view = [cx - (cx - view[0]) * k, cy - (cy - view[1]) * k, view[2] * k, view[3] * k]; setView();
 }

@@ -29,6 +29,7 @@ section of the note, moves nothing.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 
 from aios.vault.open_items.graph import MAP_ID
@@ -331,10 +332,16 @@ def _spread(want: list[float], sizes: list[float], span: float) -> list[float]:
     return at
 
 
+def _unit(key: str) -> float:
+    """A fixed fraction in [0, 1) for [key]: its first 8 hex of sha1."""
+    return int(hashlib.sha1(key.encode("utf-8")).hexdigest()[:8], 16) / 2 ** 32
+
+
 def _outer_ring(model: dict, nodes: dict, r: float) -> dict:
-    """Each outside node on a ring of radius [r], facing the items it points at; one that
-    only waits on the whole effort (`holds`) is spread around the rest. Neighbours too
-    close are pushed apart along the ring, in angle order then id."""
+    """Each outside node on a ring of radius [r], facing the items it points at. One that
+    only waits on the whole effort (`holds`) takes an angle from its id alone, so another
+    waiter coming or going moves it nowhere. Neighbours too close are pushed apart along
+    the ring, in angle order then id, and the last is kept clear of the first."""
     targets: dict[str, list[float]] = {o["id"]: [] for o in model["outside"]}
     for a, b, _ in model["edges"]:
         if a in targets and b in nodes:
@@ -344,8 +351,8 @@ def _outer_ring(model: dict, nodes: dict, r: float) -> dict:
     ids = sorted(targets)
     loose = [o for o in ids if not targets[o]]
     want = {o: _circular_mean(targets[o]) for o in ids if targets[o]}
-    for k, o in enumerate(loose):
-        want[o] = START + 2 * math.pi * (k + 0.5) / len(loose)
+    for o in loose:
+        want[o] = START + 2 * math.pi * _unit(o)
     order = sorted(ids, key=lambda o: (want[o] % (2 * math.pi), o))
     gap = min(NODE_PX * 1.4 / r, 2 * math.pi / max(1, len(order)))
     placed: list[float] = []
@@ -354,6 +361,10 @@ def _outer_ring(model: dict, nodes: dict, r: float) -> dict:
         if placed and a - placed[-1] < gap:
             a = placed[-1] + gap
         placed.append(a)
+    if len(placed) > 1 and placed[-1] > placed[0] + 2 * math.pi - gap:
+        placed[-1] = placed[0] + 2 * math.pi - gap
+        for k in range(len(placed) - 2, 0, -1):
+            placed[k] = min(placed[k], placed[k + 1] - gap)
     return {o: {"x": round(r * math.cos(a), 1), "y": round(r * math.sin(a), 1), "angle": a}
             for o, a in zip(order, placed)}
 

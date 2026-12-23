@@ -252,6 +252,24 @@ class Outside(unittest.TestCase):
         angles = sorted(angle(at[f'w{k}']) for k in range(3))
         self.assertTrue(all(b - a > 1 for a, b in zip(angles, angles[1:])))
 
+    def test_a_waiter_that_goes_keeps_the_others_where_they_were(self):
+        # 51591-AC5: a waiter on another map leaves the map once it is done.
+        out = [node(f'w{k}', 'outside') for k in range(3)]
+        holds = [(graph.MAP_ID, f'w{k}', 'holds') for k in range(3)]
+        before = layout.place(model([node('x')], holds, out))['outside']
+        after = layout.place(model([node('x')], holds[1:], out[1:]))['outside']
+        for k in (1, 2):
+            self.assertEqual(after[f'w{k}'], before[f'w{k}'])
+
+    def test_a_crowded_ring_does_not_wrap_onto_its_first_node(self):
+        items = [node(f'n{k:02}') for k in range(40)]
+        out = [node(f'o{k:02}', 'outside') for k in range(30)]
+        edges = blocks(*[(f'o{k:02}', 'n39') for k in range(29)], ('o29', 'n10'))
+        at = layout.place(model(items, edges, out))['outside']
+        pts = [(p['x'], p['y']) for p in at.values()]
+        nearest = min(math.dist(a, b) for i, a in enumerate(pts) for b in pts[i + 1:])
+        self.assertGreater(nearest, layout.NODE_PX)
+
     def test_two_outside_nodes_on_one_target_do_not_overlap(self):
         m = model([node('x')], blocks(('o1', 'x'), ('o2', 'x')),
                   [node('o1', 'outside'), node('o2', 'outside')])
@@ -295,6 +313,27 @@ class Page(unittest.TestCase):
 
     def test_the_effort_name_is_its_one_placeholder(self):
         self.assertEqual(set(re.findall(r'\{\{(\w+)\}\}', skill_tree.PAGE)), {'effort'})
+
+    def test_only_a_web_address_becomes_a_ticket_link(self):
+        # A `javascript:` URL in a note stays text: the link needs http(s).
+        self.assertIn(r'if (/^https?:\/\//.test(n.ticket_url))', skill_tree.PAGE)
+
+    def test_the_server_escapes_the_effort_name_into_the_page(self):
+        import threading
+        import urllib.request
+        from aios.vault.open_items.flow import make_server
+        with tempfile.TemporaryDirectory() as tmp:
+            server = make_server('<b>x</b>', 0, pathlib.Path(tmp), self_handle='me')
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                url = f'http://127.0.0.1:{server.server_address[1]}/'
+                with urllib.request.urlopen(url, timeout=5) as r:
+                    page = r.read().decode('utf-8')
+            finally:
+                server.shutdown()
+                server.server_close()
+        self.assertIn('&lt;b&gt;x&lt;/b&gt;', page)
+        self.assertNotIn('<b>x</b>', page)
 
     @unittest.skipUnless(shutil.which('node'), 'node is not installed')
     def test_its_script_parses(self):
