@@ -488,6 +488,19 @@ class GivenAPlanToApply(unittest.TestCase):
                 self.assertEqual(len(old), 3)
                 self.assertEqual(self.apply(rep, old)[1], [])
 
+    def test_WHEN_a_human_mentions_the_marker_THEN_their_thread_is_not_ours(self):
+        for text in ('Document `<!-- qa:<ticket>:<path>:<slug> -->` here',
+                     'the regex `<!-- qa:` stops before `-->`'):
+            with self.subTest(text=text):
+                _, writes = self.apply(report(), [thread(9, text)])
+                self.assertEqual([content(w)[:5] for w in writes], ['## QA'])
+
+    def test_WHEN_an_anchored_follow_up_is_reported_again_THEN_nothing_is_written_to_it(self):
+        fu = {**FOLLOW_UP, 'path': 'lib/a.dart', 'line': 3}
+        old = thread(9, core.render_follow_up(fu, 'qa:followup:5:lib/a.dart:rate-limit', ME))
+        _, writes = self.apply({**report(), 'follow_ups': [fu]}, [old])
+        self.assertEqual([content(w)[:5] for w in writes], ['## QA'])
+
     def test_WHEN_a_changed_file_has_a_space_in_its_name_THEN_it_anchors(self):
         can = ado(git=FakeGit(names='docs/my note.md\nlib/a.dart\n')).anchors(7)
         self.assertTrue(can('docs/my note.md', 1))

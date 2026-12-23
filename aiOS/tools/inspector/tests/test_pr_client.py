@@ -108,6 +108,11 @@ class GivenAFindingKey(unittest.TestCase):
         self.assertEqual(core.finding_key('5', 'lib/a.dart', 'Bad  Name!'),
                          'qa:5:lib/a.dart:bad-name')
 
+    def test_WHEN_text_only_mentions_the_marker_THEN_there_is_no_key(self):
+        for text in ('Document `<!-- qa:<ticket>:<path>:<slug> -->` here',
+                     'the regex `<!-- qa:` stops before `-->`'):
+            self.assertIsNone(core.key_of(text))
+
     def test_WHEN_a_body_carries_it_THEN_it_is_read_back(self):
         body = core.render_finding(finding(), 'qa:5:lib/a.dart:bad-name', LOGIN)
         self.assertEqual(core.key_of(body), 'qa:5:lib/a.dart:bad-name')
