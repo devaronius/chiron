@@ -88,8 +88,9 @@ def summary_key(pr: int | str) -> str:
 
 
 def key_of(body: str) -> str | None:
-    found = KEY_RE.search(body or '')
-    return found.group(1) if found else None
+    """The key a post ends in: the last one, since its text may quote another."""
+    found = KEY_RE.findall(body or '')
+    return found[-1] if found else None
 
 
 def same_body(posted: str, rendered: str) -> bool:

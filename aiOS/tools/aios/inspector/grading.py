@@ -125,7 +125,7 @@ def check_own_threads(kind: str, items: list[dict]) -> None:
             raise InspectorError(
                 f'two {kind} share the slug {slug!r} on the same path. Each may become its '
                 'own thread, matched by path and slug: give one another slug.')
-        seen[key] = note and seen.get(key, True)
+        seen[key] = note
 
 
 def check_sharded(report: dict) -> None:

@@ -1040,6 +1040,18 @@ class GivenSync(unittest.TestCase):
         self.assertIn('release integration', err)
         self.assertEqual(fake.writes(), [])
 
+    def test_WHEN_nothing_has_a_line_in_the_diff_THEN_only_the_summary_is_posted(self):
+        fake = cli_gh()
+        rep = report(finding(path=None, line=None),
+                     follow_ups=[{'slug': 'x', 'target': '#9', 'summary': 'later'}])
+        code, _, err = run_cli(['sync', '--pr', '7', '--report', self.write(rep)],
+                               GitHub(run=fake))
+        self.assertEqual(code, 0, err)
+        (args, _), = fake.writes()
+        self.assertIn('issues/7/comments', args[3])
+        self.assertIn('### Findings outside the diff\n\n- **MEDIUM**', args[-1])
+        self.assertIn('### Follow-ups\n\n- **#9** — later', args[-1])
+
     def sync_with(self, **extra):
         fake = cli_gh()
         code, out, err = run_cli(['sync', '--pr', '7', '--report',

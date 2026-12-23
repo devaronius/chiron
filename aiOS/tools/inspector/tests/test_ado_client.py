@@ -476,6 +476,18 @@ class GivenAPlanToApply(unittest.TestCase):
                 old = [thread(i, content(w), path=None) for i, w in enumerate(first)]
                 self.assertEqual(self.apply(rep, old)[1], [])
 
+    def test_WHEN_a_post_quotes_a_marker_THEN_a_rerun_still_finds_it(self):
+        for quoted in ('`<!-- qa:<ticket>:<path>:<slug> -->`', '`<!-- qa:5:a:b -->`',
+                       'the regex `<!-- qa:` stops before `-->`'):
+            with self.subTest(quoted=quoted):
+                rep = {**report({**finding(), 'why': quoted}), 'checked': [quoted],
+                       'follow_ups': [{**FOLLOW_UP, 'summary': quoted}]}
+                _, first = self.apply(rep)
+                old = [thread(i, content(w), path=(w[2].get('threadContext') or {}).get('filePath'))
+                       for i, w in enumerate(first)]
+                self.assertEqual(len(old), 3)
+                self.assertEqual(self.apply(rep, old)[1], [])
+
     def test_WHEN_a_changed_file_has_a_space_in_its_name_THEN_it_anchors(self):
         can = ado(git=FakeGit(names='docs/my note.md\nlib/a.dart\n')).anchors(7)
         self.assertTrue(can('docs/my note.md', 1))
