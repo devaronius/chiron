@@ -25,7 +25,12 @@ The wheel (option B2 of the 2026-12-23 grilling, fog_question.md):
 Positions are a function of the graph alone — ids and edges, never a node's state or
 the order of the note's lines — so a node keeps its place across the panel's polls
 unless its own branch changed: ticking an item done, or moving its line to another
-section of the note, moves nothing.
+section of the note, moves nothing. Two exceptions, both rare:
+
+  * An outside node can shift when a close neighbour on the outer ring leaves (see
+    `_outer_ring`).
+  * When one ticket is carried by two items in the effort, the waiter's edges come in
+    scan order, so swapping those two lines can change which branch it hangs under.
 """
 from __future__ import annotations
 
@@ -347,7 +352,9 @@ def _outer_ring(model: dict, nodes: dict, r: float) -> dict:
     angle order then id, and the last is kept clear of the first.
 
     So another outside node coming or going moves a node only when the two were close
-    enough that one pushed the other, and then by at most that push."""
+    enough that one pushed the other, and then by at most that push. The exception is a
+    ring crowded enough to grow (about 24 nodes or more; no real map comes close), where
+    any arrival or departure changes the radius and so moves them all."""
     targets: dict[str, list[float]] = {o["id"]: [] for o in model["outside"]}
     for a, b, _ in model["edges"]:
         if a in targets and b in nodes:
