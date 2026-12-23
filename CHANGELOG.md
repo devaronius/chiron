@@ -33,6 +33,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **An `after::` that names an item in another effort is drawn as an outside node with its
   effort, title and state**, in the panel and in the committed `## Task flow`, where it was a
   bare `N<id>` box; the next ledger run redraws the maps that hold such a link.
+- **The testbench hook refuses a verb that runs a command from the line (`npm exec`, `pnpm dlx`) behind leading options too**, so `npm --loglevel silent exec git` no longer gets through (#185).
 
 ## [4.15.0] — 2026-12-23
 
