@@ -171,6 +171,28 @@ class GivenShardReports(unittest.TestCase):
         self.assertEqual(out['recommendation'], 'Approve')
         self.assertEqual(out['sharded']['unread'], [])
 
+    def test_WHEN_shards_carry_a_handoff_or_test_plan_THEN_the_merge_keeps_each(self):
+        out = self.merged(shard_report('s1', self.s1, handoff='Do a.', test_plan='- AC1'),
+                          shard_report('s2', self.s2, handoff='Do b.'), shard_report('seam', []))
+        self.assertEqual(out['handoff'], '**s1**\n\nDo a.\n\n**s2**\n\nDo b.')
+        self.assertEqual(out['test_plan'], '**s1**\n\n- AC1')
+        self.assertNotIn('handoff', self.merged(*self.full()))
+
+    def test_WHEN_two_shards_spell_one_slug_differently_THEN_it_is_one_finding(self):
+        out = self.merged(shard_report('s1', self.s1, [NAMING]),
+                          shard_report('s2', self.s2, [{**NAMING, 'slug': 'Bad-name'}]),
+                          shard_report('seam', []))
+        self.assertEqual([f['shards'] for f in out['findings']], [['s1', 's2']])
+
+    def test_WHEN_shards_share_a_follow_up_THEN_one_per_path_and_slug_is_kept(self):
+        def fu(path, slug='rate limit'):
+            return {'slug': slug, 'target': '#9', 'summary': 's', 'path': path}
+        out = self.merged(shard_report('s1', self.s1, follow_ups=[fu(self.s1[0])]),
+                          shard_report('s2', self.s2, follow_ups=[fu('/repo/' + self.s1[0], 'Rate-limit'),
+                                                                  fu(self.s2[0])]),
+                          shard_report('seam', []))
+        self.assertEqual([f['path'] for f in out['follow_ups']], [self.s1[0], self.s2[0]])
+
     def test_WHEN_a_shard_is_missing_THEN_capped_and_its_package_named(self):
         out = self.merged(shard_report('s1', self.s1), shard_report('seam', []))
         self.assertTrue(out['capped'])

@@ -7,6 +7,22 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **The PR summary carries a report's `handoff`, its `test_plan` and the findings no rule covers**, listed under *Proposed rules*, and a sharded merge keeps the first two (#191).
+
+### Changed
+
+- **On Azure DevOps, `sync` posts a finding with no line in the diff, and each follow-up, as a thread of its own** instead of a line in the summary (#191).
+- **`grading.py` refuses two findings, or two follow-ups, with the same slug and path**, since `sync` would match both to one thread (#191).
+
+### Fixed
+
+- **`sync` no longer closes a follow-up thread as "No longer reproduces"** (#191).
+- **`sync` recognises its own thread on a path with a space in it**, so a second run posts no duplicate (#191).
+
 ## [4.16.0] — 2026-12-23
 
 ### Added

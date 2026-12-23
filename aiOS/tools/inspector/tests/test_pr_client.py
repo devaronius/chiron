@@ -108,6 +108,17 @@ class GivenAFindingKey(unittest.TestCase):
         self.assertEqual(core.finding_key('5', 'lib/a.dart', 'Bad  Name!'),
                          'qa:5:lib/a.dart:bad-name')
 
+    def test_WHEN_text_only_mentions_the_marker_THEN_there_is_no_key(self):
+        for text in ('Document `<!-- qa:<ticket>:<path>:<slug> -->` here',
+                     '`<!-- qa:<ticket>:<path>:slug -->`', '<!-- qa: check this later: -->',
+                     'the regex `<!-- qa:` stops before `-->`'):
+            self.assertIsNone(core.key_of(text))
+
+    def test_WHEN_it_is_unusual_THEN_it_is_still_read_back(self):
+        for key in (core.finding_key('5', 'lib/a.dart', '日本'), core.finding_key('', '', 'x'),
+                    core.follow_up_key('5', 'docs/a: b.md', 'x'), core.summary_key(7)):
+            self.assertEqual(core.key_of(f'x\n\n<!-- {key} -->'), key)
+
     def test_WHEN_a_body_carries_it_THEN_it_is_read_back(self):
         body = core.render_finding(finding(), 'qa:5:lib/a.dart:bad-name', LOGIN)
         self.assertEqual(core.key_of(body), 'qa:5:lib/a.dart:bad-name')
@@ -261,6 +272,30 @@ class GivenASyncPlan(unittest.TestCase):
         self.assertEqual(plan.new, [])
         self.assertIn('Findings outside the diff', plan.summary[1])
         self.assertIn('`lib/b.dart:9`', plan.summary[1])
+
+    def test_WHEN_the_tracker_has_no_PR_threads_THEN_the_summary_lists_follow_ups(self):
+        plan = self.plan(report(follow_ups=[{'slug': 'x', 'target': '#9', 'summary': 'later'}]))
+        self.assertEqual(plan.new, [])
+        self.assertIn('### Follow-ups\n\n- **#9** — later', plan.summary[1])
+        self.assertNotIn('acknowledged', plan.summary[1])
+
+    def test_WHEN_the_report_says_where_to_go_on_THEN_the_summary_shows_it_uncollapsed(self):
+        body = self.plan(report(handoff='Build the banner.', checked=['AC1'])).summary[1]
+        self.assertIn('### Where to pick this up\n\nBuild the banner.', body)
+        self.assertLess(body.index('Where to pick'), body.index('### Checked'))
+
+    def test_WHEN_there_is_a_test_plan_THEN_it_is_collapsed(self):
+        self.assertIn('<details><summary>Manual test plan</summary>\n\n- AC3\n\n</details>',
+                      self.plan(report(test_plan='- AC3\n')).summary[1])
+
+    def test_WHEN_no_rule_covers_a_finding_THEN_the_summary_proposes_one(self):
+        body = self.plan(report(finding(rule='unlisted'), finding(slug='other'))).summary[1]
+        self.assertIn('### Proposed rules\n\n- `bad name` (medium) — bad name summary\n\n', body)
+
+    def test_WHEN_the_report_has_none_of_these_THEN_no_heading_is_left(self):
+        body = self.plan(report(finding())).summary[1]
+        for heading in ('pick this up', 'Proposed', 'test plan', 'Follow-up', 'follow-up'):
+            self.assertNotIn(heading, body)
 
     def test_WHEN_a_note_is_reported_THEN_it_is_never_its_own_post(self):
         plan = self.plan(report(finding(severity='note', rule='naming', line=3)))
@@ -1015,6 +1050,18 @@ class GivenSync(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('release integration', err)
         self.assertEqual(fake.writes(), [])
+
+    def test_WHEN_nothing_has_a_line_in_the_diff_THEN_only_the_summary_is_posted(self):
+        fake = cli_gh()
+        rep = report(finding(path=None, line=None),
+                     follow_ups=[{'slug': 'x', 'target': '#9', 'summary': 'later'}])
+        code, _, err = run_cli(['sync', '--pr', '7', '--report', self.write(rep)],
+                               GitHub(run=fake))
+        self.assertEqual(code, 0, err)
+        (args, _), = fake.writes()
+        self.assertIn('issues/7/comments', args[3])
+        self.assertIn('### Findings outside the diff\n\n- **MEDIUM**', args[-1])
+        self.assertIn('### Follow-ups\n\n- **#9** — later', args[-1])
 
     def sync_with(self, **extra):
         fake = cli_gh()

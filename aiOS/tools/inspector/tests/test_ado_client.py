@@ -103,6 +103,19 @@ def thread(id, content, author=ME, status='active', path='/lib/a.dart', replies=
                            for i, r in enumerate(replies))]}
 
 
+FOLLOW_UP = {'slug': 'rate limit', 'target': '#9', 'summary': 'a 429 next'}
+
+
+def follow_up_thread(id=9, key='qa:followup:5:-:rate-limit', status='active'):
+    return thread(id, core.render_follow_up(FOLLOW_UP, key, ME), status=status, path=None)
+
+
+def content(write):
+    """The text of a write: a new thread's first comment, or a comment sent or edited."""
+    body = write[2]
+    return body['comments'][0]['content'] if 'comments' in body else body.get('content', '')
+
+
 def rendered(f):
     key = core.finding_key('5', f['path'], f['slug'])
     return core.render_finding(f, key, ME)
@@ -304,7 +317,8 @@ class GivenAPlanToApply(unittest.TestCase):
         fake = FakeAdo({('GET', f'{REPO}/pullRequests/7/threads'): {'value': list(threads)}})
         client = ado(fake)
         pr = client.pull_request(7)
-        plan = core.plan_sync(rep, 7, ME, client.mine(7), client.anchors(7), RULES)
+        plan = core.plan_sync(rep, 7, ME, client.mine(7), client.anchors(7), RULES,
+                              client.PR_THREADS)
         return client.apply(pr, plan), fake.writes()
 
     def test_WHEN_a_finding_is_new_THEN_a_thread_anchors_with_a_leading_slash(self):
@@ -373,6 +387,131 @@ class GivenAPlanToApply(unittest.TestCase):
         with self.assertRaisesRegex(core.InspectorError, 'thread does not exist'):
             ado(fake)._status(7, post, 'fixed')
 
+    # ---- threads on the PR as a whole
+
+    def test_WHEN_a_finding_has_no_line_THEN_it_gets_an_open_thread_on_the_PR(self):
+        for place in ({'path': None, 'line': None}, {'path': 'docs/b.md', 'line': 4}):
+            with self.subTest(place=place):
+                _, writes = self.apply(report({**finding(), **place}))
+                self.assertNotIn('threadContext', writes[0][2])
+                self.assertEqual(writes[0][2]['status'], 'active')
+                self.assertNotIn('outside the diff', content(writes[1]))
+                self.assertEqual('At `docs/b.md:4`.' in content(writes[0]), bool(place['path']))
+
+    def test_WHEN_that_finding_is_report_only_THEN_its_thread_lands_closed(self):
+        _, writes = self.apply(report(finding(severity='low', rule='string-punctuation',
+                                              path=None, line=None)))
+        self.assertEqual(writes[0][2]['status'], 'closed')
+
+    def test_WHEN_a_thread_on_the_PR_is_still_true_THEN_a_rerun_writes_nothing_to_it(self):
+        f = {**finding(), 'path': 'docs/b.md', 'line': 4}
+        key = core.finding_key('5', f['path'], f['slug'])
+        old = thread(9, core.render_finding(f, key, ME, anchored=False), path=None)
+        _, writes = self.apply(report(f), [old])
+        self.assertEqual([content(w)[:5] for w in writes], ['## QA'])
+
+    def test_WHEN_its_finding_is_gone_THEN_the_thread_on_the_PR_is_answered_and_fixed(self):
+        old = thread(9, rendered(finding(path='', line=None)), path=None)
+        _, writes = self.apply(report(), [old])
+        self.assertIn('No longer reproduces', writes[0][2]['content'])
+        self.assertEqual(writes[1][2], {'status': 'fixed'})
+
+    def test_WHEN_its_finding_became_a_note_THEN_the_thread_on_the_PR_closes(self):
+        f = finding(path='', line=None)
+        _, writes = self.apply(report({**f, 'severity': 'note'}),
+                               [thread(9, rendered(f), path=None)])
+        self.assertIn('Now a note as of', writes[1][2]['content'])
+        self.assertEqual(writes[2][2], {'status': 'closed'})
+
+    def test_WHEN_a_follow_up_is_new_THEN_its_own_thread_names_the_target(self):
+        for place, anchored in (({}, False), ({'path': 'lib/a.dart', 'line': 3}, True),
+                                ({'path': 'lib/z.dart', 'line': 3}, False)):
+            with self.subTest(place=place):
+                _, writes = self.apply({**report(), 'follow_ups': [{**FOLLOW_UP, **place}]})
+                self.assertIn('**Follow-up → #9** — a 429 next', content(writes[0]))
+                self.assertIn(f'<!-- qa:followup:5:{place.get("path", "-")}:rate-limit -->',
+                              content(writes[0]))
+                self.assertEqual('threadContext' in writes[0][2], anchored)
+                self.assertEqual('At `lib/z.dart:3`.' in content(writes[0]),
+                                 place.get('path') == 'lib/z.dart')
+                self.assertEqual(writes[0][2]['status'], 'active')
+                self.assertIn('**1 follow-up(s) not yet acknowledged**', content(writes[1]))
+                self.assertNotIn('### Follow-ups', content(writes[1]))
+
+    def test_WHEN_a_later_report_leaves_a_follow_up_out_THEN_it_stays_open_and_counted(self):
+        _, writes = self.apply(report(), [follow_up_thread(), follow_up_thread(
+            id=10, key='qa:followup:5:-:done', status='closed')])
+        self.assertEqual(len(writes), 1)
+        self.assertIn('**1 follow-up(s) not yet acknowledged**', content(writes[0]))
+
+    def test_WHEN_a_follow_up_is_reported_again_THEN_its_thread_is_kept_open_or_closed(self):
+        for status, ticket in (('active', '5'), ('closed', '5'), ('active', 'none')):
+            with self.subTest(status=status, ticket=ticket):
+                old = follow_up_thread(status=status, key=f'qa:followup:{ticket}:-:rate-limit')
+                _, writes = self.apply({**report(), 'follow_ups': [FOLLOW_UP]}, [old])
+                self.assertFalse([w for w in writes if 'status' in w[2] and w[0] == 'PATCH'])
+                self.assertEqual([w for w in writes if w[0] == 'POST'], writes[-1:])
+                self.assertEqual('not yet acknowledged' in content(writes[-1]), status == 'active')
+
+    def test_WHEN_a_follow_up_changed_THEN_its_thread_is_rewritten(self):
+        _, writes = self.apply({**report(), 'follow_ups': [{**FOLLOW_UP, 'target': '#12'}]},
+                               [follow_up_thread()])
+        self.assertEqual(writes[0][0], 'PATCH')
+        self.assertIn('Follow-up → #12', writes[0][2]['content'])
+
+    def test_WHEN_the_file_later_enters_the_diff_THEN_threads_on_the_PR_are_left_as_they_are(self):
+        f, fu = finding(), {**FOLLOW_UP, 'path': 'lib/a.dart', 'line': 3}
+        key, fu_key = 'qa:5:lib/a.dart:bad-name', 'qa:followup:5:lib/a.dart:rate-limit'
+        _, writes = self.apply({**report(f), 'follow_ups': [fu]}, [
+            thread(9, core.render_finding(f, key, ME, anchored=False), path=None),
+            thread(10, core.render_follow_up(fu, fu_key, ME, anchored=False), path=None)])
+        self.assertEqual([content(w)[:5] for w in writes], ['## QA'])
+
+    def test_WHEN_a_path_has_a_space_THEN_a_rerun_finds_its_thread(self):
+        for path in ('docs/my note.md', 'lib/a > b.md', 'PR body'):
+            with self.subTest(path=path):
+                f, fu = finding(path=path), {**FOLLOW_UP, 'path': path}
+                rep = {**report(f), 'follow_ups': [fu]}
+                _, first = self.apply(rep)
+                old = [thread(i, content(w), path=None) for i, w in enumerate(first)]
+                self.assertEqual(self.apply(rep, old)[1], [])
+
+    def test_WHEN_a_post_quotes_a_marker_THEN_a_rerun_still_finds_it(self):
+        for quoted in ('`<!-- qa:<ticket>:<path>:<slug> -->`', '`<!-- qa:5:a:b -->`',
+                       'the regex `<!-- qa:` stops before `-->`'):
+            with self.subTest(quoted=quoted):
+                rep = {**report({**finding(), 'why': quoted}), 'checked': [quoted],
+                       'follow_ups': [{**FOLLOW_UP, 'summary': quoted}]}
+                _, first = self.apply(rep)
+                old = [thread(i, content(w), path=(w[2].get('threadContext') or {}).get('filePath'))
+                       for i, w in enumerate(first)]
+                self.assertEqual(len(old), 3)
+                self.assertEqual(self.apply(rep, old)[1], [])
+
+    def test_WHEN_a_human_mentions_the_marker_THEN_their_thread_is_not_ours(self):
+        for text in ('Document `<!-- qa:<ticket>:<path>:<slug> -->` here',
+                     'the regex `<!-- qa:` stops before `-->`'):
+            with self.subTest(text=text):
+                _, writes = self.apply(report(), [thread(9, text)])
+                self.assertEqual([content(w)[:5] for w in writes], ['## QA'])
+
+    def test_WHEN_an_anchored_follow_up_is_reported_again_THEN_nothing_is_written_to_it(self):
+        fu = {**FOLLOW_UP, 'path': 'lib/a.dart', 'line': 3}
+        old = thread(9, core.render_follow_up(fu, 'qa:followup:5:lib/a.dart:rate-limit', ME))
+        _, writes = self.apply({**report(), 'follow_ups': [fu]}, [old])
+        self.assertEqual([content(w)[:5] for w in writes], ['## QA'])
+
+    def test_WHEN_a_changed_file_has_a_space_in_its_name_THEN_it_anchors(self):
+        can = ado(git=FakeGit(names='docs/my note.md\nlib/a.dart\n')).anchors(7)
+        self.assertTrue(can('docs/my note.md', 1))
+        self.assertFalse(can('note.md', 1))
+
+    def test_WHEN_a_finding_and_a_follow_up_share_path_and_slug_THEN_they_stay_apart(self):
+        f = finding(slug='rate limit', path=None, line=None)
+        _, writes = self.apply(report(f), [follow_up_thread()])
+        self.assertIn('qa:5:-:rate-limit', content(writes[0]))
+        self.assertFalse([w for w in writes if '/threads/9' in w[1]])
+
     def test_THEN_nothing_sent_could_be_a_vote_or_a_work_item_write(self):
         _, writes = self.apply(report(finding()), [thread(8, rendered(finding(slug='gone')))])
         for _, url, _ in writes:
@@ -421,6 +560,15 @@ class GivenTheCli(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn('posted qa:5:lib/a.dart:bad-name', out)
         self.assertEqual(len(fake.writes()), 2)
+
+    def test_WHEN_the_report_has_no_line_to_anchor_to_THEN_sync_posts_threads_on_the_PR(self):
+        fake = FakeAdo()
+        rep = {**report(finding(path=None, line=None)), 'follow_ups': [FOLLOW_UP]}
+        code, out, err = run_cli(['sync', '--pr', '7', '--report', self.write(rep)], ado(fake))
+        self.assertEqual(code, 0, err)
+        self.assertIn('posted qa:5:-:bad-name', out)
+        self.assertIn('posted qa:followup:5:-:rate-limit', out)
+        self.assertEqual(len(fake.writes()), 3)
 
     def test_WHEN_no_work_item_is_linked_THEN_body_says_so_in_ado_terms(self):
         with tempfile.TemporaryDirectory() as root:

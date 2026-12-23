@@ -177,6 +177,8 @@ def criteria_items(raw: str) -> list[str] | None:
 
 
 class Ado:
+    # A thread may sit on the PR as a whole, and a comment-resolution policy counts it too.
+    PR_THREADS = True
     # How to link the ticket, for the `missing-work-item` problem `body` reports.
     LINK_FIX = 'Link the work item to the PR (Work items → Add), so the PR names what it answers.'
 
@@ -291,7 +293,7 @@ class Ado:
 
     def anchors(self, pr: int):
         """Azure DevOps anchors a thread to any line of a file the PR changes."""
-        changed = set(self.diff(pr, name_only=True).split())
+        changed = set(self.diff(pr, name_only=True).splitlines())
         return lambda path, line: path in changed
 
     def template(self) -> str | None:

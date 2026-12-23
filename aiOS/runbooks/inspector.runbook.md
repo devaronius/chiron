@@ -309,7 +309,9 @@ Each finding gets one level and one rule. The ladder, and what each level must c
 
 **When a number moved the wrong way, spend one command explaining it before asking the author to.** A coverage percentage that falls while tests are added usually has a mechanical cause — a newly-covered file entering the denominator will do it. "Why did this drop?" is a question you can often close yourself, and one you have not tried to close reads as an accusation.
 
-**A manual test plan, conditionally** — only when the diff touches UI or user-visible behaviour. Key it to AC IDs and list only what you could **not** verify statically. Do not produce one for a refactor with no behaviour change; filler is how people stop reading your reports.
+**A manual test plan, conditionally** — only when the diff touches UI or user-visible behaviour. Key it to AC IDs and list only what you could **not** verify statically. Do not produce one for a refactor with no behaviour change; filler is how people stop reading your reports. Write it as Markdown in `test_plan`; the summary carries it collapsed.
+
+**Where to pick this up, when you send the PR back** and the findings alone do not say what to build instead: a few lines of Markdown in `handoff`, which the summary shows uncollapsed.
 
 **A findings file** in your scratchpad, named **`findings-<pr>.json`** (`findings-session.json` in mode 1) — never a bare `findings.json`. Two reviews in one session both wrote to that name once, and the second silently destroyed the first; with a report that did not name its own PR, that is how one colleague receives another's review.
 
@@ -347,12 +349,13 @@ Each finding gets one level and one rule. The ladder, and what each level must c
       "summary": "a 429 on redeem reads as unreachable; the next story will hit it"
     }
   ],
+  "test_plan": "- 44244-AC3: go offline on the trips page and read the banner",
   "unverified": ["the offline banner on a real device"],
   "checked": ["AC1–AC4 read against the diff; AC3 has no UI path to test statically"]
 }
 ```
 
-`pr` is omitted in mode 1. `failure`, `why`, `impact` and `fix` are rendered as four labelled blocks. Write each as its own prose and let the renderer lay them out: do not pre-format a field into headings, and do not fuse observation, cause and remedy into one paragraph. `why` and `impact` are optional; `fix` is not, on anything you post. **A finding from `critical` to `low` with no `fix` is refused** — an ask that does not say what to do sends the author back to you.
+`pr` is omitted in mode 1. Give each finding its own `slug`, and each follow-up too: `sync` finds a thread by path and slug, so two gaps in the PR body need two slugs. `failure`, `why`, `impact` and `fix` are rendered as four labelled blocks. Write each as its own prose and let the renderer lay them out: do not pre-format a field into headings, and do not fuse observation, cause and remedy into one paragraph. `why` and `impact` are optional; `fix` is not, on anything you post. **A finding from `critical` to `low` with no `fix` is refused** — an ask that does not say what to do sends the author back to you.
 
 **Check the file before you deliver it, in both modes:**
 
@@ -362,7 +365,9 @@ python3 aiOS/tools/inspector/grading.py <scratchpad>/findings-812.json --pr 812
 
 A refusal names what is wrong — a missing `evidence`, a grade under its floor, a verdict the grades contradict. Fix the report, never the rule list.
 
-**In mode 2, post it** with the client's `sync` verb. It is the only verb that writes: one anchored thread per finding from `critical` to `low`, `note`s and follow-ups folded into a single summary thread, a finding the tracker cannot anchor carried in that summary too, a ceilinged rule's threads posted already closed, idempotent on a re-run — unchanged findings left alone, a finding whose severity moved rewritten, one reply to what stopped reproducing, and the summary edited in place. A thread the author marked fixed while its finding still reproduces is reopened with one reply saying so — once: marked fixed again after that reply, it is the author's decision. On Azure DevOps only `fixed` counts; `won't fix` and `by design` are the author's answer. On GitHub, which has one resolved state, any resolve does. Threads are matched on path and slug, not the ticket, so a PR that gains a ticket between passes keeps its threads. Carry the `basis_fingerprint` that `story` returned: `sync` warns when the ticket's criteria changed since the review. It never duplicates and never touches a thread that is not yours.
+**In mode 2, post it** with the client's `sync` verb. It is the only verb that writes: one thread per finding from `critical` to `low`, anchored to its line, `note`s folded into a single summary thread, a ceilinged rule's threads posted already closed, idempotent on a re-run — unchanged findings left alone, a finding whose severity moved rewritten, one reply to what stopped reproducing, and the summary edited in place. A thread the author marked fixed while its finding still reproduces is reopened with one reply saying so — once: marked fixed again after that reply, it is the author's decision. On Azure DevOps only `fixed` counts; `won't fix` and `by design` are the author's answer. On GitHub, which has one resolved state, any resolve does. Threads are matched on path and slug, not the ticket, so a PR that gains a ticket between passes keeps its threads. Carry the `basis_fingerprint` that `story` returned: `sync` warns when the ticket's criteria changed since the review. It never duplicates and never touches a thread that is not yours.
+
+**What has no line in the diff depends on the tracker.** On Azure DevOps a thread can sit on the PR as a whole, so a finding without one (a gap in the PR body) gets such a thread, open like any other. Each follow-up gets a thread too, naming its target: the developer closes it to acknowledge it, `sync` never closes it, and the summary counts those still open. Give a follow-up a `path` and `line` when it has a place in the diff. On GitHub only a line in the diff holds a thread that can be resolved, so the summary lists both.
 
 ## Sharded runs
 
