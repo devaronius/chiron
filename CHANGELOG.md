@@ -12,12 +12,14 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 ### Added
 
 - **`agents.testbench.localRules = true` makes the testbench hook refuse build and device commands when `local/testbench_toolchain.py` is missing**, instead of running them without the project's rules (#198).
+- **`agents.inspector.localRules = true` makes the inspector hook refuse build commands when `local/inspector_toolchain.py` is missing**, instead of running them without the project's rules (#203).
 
 ### Fixed
 
 - **A `local/testbench_toolchain.py` that calls `sys.exit` refuses the command** instead of allowing it (#198).
 - **The research template's open-item line carries `[assignee:: <who>]`**, so an item copied from it no longer lands unrouted.
 - **An `[assignee:: <who>]` nobody filled in reads as unrouted**, so the digest shows the item instead of hiding it as someone else's.
+- **A `local/inspector_toolchain.py` that exits, or raises anything else, refuses the command** instead of allowing it (#203).
 
 ## [4.17.2] — 2026-12-24
 

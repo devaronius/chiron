@@ -21,7 +21,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from _harness import REPO_ROOT, inspector_scope as scope, settings
+from _harness import HOOKS_DIR, REPO_ROOT, inspector_scope as scope, settings
 
 
 #: The real lookup, kept before `ScopeCase.setUp` replaces it.
@@ -31,9 +31,11 @@ REAL_REMOTE_NAMES = scope._remote_names
 class ScopeCase(unittest.TestCase):
     def setUp(self):
         # The remotes come from the repository's config; a test never reads the machine's.
-        patch = mock.patch.object(scope, '_remote_names', return_value={'origin'})
-        patch.start()
-        self.addCleanup(patch.stop)
+        # Nor whether the installing project says it has local rules (chiron#203).
+        for patch in (mock.patch.object(scope, '_remote_names', return_value={'origin'}),
+                      mock.patch.object(scope, 'LOCAL_RULES', False)):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def assertRefused(self, command: str):
         reason = scope.refuse_bash(command)
@@ -761,6 +763,7 @@ class TempTree(ScopeCase):
     """A real tree under a temp dir: `scratchpad/` with links out of it, and `outside/`."""
 
     def setUp(self):
+        super().setUp()
         import tempfile
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
@@ -1131,6 +1134,45 @@ class TestProjectToolchainRules(ScopeCase):
 
     def test_without_the_file_a_build_command_runs_as_before(self):
         self.assertAllowed('dart run')
+
+    def test_without_the_file_it_refuses_when_the_project_relies_on_it(self):
+        # chiron#203: a deleted or renamed file must not lift the project's rules unseen.
+        with mock.patch.object(scope, 'LOCAL_RULES', True):
+            self.assertIn('inspector_toolchain.py beside this hook is missing',
+                          self.assertRefused('dart test'))
+            self.assertAllowed('ls docs')
+            self.rules.write_text('def refuse_toolchain(words, where, scope):\n    return None\n')
+            self.assertAllowed('dart test')
+
+    def test_local_rules_is_read_from_the_config(self):
+        for line, wanted in (('', False), ('localRules = false\n', False),
+                             ('localRules = true\n', True), ('localRules = "yes"\n', True)):
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as tmp:
+                root = pathlib.Path(tmp)
+                (root / '.claude' / 'hooks').mkdir(parents=True)
+                (root / 'aiOS').mkdir()
+                hook = root / '.claude' / 'hooks' / 'inspector-scope.py'
+                shutil.copy(HOOKS_DIR / 'inspector-scope.py', hook)
+                (root / 'aiOS' / 'aios.config.toml').write_text(
+                    '[agents.inspector]\nbuildCommands = ["dart"]\n' + line, encoding='utf-8')
+                done = subprocess.run(
+                    [sys.executable, str(hook)], capture_output=True, text=True, cwd=root,
+                    input=json.dumps({'agent_type': 'inspector', 'tool_name': 'Bash',
+                                      'cwd': str(root),
+                                      'tool_input': {'command': 'dart test'}}))
+                self.assertEqual('is missing' in done.stderr, wanted, done.stderr)
+                self.assertEqual(done.returncode, 2 if wanted else 0, done.stderr)
+
+    def test_rules_that_exit_refuse(self):
+        # chiron#203: `sys.exit(0)` ended the hook with 0, any other BaseException with 1.
+        call = 'def refuse_toolchain(words, where, scope):\n    '
+        for source, name in (('raise SystemExit(0)\n', 'SystemExit'),
+                             (call + 'raise SystemExit(0)\n', 'SystemExit'),
+                             (call + 'raise KeyboardInterrupt\n', 'KeyboardInterrupt'),
+                             (call + 'raise BaseException\n', 'BaseException')):
+            with self.subTest(source=source):
+                self.rules.write_text(source)
+                self.assertIn(f'could not be used ({name}', self.assertRefused('dart test'))
 
     def test_the_project_refuses_what_the_hook_allowed(self):
         self.rules.write_text(

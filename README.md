@@ -292,6 +292,7 @@ and the seeded file says what each key does in a comment beside it.
 | `agents.inspector.tracker` | `github` or `ado`: which adapter `pr.py` loads | `""` (no client) |
 | `agents.inspector.scripts` | the client the scope hook lets the inspector run; `["aiOS/tools/inspector/pr.py"]` | `[]` |
 | `agents.inspector.buildCommands` | the project's toolchain the inspector may run (`flutter`, `npm`, …). A listed tool runs every verb it has; narrow it with `.claude/hooks/local/inspector_toolchain.py` (below) | `[]` |
+| `agents.inspector.localRules` | `true` when the project keeps toolchain rules of its own in `.claude/hooks/local/inspector_toolchain.py`. If that file goes missing, every `buildCommands` command is then refused; with `false` they run without it | `false` |
 | `agents.inspector.testAffecting` | what `tree` counts as able to change a test result: an entry ending in `/` matches a directory, any other a path suffix (`.dart`, `pubspec.yaml`, `goldens/`) | `[]` (every dirty path counts) |
 | `agents.inspector.releaseTargets` | PRs into these branches are release integration, which `sync` refuses without `--force` | `[]` (nothing gated) |
 | `agents.inspector.releaseSources` | PRs out of these branches are release integration too | `[]` |
@@ -318,7 +319,8 @@ def refuse_toolchain(words, where, scope):
 `words` is the command as the program receives it, `where` the folder it runs in, and
 `scope` the hook's own names (`in_scratchpad`, `in_review_tree`). The hook calls it for a
 `buildCommands` tool it has already allowed, so the rule can only refuse. A file that
-cannot be loaded, or returns anything but `None` or text, refuses every build command.
+cannot be loaded, or returns anything but `None` or text, refuses every build command;
+set `agents.inspector.localRules = true` so a missing one does too.
 `local/` is yours: the installer never writes or reports it.
 
 The testbench's keys, and its project note:
