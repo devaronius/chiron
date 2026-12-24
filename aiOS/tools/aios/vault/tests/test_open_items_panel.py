@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Tests for what the live panel does under the mouse: hover, click and double-click.
+"""Tests for the live panel's page: what it draws, and hover, click and double-click.
 
 The page's own script runs in node over a small stand-in for the DOM, against the real
 server, so a gesture goes the whole way: event → query → `flow_json` → redraw. The stand-in
-has no layout and no paint; how the wheel looks is not tested here.
+has no layout and no paint, so a test reads classes, positions and text, not looks.
 
 Run: python3 -m unittest discover -s aiOS/tools/aios/vault/tests -p test_open_items_panel.py
 """
 from __future__ import annotations
 
+import itertools
 import json
 import pathlib
 import shutil
@@ -23,7 +24,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))   # aiOS/to
 
 from aios.vault.open_items import flow, skill_tree  # noqa: E402
 from aios.vault.open_items.items import scan_notes  # noqa: E402
-from test_open_items_connected import A1, A4, B1, line, note, vault  # noqa: E402
+from test_open_items_connected import A1, A4, B1, C1, line, note, vault  # noqa: E402
 
 SCRIPT = skill_tree.PAGE.split('<script>', 1)[1].split('</script>', 1)[0]
 
@@ -54,7 +55,8 @@ const document = { createElement: t => new El(t), createElementNS: (_, t) => new
 document.getElementById("drawer").hidden = true;
 const addEventListener = (type, f) => windowOn.addEventListener(type, f);
 const innerWidth = 1000, innerHeight = 800, setInterval = () => 0;
-const realFetch = globalThis.fetch, asked = [];
+const realFetch = globalThis.fetch, asked = [], copied = [];
+const navigator = { clipboard: { writeText: async t => { copied.push(t); } } };
 const fetch = url => { asked.push(url); return realFetch(BASE + url); };
 function fire(target, type, more = {}) {
   let stopped = false;
@@ -78,6 +80,11 @@ const dimmed = () => titles([...G.els.keys()].filter(id => node(id).classList.co
 const lines = c => G.lines.filter(l => l.el.classList.contains(c)).length;
 const wheels = () => G.wheels.map(w => w.effort);
 const cardShown = () => $("card").style.display === "block";
+const all = (e, tag) => [...(e.tag === tag ? [e] : []),
+  ...e.kids.flatMap(k => k instanceof El ? all(k, tag) : [])];
+const spots = () => Object.fromEntries([...G.els, ...G.origins].map(([k, g]) => [k, g.attrs.transform]));
+const ends = l => ["x1", "y1", "x2", "y2"].map(k => Number(l.el.attrs[k]));
+const spot = g => g.attrs.transform.slice(10, -1).split(",").map(Number);
 const twice = target => { fire(target, "click"); fire(target, "click"); fire(target, "dblclick"); };
 (async () => {
   await until("the first draw", () => G);
@@ -94,12 +101,14 @@ def modern_node():
     return done.stdout.strip() == 'function'
 
 
-@unittest.skipUnless(modern_node(), 'node 18 or newer is not installed')
-class Gestures(unittest.TestCase):
-    def run_page(self, steps, items=None):
-        """What [steps], the body of an async function, returns on the panel of `trips`."""
-        items = items or vault()
-        for name, value in (('scan', lambda *a, **k: items), ('read_claims', lambda d: {})):
+class Page(unittest.TestCase):
+    def run_page(self, steps, items=None, later=None):
+        """What [steps], the body of an async function, returns on the panel of `trips`.
+        With [later], every answer after the second is drawn from those items."""
+        first, scans = items or vault(), itertools.count(1)
+        for name, value in (
+                ('scan', lambda *a, **k: first if later is None or next(scans) < 3 else later),
+                ('read_claims', lambda d: {})):
             patcher = mock.patch.object(flow, name, side_effect=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -116,6 +125,9 @@ class Gestures(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         return json.loads(done.stdout)
 
+
+@unittest.skipUnless(modern_node(), 'node 18 or newer is not installed')
+class Gestures(Page):
     def test_hovering_lights_what_the_item_hangs_on_and_dims_the_rest(self):
         got = self.run_page('''
           fire(node(A1), "pointerenter");
@@ -226,6 +238,143 @@ class Gestures(unittest.TestCase):
                                        items=chain))
         self.assertEqual(looks, [[[False, 'e'], [True, 'e lit trunk']],
                                  [[False, 'cut e'], [True, 'cut e']]])
+
+
+@unittest.skipUnless(modern_node(), 'node 18 or newer is not installed')
+class Drawing(Page):
+    """The criteria the page itself carries, beyond the gestures."""
+
+    def test_the_centre_names_the_effort_and_a_starter_is_a_named_diamond(self):
+        # 51591-AC1
+        chain = scan_notes([('efforts/works/trips.md', note(
+            line('A four', done=True), line('A two', f'[after:: {A4}]')))])
+        got = self.run_page('''
+          const [starter, next] = [node(A4), [...G.els].find(([id]) => id !== A4)[1]];
+          return [G.origins.get("trips").textContent, all(starter, "rect").length, starter.textContent,
+                  all(next, "rect").length];''', items=chain)
+        self.assertIn('trips|1/2', got[0])
+        self.assertEqual(got[1], 1)
+        self.assertIn('A four', got[2])
+        self.assertEqual(got[3], 0)
+
+    def test_the_card_shows_title_type_state_and_assignee(self):
+        # 51591-AC2
+        items = scan_notes([('efforts/works/trips.md', note(
+            line('A one', '[assignee:: sam]')))])
+        self.assertEqual(self.run_page('''
+          fire([...G.els.values()][0], "pointerenter");
+          return $("card").textContent;''', items=items), 'A one|task · on the frontier, takeable · sam')
+
+    def test_the_drawer_shows_the_whole_item_and_copies_its_claim(self):
+        # 51591-AC3
+        items = scan_notes([('efforts/works/trips.md', note(
+            line('A one', ticket='50701') + '\n    → 2026-12-23 raised: by hand'
+            '\n    → 2026-12-24 agreed: with Sam'))])
+        got = self.run_page('''
+          const [id, g] = [...G.els][0];
+          fire(g, "click");
+          const d = $("drawer"), link = all(d, "a")[0];
+          await all(d, "button").find(b => b.textContent === "Copy claim command").onclick();
+          return { id, desc: d.kids.find(k => k.names.has("desc")).textContent, link: [link.textContent, link.href],
+                   codes: all(d, "code").map(c => c.textContent), copied,
+                   history: all(d, "ul")[0].textContent };''', items=items)
+        self.assertIn('Tracked as', got['desc'])
+        self.assertEqual(got['link'], ['#50701', 'https://x/50701'])
+        claim = f'python3 aiOS/tools/vault/open-items.py --claim {got["id"]}'
+        self.assertEqual(got['codes'][0], got['id'])
+        self.assertIn('efforts/works/trips.md', got['codes'][1])
+        self.assertEqual(got['codes'][2], claim)
+        self.assertEqual(got['copied'], [claim])
+        self.assertIn('2026-12-23 raised: by hand', got['history'])
+        self.assertIn('2026-12-24 agreed: with Sam', got['history'])
+
+    def test_a_line_is_gold_only_between_two_done_items(self):
+        # 51591-AC4, on one wheel and on a bridge between two
+        looks = []
+        for both in (True, False):
+            chain = scan_notes([('efforts/works/trips.md', note(
+                line('A four', done=True), line('A two', f'[after:: {A4}]', done=both)))])
+            looks.append(self.run_page('''
+              return G.lines.filter(l => l.a !== null).map(l => l.el.classList.contains("lit"));''',
+                                       items=chain))
+        self.assertEqual(looks, [[True], [False]])
+        for done in (True, False):
+            self.assertEqual(self.run_page('''
+              twice(node(OUT));
+              await until("the second wheel", () => G.wheels.length === 2);
+              return G.lines.find(l => l.a === B1 && l.b === A1).el.classList.contains("lit");''',
+                                           items=vault(a_done=done)), done)
+
+    def test_a_scoped_out_item_is_faded_with_a_cross(self):
+        # 51591-AC4
+        items = scan_notes([('efforts/works/trips.md', note(
+            line('A four', done=True) + '\n    → 2026-12-23 scoped out: later'))])
+        self.assertEqual(self.run_page('''
+          return [node(A4).classList.contains("removed"), node(A4).textContent.includes("✗")];''',
+                                       items=items), [True, True])
+
+    def test_opening_a_wheel_zooms_to_show_every_one(self):
+        # 51597-AC2
+        before, after, wheels = self.run_page('''
+          const box = () => svg.attrs.viewBox.split(" ").map(Number), before = box();
+          twice(node(OUT));
+          await until("the second wheel", () => G.wheels.length === 2);
+          return [before, box(), G.wheels.map(w => [w.cx, w.cy, w.radius])];''')
+        self.assertNotEqual(before, after)
+        x, y, w, h = after
+        for cx, cy, radius in wheels:
+            self.assertLessEqual(x, cx - radius + .01)
+            self.assertLessEqual(y, cy - radius + .01)
+            self.assertGreaterEqual(x + w, cx + radius - .01)
+            self.assertGreaterEqual(y + h, cy + radius - .01)
+
+    def test_opening_and_closing_a_wheel_moves_nothing_on_the_others(self):
+        # 51597-AC3
+        first, second, third, closed = self.run_page('''
+          const seen = [spots()];
+          twice(node(OUT));
+          await until("the second wheel", () => G.wheels.length === 2);
+          seen.push(spots());
+          twice(node([...G.els.keys()].find(id => (G.get(id) || {}).effort === "shell")));
+          await until("the third wheel", () => G.wheels.length === 3);
+          seen.push(spots());
+          fire(G.origins.get("agents"), "dblclick");   // the one shell was opened from
+          await until("a wheel to close", () => G.wheels.length < 3);
+          return [...seen, spots()];''')
+        for before, after in ((first, second), (second, third), (third, closed)):
+            for key in before.keys() & after.keys():
+                self.assertEqual(before[key], after[key], key)
+        self.assertLessEqual({A1, 'trips', C1, 'shell'}, third.keys() & closed.keys())
+
+    def test_a_link_between_open_wheels_ends_on_the_items_it_names(self):
+        # 51597-AC4
+        got = self.run_page('''
+          twice(node(OUT));
+          await until("the second wheel", () => G.wheels.length === 2);
+          twice(node([...G.els.keys()].find(id => (G.get(id) || {}).effort === "shell")));
+          await until("the third wheel", () => G.wheels.length === 3);
+          const place = id => spot(node(id) || G.origins.get(G.get(id).effort));
+          return G.lines.filter(l => l.el.classList.contains("bridge"))
+            .map(l => [G.whole.has(l.a), ends(l), [...place(l.a), ...place(l.b)]]);''')
+        self.assertEqual(len(got), 4)
+        self.assertEqual(sum(whole for whole, _, _ in got), 1)
+        for _, drawn, items in got:
+            for a, b in zip(drawn, items):
+                self.assertAlmostEqual(a, b, places=1)
+
+    def test_a_refresh_after_a_change_keeps_the_wheels_and_the_view(self):
+        # 51591-AC5 and 51597-AC7
+        got = self.run_page('''
+          twice(node(OUT));
+          await until("the second wheel", () => G.wheels.length === 2);
+          zoom(.5);
+          const seen = () => [wheels(), spots(), svg.attrs.viewBox], before = seen(), kind = G.get(A1).kind;
+          await refresh();
+          return { before, after: seen(), kinds: [kind, G.get(A1).kind] };''',
+                            later=vault(a_done=True))
+        self.assertEqual(got['kinds'][1], 'done')
+        self.assertNotEqual(got['kinds'][0], 'done')
+        self.assertEqual(got['before'], got['after'])
 
 
 if __name__ == '__main__':
