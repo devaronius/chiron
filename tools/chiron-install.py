@@ -653,6 +653,25 @@ def read_config(path: Path):
     return tomllib.loads(path.read_text(encoding="utf-8"))
 
 
+# What each `[agents.testbench]` key is for. A config without the section is asked about it
+# whole; one that has it is asked about each key it lacks, so a key added later is announced
+# to a project already running the testbench (chiron#204).
+TESTBENCH_KEY_HELP = {
+    "tracker": "where it attaches evidence",
+    "scripts": "the client the hook lets it run",
+    "buildCommands": "the command prefixes that build the app (`flutter build`)",
+    "deviceCli": "the device CLI verbs that drive a phone or simulator, each a prefix",
+    "setupScripts": "whole `python3` command lines run exactly as written",
+    "wipeSerials": "the adb serials of test phones it may uninstall the app from",
+    "appIds": "the app ids that uninstall may name",
+    "scratchFiles": "the globs of throwaway render tests it may write in its worktree "
+                    "(a test it wrote then runs unchecked by the hook: see the README)",
+    "exactOptions": "long options every build tool takes as spelled, not as an "
+                    "abbreviation of one the hook refuses (`--project` for firebase)",
+    "localRules": "true when the project keeps rules in "
+                  "`.claude/hooks/local/testbench_toolchain.py`, so a missing file refuses",
+}
+
 # What each `aios.config.toml` key is for, said where an upgrade lists the keys a vault's
 # config lacks — so the agent running it can put each one to the user with its meaning,
 # rather than leaving the default to decide by silence. Keyed by dotted path.
@@ -678,19 +697,9 @@ CONFIG_KEY_HELP = {
                               "`packageMarkers` the manifests that make a directory a package, "
                               "`exempt` the generated files no shard reads, `seams` the files "
                               "the seam inspector reads; each list replaces its default",
-    "agents.testbench": "the testbench agent: `tracker` where it attaches evidence, "
-                        "`buildCommands` the command prefixes that build the app "
-                        "(`flutter build`), "
-                        "`deviceCli` the device CLI verbs that drive a phone or simulator, each a prefix, "
-                        "`setupScripts` whole `python3` command lines run exactly as written, "
-                        "`wipeSerials` the adb serials of test phones it may uninstall the app from, "
-                        "`appIds` the app ids that uninstall may name, "
-                        "`scratchFiles` the globs of throwaway render tests it may write in its worktree "
-                        "(a test it wrote then runs unchecked by the hook: see the README), "
-                        "`exactOptions` long options every build tool takes as spelled, not as an "
-                        "abbreviation of one the hook refuses (`--project` for firebase), "
-                        "`localRules` true when the project keeps rules in "
-                        "`.claude/hooks/local/testbench_toolchain.py`, so a missing file refuses",
+    "agents.testbench": "the testbench agent: "
+                        + ", ".join(f"`{key}` {what}" for key, what in TESTBENCH_KEY_HELP.items()),
+    **{f"agents.testbench.{key}": what for key, what in TESTBENCH_KEY_HELP.items()},
     "commits": "commit convention for commit_rules: `types` and a `scope` pattern "
                "(`\\d+` for a ticket number); empty means Conventional Commits, any scope",
 }
