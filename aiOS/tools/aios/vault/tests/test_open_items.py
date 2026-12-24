@@ -122,6 +122,18 @@ class TestLaneOf(unittest.TestCase):
                          'blocked, no owner configured')
 
 
+class TestTheResearchTemplateRoutesItsOpenItems(unittest.TestCase):
+    def test_a_copied_open_line_names_who_acts_next(self):
+        # A researcher copies this line, so a field it lacks is missing from every note.
+        template = HERE.parents[3] / 'templates' / 'research.template.md'
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp)
+            (source / 'findings.md').write_text(
+                template.read_text(encoding='utf-8').replace('<who>', SELF), encoding='utf-8')
+            items = oi.scan(TODAY, source)
+        self.assertEqual([oi.lane_of(it, self_handle=SELF) for it in items], ['mine'])
+
+
 class TestLaneOfFollowsThePerson(unittest.TestCase):
     """The digest is the lane of whoever is at the keyboard, not of the vault's owner."""
 
