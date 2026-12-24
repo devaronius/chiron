@@ -763,6 +763,7 @@ class TempTree(ScopeCase):
     """A real tree under a temp dir: `scratchpad/` with links out of it, and `outside/`."""
 
     def setUp(self):
+        super().setUp()
         import tempfile
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
