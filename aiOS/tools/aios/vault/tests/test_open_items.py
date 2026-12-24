@@ -138,7 +138,10 @@ class TestTheResearchTemplateRoutesItsOpenItems(unittest.TestCase):
 
     def test_a_placeholder_left_in_is_unrouted_not_someone_elses(self):
         # `other` is silent in every digest, so a forgotten placeholder would hide the item.
-        self.assertEqual(self.lanes('<who>'), ['unrouted'])
+        # `<who>?` is the day-note runbook's spelling, `?` for optional.
+        for left_in in ('<who>', '<who>?'):
+            with self.subTest(assignee=left_in):
+                self.assertEqual(self.lanes(left_in), ['unrouted'])
 
 
 class TestLaneOfFollowsThePerson(unittest.TestCase):

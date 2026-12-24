@@ -18,7 +18,7 @@ TASK_RE = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*(.*)$")
 FIELD_RE = re.compile(
     r"\[(status|due|raised|owner|assignee|completed|needs|after|blocked-by|step|title)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]")
 # A template's `[assignee:: <who>]` nobody filled in: it names no one, so it reads as absent.
-UNFILLED_RE = re.compile(r"^<.*>$")
+UNFILLED_RE = re.compile(r"^<.*>\??$")
 # A value may hold a wikilink: `[blocked-by:: [[effort]]]` names an effort.
 WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 GLYPH_RE = re.compile(r"^(?:[✅\U0001F534⏳\U0001F4C5⚠️]\s*)+")
