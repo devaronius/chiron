@@ -38,6 +38,8 @@ from aios.inspector.client.ado import Ado
 from aios.inspector.client.github import GitHub
 
 ADAPTERS = {'github': GitHub, 'ado': Ado}
+# How a ticket the tracker will not hand over fails.
+UNREADABLE = (core.InspectorError, ValueError, OSError, subprocess.CalledProcessError)
 
 
 def load_config(path: pathlib.Path | None = None) -> dict:
@@ -106,7 +108,7 @@ def story(client, number: int, headings=core.AC_HEADINGS) -> dict:
         try:
             above = client.parent_of(number)
             parent = client.ticket(above) if above and above != number else None
-        except (core.InspectorError, ValueError, OSError, subprocess.CalledProcessError) as error:
+        except UNREADABLE as error:
             parent, unread = None, error
         inherited = _criteria(parent, headings) if parent else None
         if inherited:
@@ -146,7 +148,7 @@ def basis_warning(client, report: dict, headings=core.AC_HEADINGS) -> str | None
                 'cannot be detected — record the one `story` returns')
     try:
         now = story(client, int(ticket), headings)['basis_fingerprint']
-    except (core.InspectorError, ValueError, OSError, subprocess.CalledProcessError) as e:
+    except UNREADABLE as e:
         return f'warning: could not re-read #{ticket} to check the basis ({e})'
     if now != seen:
         return (f'WARNING: #{ticket} acceptance criteria changed since this review was written '
@@ -156,16 +158,26 @@ def basis_warning(client, report: dict, headings=core.AC_HEADINGS) -> str | None
 
 
 def cmd_show(client, config, args) -> dict:
+    """The PR's facts and its tickets. A ticket that cannot be read is listed with its
+    `error` and named on stderr: it costs the review that basis, not the rest of the PR."""
     pr = client.pull_request(args.pr)
-    gate = settings(config)
+    gate, headings = settings(config), ac_headings(config)
+    tickets = []
+    for n in pr['tickets']:
+        try:
+            tickets.append(story(client, n, headings))
+        except UNREADABLE as e:
+            tickets.append({'number': n, 'error': str(e)})
+            print(f'WARNING: #{n} is linked but could not be read ({e})', file=sys.stderr)
     return {
         **{k: pr[k] for k in ('number', 'title', 'state', 'url', 'author', 'base', 'head',
                               'head_sha')},
         'description': pr['body'],
         'release_pr': core.release_gate(pr['base'], pr['head'], gate.get('releaseTargets') or (),
                                         gate.get('releaseSources') or ()),
-        'tickets': [story(client, n, ac_headings(config)) for n in pr['tickets']],
-        'basis': (', '.join(f'#{n}' for n in pr['tickets']) if pr['tickets']
+        'tickets': tickets,
+        'basis': (', '.join(f'#{t["number"]}' + (' (could not be read)' if 'error' in t else '')
+                            for t in tickets) if tickets
                   else 'no linked ticket — review against the PR description'),
         'existing': sorted(p.key for p in client.mine(args.pr)),
     }

@@ -791,6 +791,35 @@ class GivenShowAndStory(unittest.TestCase):
                 self.assertIn('review against the title and body', ticket['reason'])
                 self.assertIn('its parent could not be read', ticket['reason'])
 
+    def test_WHEN_one_ticket_cannot_be_read_THEN_show_still_returns_the_rest(self):
+        def refused(args, stdin):
+            raise core.InspectorError('gh issue view 5 failed: HTTP 404')
+        def offline(args, stdin):
+            raise OSError('no gh here')
+        both = {**PR7, 'closingIssuesReferences': [{'number': 5}, {'number': 9}]}
+        for answer, why in ((refused, 'HTTP 404'), ('<html>not json</html>', 'Expecting value'),
+                            (offline, 'no gh here'), ('null', 'no issue'), ('{}', 'no issue')):
+            fake = cli_gh(both)
+            fake.answers['issue view 5'] = answer
+            with self.subTest(why=why):
+                code, out, err = run_cli(['show', '--pr', '7'], GitHub(run=fake))
+                self.assertEqual(code, 0, err)
+                shown = json.loads(out)
+                unread, read = shown['tickets']
+                self.assertEqual((shown['title'], shown['head_sha']), (PR7['title'], 'headsha'))
+                self.assertEqual(read['acceptance_criteria'], {'#9 AC1': 'one', '#9 AC2': 'two'})
+                self.assertEqual(set(unread), {'number', 'error'})
+                self.assertEqual(unread['number'], 5)
+                self.assertIn(why, unread['error'])
+                self.assertEqual(shown['basis'], '#5 (could not be read), #9')
+                self.assertIn('#5 is linked but could not be read', err)
+
+    def test_WHEN_story_cannot_read_its_ticket_THEN_it_still_fails(self):
+        fake = cli_gh()
+        fake.answers['issue view 5'] = '<html>not json</html>'
+        code, out, _ = run_cli(['story', '--ticket', '5'], GitHub(run=fake))
+        self.assertEqual((code, out), (1, ''))
+
     def test_WHEN_an_item_names_itself_as_parent_THEN_it_is_not_read_twice(self):
         fake = self.with_parent('unused')
         fake.answers['api repos/{owner}/{repo}/issues/5/parent'] = json.dumps({
@@ -853,10 +882,11 @@ class GivenShowAndStory(unittest.TestCase):
         self.assertIn('"Done when" (agents.inspector.acHeadings)', json.loads(out)['reason'])
 
     def test_WHEN_the_key_is_malformed_THEN_the_verb_fails_naming_it(self):
-        code, _, err = self.configured('## Done when\n- a', ['story', '--ticket', '5'],
-                                       headings=[''])
-        self.assertEqual(code, 1)
-        self.assertIn('agents.inspector.acHeadings', err)
+        for argv in (['story', '--ticket', '5'], ['show', '--pr', '7']):
+            with self.subTest(verb=argv[0]):
+                code, _, err = self.configured('## Done when\n- a', argv, headings=[''])
+                self.assertEqual(code, 1)
+                self.assertIn('agents.inspector.acHeadings', err)
 
 
 class GivenBody(unittest.TestCase):
