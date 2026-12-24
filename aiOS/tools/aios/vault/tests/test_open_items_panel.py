@@ -57,7 +57,12 @@ const addEventListener = (type, f) => windowOn.addEventListener(type, f);
 const innerWidth = 1000, innerHeight = 800, polls = [], setInterval = f => polls.push(f);
 const realFetch = globalThis.fetch, asked = [], copied = [];
 const navigator = { clipboard: { writeText: async t => { copied.push(t); } } };
-const fetch = url => { asked.push(url); return realFetch(BASE + url); };
+let answered = Promise.resolve();
+const fetch = url => {   // answers land in the order they were asked for
+  asked.push(url);
+  const mine = realFetch(BASE + url).then(async r => { const f = await r.json(); return { json: async () => f }; });
+  return answered = answered.then(() => mine);
+};
 function fire(target, type, more = {}) {
   let stopped = false;
   const ev = { target, clientX: 5, clientY: 5, stopPropagation() { stopped = true; }, ...more };
