@@ -7,6 +7,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **`test_open_items_panel.py` checks what the live task-flow panel draws**: gold and cut lines, the drawer, the zoom to fit, and which wheels stay put.
+
 ## [4.17.1] — 2026-12-24
 
 ### Added
