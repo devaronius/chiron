@@ -139,6 +139,7 @@ class Gestures(Page):
         self.assertNotIn('A one', dim)
         self.assertNotIn('B one', dim)
         self.assertIn('A two', dim)
+        self.assertIn('#50999 — not in the vault', dim)
         self.assertGreater(lit, 0)
         self.assertTrue(shown)
         self.assertIn('A one', card)
@@ -169,7 +170,7 @@ class Gestures(Page):
 
     def test_a_double_click_opens_the_effort_and_one_on_its_centre_closes_it(self):
         got = self.run_page('''
-          const before = wheels();
+          const before = wheels(), rings = $("rings").kids.length;
           twice(node(OUT));
           await until("the second wheel", () => G.wheels.length === 2);
           const open = wheels(), last = asked.at(-1);
@@ -178,14 +179,15 @@ class Gestures(Page):
           fire(G.origins.get("agents"), "dblclick");
           await until("the wheel to close", () => G.wheels.length === 1);
           return { before, open, last, across, after: wheels(), copy: !!node(OUT),
-                   painted: [$("nodes").kids.length - G.els.size - G.origins.size, $("edges").kids.length - G.lines.length] };''')
+                   painted: [$("nodes").kids.length - G.els.size - G.origins.size, $("edges").kids.length - G.lines.length,
+                             $("rings").kids.length - rings] };''')
         self.assertEqual(got['before'], ['trips'])
         self.assertEqual(got['open'], ['trips', 'agents'])
         self.assertIn('?open=', got['last'])
         self.assertNotIn('B one', got['across'])
         self.assertEqual(got['after'], ['trips'])
         self.assertTrue(got['copy'])
-        self.assertEqual(got['painted'], [0, 0])
+        self.assertEqual(got['painted'], [0, 0, 0])
 
     def test_the_drawer_lets_the_second_click_through_to_an_outside_node(self):
         self.assertEqual(self.run_page('''
@@ -275,6 +277,9 @@ class Drawing(Page):
         self.assertEqual(self.run_page('''
           fire([...G.els.values()][0], "pointerenter");
           return $("card").textContent;''', items=items), 'A one|task · on the frontier, takeable · sam')
+        self.assertTrue(self.run_page('''
+          fire(node(A4), "pointerenter"); fire(node(A1), "pointerenter");
+          return $("card").textContent;''').startswith('A one|'))
 
     def test_the_drawer_shows_the_whole_item_and_copies_its_claim(self):
         # 51591-AC3
@@ -335,6 +340,35 @@ class Drawing(Page):
           return [before, box(), G.wheels.map(w => [w.cx, w.cy, w.radius])];''')
         self.assertNotEqual(before, after)
         self.assertShows(after, wheels)
+
+    def test_a_wheel_opened_while_a_poll_is_under_way_is_zoomed_to(self):
+        # 51597-AC2: the older answer must not use up the zoom
+        self.assertShows(*self.run_page('''
+          const poll = polls[0]();
+          twice(node(OUT));
+          await poll;
+          await until("the second wheel", () => G.wheels.length === 2);
+          return [svg.attrs.viewBox.split(" ").map(Number), G.wheels.map(w => [w.cx, w.cy, w.radius])];'''))
+
+    def test_an_opened_wheel_is_drawn_as_the_starting_one_is(self):
+        # 51591-AC1 on a second wheel: its own centre, counts, starter and spoke, and a poll
+        first, later = (scan_notes([
+            ('efforts/works/trips.md', note(line('A one', f'[after:: {B1}]'))),
+            ('efforts/works/agents.md', note(
+                line('B one', done=True), line('A two', f'[after:: {B1}]', f'[assignee:: {who}]')))])
+            for who in ('sam', 'kim'))
+        centre, diamonds, spoke, at, who = self.run_page(f'''
+          twice(node(OUT));
+          await until("the second wheel", () => G.wheels.length === 2);
+          const o = G.origins.get("agents"), spoke = G.lines.find(l => l.a === null && l.b === B1);
+          const drawn = [o.textContent, all(node(B1), "rect").length, spoke && ends(spoke), [...spot(o), ...spot(node(B1))]];
+          const was = G.get("{A2}").assignee;
+          await polls[0]();
+          return [...drawn, [was, G.get("{A2}").assignee]];''', items=first, later=later)
+        self.assertIn('agents|1/2', centre)
+        self.assertEqual(diamonds, 1)
+        self.assertEqual(spoke, at)
+        self.assertEqual(who, ['sam', 'kim'])
 
     def test_opening_and_closing_a_wheel_moves_nothing_on_the_others(self):
         # 51597-AC3
@@ -493,7 +527,9 @@ class Drawing(Page):
     def test_the_classes_carry_the_looks_the_criteria_name(self):
         # 51591-AC2 and AC4: gold, rust dashes, faded
         css = skill_tree.PAGE.split('</style>', 1)[0]
-        for rule in (r'\.e\.lit {[^}]*var\(--gold\)', r'\.e\.bridge\.lit {[^}]*var\(--gold\)',
+        for rule in (r'--gold: #e8c46a', r'--rust: #c0693c',
+                     r'\.e\.lit {[^}]*var\(--gold\)',
+                     r'\.e\.bridge\.lit {[^}]*var\(--gold\)',
                      r'\.e\.cut {[^}]*var\(--rust\)[^}]*stroke-dasharray',
                      r'\.e\.bridge\.cut {[^}]*var\(--rust\)', r'\.n\.removed {[^}]*opacity: \.\d',
                      r'\.dim {[^}]*opacity: \.\d'):
