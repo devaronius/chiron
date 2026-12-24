@@ -657,19 +657,20 @@ def read_config(path: Path):
 # whole; one that has it is asked about each key it lacks, so a key added later is announced
 # to a project already running the testbench (chiron#204).
 TESTBENCH_KEY_HELP = {
-    "tracker": "where it attaches evidence",
+    "tracker": "where it attaches evidence, `github` or `ado`",
     "scripts": "the client the hook lets it run",
     "buildCommands": "the command prefixes that build the app (`flutter build`)",
     "deviceCli": "the device CLI verbs that drive a phone or simulator, each a prefix",
-    "setupScripts": "whole `python3` command lines run exactly as written",
+    "setupScripts": "whole command lines after `python3`, run exactly as written",
     "wipeSerials": "the adb serials of test phones it may uninstall the app from",
-    "appIds": "the app ids that uninstall may name",
+    "appIds": "the app ids an uninstall on such a phone may name",
     "scratchFiles": "the globs of throwaway render tests it may write in its worktree "
                     "(a test it wrote then runs unchecked by the hook: see the README)",
     "exactOptions": "long options every build tool takes as spelled, not as an "
                     "abbreviation of one the hook refuses (`--project` for firebase)",
     "localRules": "true when the project keeps rules in "
-                  "`.claude/hooks/local/testbench_toolchain.py`, so a missing file refuses",
+                  "`.claude/hooks/local/testbench_toolchain.py`, so a missing file refuses "
+                  "build and device commands",
 }
 
 # What each `aios.config.toml` key is for, said where an upgrade lists the keys a vault's

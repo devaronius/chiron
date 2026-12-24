@@ -976,9 +976,10 @@ grep -q '  agents.testbench.localRules = false  — true when the project keeps 
 tedit "$T29B/aiOS/aios.config.toml" 'c["agents"]["testbench"] = {}'
 check "no testbench key is missing a description" "$(bench_keys)" \
   "$(python3 -c "
-import re,sys
-seed=open(sys.argv[1]).read().split('[agents.testbench]')[1].split('\n[')[0]
-print(sorted('agents.testbench.'+k for k in re.findall(r'(?m)^(\w+) = ', seed)))" "$CHIRON/seeds/aios.config.toml")"
+import re,sys,tomllib
+part=open(sys.argv[1]).read().split('[agents.testbench]')[1]
+part=re.split(r'\n\[(?!agents\.testbench)', part)[0]
+print(sorted('agents.testbench.'+k for k in tomllib.loads('[agents.testbench]'+part)['agents']['testbench']))" "$CHIRON/seeds/aios.config.toml")"
 tedit "$T29B/aiOS/aios.config.toml" 'c["agents"].pop("testbench")'
 check "a config without the section is asked about it once" "$(bench_keys)" "['agents.testbench']"
 grep -q "  rootNotes = " <<<"$out" && bad "a framework key you removed is not nagged about" \
