@@ -179,6 +179,37 @@ class Gestures(unittest.TestCase):
           fire(node(OUT), "click");
           return [own, $("drawer").classList.contains("through")];'''), [False, True])
 
+    def test_one_click_on_an_outside_node_pins_it_and_opens_nothing(self):
+        self.assertEqual(self.run_page('''
+          fire(node(OUT), "click");
+          return [wheels(), asked.length, node(OUT).classList.contains("pinned"), query()];'''),
+                         [['trips'], 1, True, ''])
+
+    def test_a_double_click_on_an_outside_node_without_an_effort_opens_nothing(self):
+        self.assertEqual(self.run_page('''
+          twice(node("trips/50999"));
+          return [asked.length, query()];'''), [1, ''])
+
+    def test_a_drag_keeps_the_drawer_and_the_next_click_works(self):
+        got = self.run_page('''
+          fire(node(A1), "click");
+          fire(svg, "pointerdown"); fire(svg, "pointermove", { clientX: 60 });
+          fire(svg, "pointerup"); fire(svg, "click");
+          const panned = $("drawer").hidden;
+          fire(svg, "pointerdown"); fire(svg, "pointerup"); fire(svg, "click");
+          return [panned, $("drawer").hidden];''')
+        self.assertEqual(got, [False, True])
+
+    def test_closing_one_wheel_leaves_the_others_open(self):
+        self.assertEqual(self.run_page('''
+          twice(node(OUT));
+          await until("the second wheel", () => G.wheels.length === 2);
+          twice(node([...G.els.keys()].find(id => (G.get(id) || {}).effort === "shell")));
+          await until("the third wheel", () => G.wheels.length === 3);
+          fire(G.origins.get("shell"), "dblclick");
+          await until("a wheel to close", () => G.wheels.length < 3);
+          return wheels();'''), ['trips', 'agents'])
+
     def test_a_double_click_elsewhere_opens_and_closes_nothing(self):
         self.assertEqual(self.run_page('''
           twice(node(A1)); fire(G.origins.get("trips"), "dblclick");
