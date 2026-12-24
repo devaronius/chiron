@@ -7,6 +7,16 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **`agents.testbench.localRules = true` makes the testbench hook refuse build and device commands when `local/testbench_toolchain.py` is missing**, instead of running them without the project's rules (#198).
+
+### Fixed
+
+- **A `local/testbench_toolchain.py` that calls `sys.exit` refuses the command** instead of allowing it (#198).
+
 ## [4.17.2] — 2026-12-24
 
 ### Added
