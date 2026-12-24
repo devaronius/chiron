@@ -403,6 +403,18 @@ class Drawing(Page):
           fire(node("{A3}"), "pointerenter");
           return [middle, dimmed()];''', items=items), [['A one'], ['A one']])
 
+    def test_hovering_dims_every_line_off_the_items_path(self):
+        # 51591-AC2: two chains and the spokes to their starters
+        items = scan_notes([('efforts/works/trips.md', note(
+            line('A four'), line('A two', f'[after:: {A4}]'),
+            line('A one'), line('A three', f'[after:: {A1}]')))])
+        lit, dim = self.run_page(f'''
+          fire(node("{A2}"), "pointerenter");
+          const on = c => G.lines.filter(l => l.el.classList.contains(c)).map(l => [l.a, l.b]);
+          return [on("hi"), on("dim")];''', items=items)
+        self.assertCountEqual(lit, [[None, A4], [A4, A2]])
+        self.assertCountEqual(dim, [[None, A1], [A1, A3]])
+
     def test_every_line_into_and_out_of_a_scoped_out_item_is_cut(self):
         # 51591-AC4: in its wheel, to an outside node, and on a bridge
         gone = '\n    → 2026-12-23 scoped out: later'
