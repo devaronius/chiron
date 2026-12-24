@@ -24,7 +24,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))   # aiOS/to
 
 from aios.vault.open_items import flow, skill_tree  # noqa: E402
 from aios.vault.open_items.items import scan_notes  # noqa: E402
-from test_open_items_connected import A1, A4, B1, C1, line, note, vault  # noqa: E402
+from test_open_items_connected import A1, A2, A3, A4, B1, C1, line, note, vault  # noqa: E402
 
 SCRIPT = skill_tree.PAGE.split('<script>', 1)[1].split('</script>', 1)[0]
 
@@ -54,7 +54,7 @@ const document = { createElement: t => new El(t), createElementNS: (_, t) => new
   getElementById: id => byId[id] || (byId[id] = new El(id)) };
 document.getElementById("drawer").hidden = true;
 const addEventListener = (type, f) => windowOn.addEventListener(type, f);
-const innerWidth = 1000, innerHeight = 800, setInterval = () => 0;
+const innerWidth = 1000, innerHeight = 800, polls = [], setInterval = f => polls.push(f);
 const realFetch = globalThis.fetch, asked = [], copied = [];
 const navigator = { clipboard: { writeText: async t => { copied.push(t); } } };
 const fetch = url => { asked.push(url); return realFetch(BASE + url); };
@@ -85,6 +85,7 @@ const all = (e, tag) => [...(e.tag === tag ? [e] : []),
 const spots = () => Object.fromEntries([...G.els, ...G.origins].map(([k, g]) => [k, g.attrs.transform]));
 const ends = l => ["x1", "y1", "x2", "y2"].map(k => Number(l.el.attrs[k]));
 const spot = g => g.attrs.transform.slice(10, -1).split(",").map(Number);
+const place = id => spot(node(id) || G.origins.get(G.get(id).effort));
 const twice = target => { fire(target, "click"); fire(target, "click"); fire(target, "dblclick"); };
 (async () => {
   await until("the first draw", () => G);
@@ -176,13 +177,15 @@ class Gestures(Page):
           const across = dimmed();
           fire(G.origins.get("agents"), "dblclick");
           await until("the wheel to close", () => G.wheels.length === 1);
-          return { before, open, last, across, after: wheels(), copy: !!node(OUT) };''')
+          return { before, open, last, across, after: wheels(), copy: !!node(OUT),
+                   painted: [$("nodes").kids.length - G.els.size - G.origins.size, $("edges").kids.length - G.lines.length] };''')
         self.assertEqual(got['before'], ['trips'])
         self.assertEqual(got['open'], ['trips', 'agents'])
         self.assertIn('?open=', got['last'])
         self.assertNotIn('B one', got['across'])
         self.assertEqual(got['after'], ['trips'])
         self.assertTrue(got['copy'])
+        self.assertEqual(got['painted'], [0, 0])
 
     def test_the_drawer_lets_the_second_click_through_to_an_outside_node(self):
         self.assertEqual(self.run_page('''
@@ -244,16 +247,24 @@ class Gestures(Page):
 class Drawing(Page):
     """The criteria the page itself carries, beyond the gestures."""
 
+    def assertShows(self, view, wheels):
+        x, y, w, h = view
+        for cx, cy, radius in wheels:
+            self.assertLessEqual(x, cx - radius + .01)
+            self.assertLessEqual(y, cy - radius + .01)
+            self.assertGreaterEqual(x + w, cx + radius - .01)
+            self.assertGreaterEqual(y + h, cy + radius - .01)
+
     def test_the_centre_names_the_effort_and_a_starter_is_a_named_diamond(self):
         # 51591-AC1
         chain = scan_notes([('efforts/works/trips.md', note(
             line('A four', done=True), line('A two', f'[after:: {A4}]')))])
         got = self.run_page('''
           const [starter, next] = [node(A4), [...G.els].find(([id]) => id !== A4)[1]];
-          return [G.origins.get("trips").textContent, all(starter, "rect").length, starter.textContent,
+          return [G.origins.get("trips").textContent, all(starter, "rect").map(x => x.attrs.transform), starter.textContent,
                   all(next, "rect").length];''', items=chain)
         self.assertIn('trips|1/2', got[0])
-        self.assertEqual(got[1], 1)
+        self.assertEqual(got[1], ['rotate(45)'])
         self.assertIn('A four', got[2])
         self.assertEqual(got[3], 0)
 
@@ -275,10 +286,12 @@ class Drawing(Page):
           fire(g, "click");
           const d = $("drawer"), link = all(d, "a")[0];
           await all(d, "button").find(b => b.textContent === "Copy claim command").onclick();
-          return { id, desc: d.kids.find(k => k.names.has("desc")).textContent, link: [link.textContent, link.href],
+          return { id, desc: d.kids.find(k => k.names.has("desc")).textContent === G.get(id).desc,
+                   text: G.get(id).desc, link: [link.textContent, link.href],
                    codes: all(d, "code").map(c => c.textContent), copied,
-                   history: all(d, "ul")[0].textContent };''', items=items)
-        self.assertIn('Tracked as', got['desc'])
+                   history: (all(d, "ul")[0] || { textContent: "" }).textContent };''', items=items)
+        self.assertTrue(got['desc'])
+        self.assertIn('Tracked as', got['text'])
         self.assertEqual(got['link'], ['#50701', 'https://x/50701'])
         claim = f'python3 aiOS/tools/vault/open-items.py --claim {got["id"]}'
         self.assertEqual(got['codes'][0], got['id'])
@@ -321,12 +334,7 @@ class Drawing(Page):
           await until("the second wheel", () => G.wheels.length === 2);
           return [before, box(), G.wheels.map(w => [w.cx, w.cy, w.radius])];''')
         self.assertNotEqual(before, after)
-        x, y, w, h = after
-        for cx, cy, radius in wheels:
-            self.assertLessEqual(x, cx - radius + .01)
-            self.assertLessEqual(y, cy - radius + .01)
-            self.assertGreaterEqual(x + w, cx + radius - .01)
-            self.assertGreaterEqual(y + h, cy + radius - .01)
+        self.assertShows(after, wheels)
 
     def test_opening_and_closing_a_wheel_moves_nothing_on_the_others(self):
         # 51597-AC3
@@ -353,7 +361,6 @@ class Drawing(Page):
           await until("the second wheel", () => G.wheels.length === 2);
           twice(node([...G.els.keys()].find(id => (G.get(id) || {}).effort === "shell")));
           await until("the third wheel", () => G.wheels.length === 3);
-          const place = id => spot(node(id) || G.origins.get(G.get(id).effort));
           return G.lines.filter(l => l.el.classList.contains("bridge"))
             .map(l => [G.whole.has(l.a), ends(l), [...place(l.a), ...place(l.b)]]);''')
         self.assertEqual(len(got), 4)
@@ -369,12 +376,101 @@ class Drawing(Page):
           await until("the second wheel", () => G.wheels.length === 2);
           zoom(.5);
           const seen = () => [wheels(), spots(), svg.attrs.viewBox], before = seen(), kind = G.get(A1).kind;
-          await refresh();
+          await polls[0]();
           return { before, after: seen(), kinds: [kind, G.get(A1).kind] };''',
                             later=vault(a_done=True))
         self.assertEqual(got['kinds'][1], 'done')
         self.assertNotEqual(got['kinds'][0], 'done')
         self.assertEqual(got['before'], got['after'])
+
+    def test_a_change_that_leaves_the_count_alone_is_drawn_too(self):
+        # 51591-AC5
+        first, later = (scan_notes([('efforts/works/trips.md', note(
+            line('A one', f'[assignee:: {who}]')))]) for who in ('sam', 'kim'))
+        self.assertEqual(self.run_page('''
+          const who = () => G.get([...G.els.keys()][0]).assignee, seen = [who()];
+          await polls[0](); await polls[0]();
+          return [...seen, who()];''', items=first, later=later), ['sam', 'kim'])
+
+    def test_hovering_keeps_what_the_item_unblocks(self):
+        # 51591-AC2
+        items = scan_notes([('efforts/works/trips.md', note(
+            line('A four'), line('A two', f'[after:: {A4}]'), line('A three', f'[after:: {A2}]'),
+            line('A one')))])
+        self.assertEqual(self.run_page(f'''
+          fire(node("{A2}"), "pointerenter");
+          const middle = dimmed();
+          fire(node("{A3}"), "pointerenter");
+          return [middle, dimmed()];''', items=items), [['A one'], ['A one']])
+
+    def test_every_line_into_and_out_of_a_scoped_out_item_is_cut(self):
+        # 51591-AC4: in its wheel, to an outside node, and on a bridge
+        gone = '\n    → 2026-12-23 scoped out: later'
+        items = scan_notes([
+            ('efforts/works/trips.md', note(
+                line('A four', done=True),
+                line('A two', f'[after:: {A4}]', f'[after:: {B1}]', done=True) + gone,
+                line('A three', f'[after:: {A2}]'))),
+            ('efforts/works/agents.md', note(line('B one', done=True)))])
+        got = self.run_page(f'''
+          const cut = () => G.lines.filter(l => l.a === "{A2}" || l.b === "{A2}")
+            .map(l => l.el.classList.contains("cut"));
+          const closed = cut();
+          twice(node(OUT));
+          await until("the second wheel", () => G.wheels.length === 2);
+          return [closed, cut()];''', items=items)
+        self.assertEqual(got, [[True] * 3, [True] * 3])
+
+    def test_every_line_ends_on_what_it_joins(self):
+        # 51591-AC1 and AC4, on a wheel at the origin and one beside it
+        got = self.run_page('''
+          twice(node(OUT));
+          await until("the second wheel", () => G.wheels.length === 2);
+          return G.lines.map(l => [ends(l),
+            [...(l.a === null ? spot(G.origins.get(G.get(l.b).wheel)) : place(l.a)), ...place(l.b)]]);''')
+        self.assertGreater(len(got), 4)
+        for drawn, items in got:
+            for a, b in zip(drawn, items):
+                self.assertAlmostEqual(a, b, places=1)
+
+    def test_an_open_starter_is_a_diamond_its_spoke_reaches(self):
+        # 51591-AC1
+        items = scan_notes([('efforts/works/trips.md', note(
+            line('A four'), line('A two', f'[after:: {A4}]')))])
+        rects, text, drawn, at = self.run_page('''
+          const spoke = G.lines.find(l => l.a === null && l.b === A4);
+          return [all(node(A4), "rect").length, node(A4).textContent, ends(spoke),
+                  [...spot(G.origins.get("trips")), ...spot(node(A4))]];''', items=items)
+        self.assertEqual(rects, 1)
+        self.assertIn('A four', text)
+        self.assertEqual(drawn, at)
+
+    def test_opening_from_an_opened_wheel_names_the_node_and_shows_all_three(self):
+        # 51597-AC2
+        asked, before, boxes, wheels = self.run_page('''
+          const box = () => svg.attrs.viewBox.split(" ").map(Number), boxes = [box()];
+          const first = G.wheels.map(w => [w.cx, w.cy, w.radius]);
+          twice(node(OUT));
+          const one = opened.at(-1);
+          await until("the second wheel", () => G.wheels.length === 2);
+          twice(node([...G.els.keys()].find(id => (G.get(id) || {}).effort === "shell")));
+          const two = opened.at(-1);
+          await until("the third wheel", () => G.wheels.length === 3);
+          boxes.push(box());
+          return [[one, two], first, boxes, G.wheels.map(w => [w.cx, w.cy, w.radius])];''')
+        self.assertEqual(asked, [{'effort': 'agents', 'from': 'trips', 'node': B1},
+                                 {'effort': 'shell', 'from': 'agents', 'node': 'shell'}])
+        for view, shown in zip(boxes, (before, wheels)):
+            self.assertShows(view, shown)
+
+    def test_the_classes_carry_the_looks_the_criteria_name(self):
+        # 51591-AC2 and AC4: gold, rust dashes, faded
+        css = skill_tree.PAGE.split('</style>', 1)[0]
+        for rule in (r'\.e\.lit {[^}]*var\(--gold\)', r'\.e\.bridge\.lit {[^}]*var\(--gold\)',
+                     r'\.e\.cut {[^}]*var\(--rust\)[^}]*stroke-dasharray',
+                     r'\.e\.bridge\.cut {[^}]*var\(--rust\)', r'\.n\.removed {[^}]*opacity',
+                     r'\.dim {[^}]*opacity'):
+            self.assertRegex(css, rule)
 
 
 if __name__ == '__main__':
