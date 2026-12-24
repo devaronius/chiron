@@ -1152,7 +1152,7 @@ def refuse_project_toolchain(words: list[str], where: pathlib.Path,
         reason = module.refuse_toolchain(words, where, types.SimpleNamespace(
             **globals(), line=tuple(tuple(w) for w in line), index=index,
             joins=tuple(joins)))
-    except (Exception, SystemExit) as error:     # `sys.exit(0)` there would allow the call
+    except BaseException as error:               # `sys.exit(0)` there would allow the call
         return (f'{PROJECT_TOOLCHAIN.name} in the hooks\' local/ folder holds this project\'s '
                 f'toolchain rules and could not be used ({type(error).__name__}: {error}), so '
                 f'`{words[0]}` is refused. Report it; the file needs fixing.')

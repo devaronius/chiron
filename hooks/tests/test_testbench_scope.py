@@ -449,11 +449,15 @@ class TestToolchain(TempTree):
     def test_a_project_rule_that_exits_refuses(self):
         # chiron#198: `sys.exit(0)` ended the hook with 0, which allows the call.
         rule = self.base / 'testbench_toolchain.py'
-        for text in ('import sys\nsys.exit(0)\n',
-                     'import sys\ndef refuse_toolchain(words, where, scope):\n    sys.exit(0)\n'):
+        # Any other BaseException ended it with 1, which allows it too.
+        call = 'def refuse_toolchain(words, where, scope):\n    '
+        for text, name in (('raise SystemExit(0)\n', 'SystemExit'),
+                           (call + 'raise SystemExit(0)\n', 'SystemExit'),
+                           (call + 'raise KeyboardInterrupt\n', 'KeyboardInterrupt'),
+                           (call + 'raise BaseException\n', 'BaseException')):
             rule.write_text(text)
             with self.subTest(text=text), mock.patch.object(scope, 'PROJECT_TOOLCHAIN', rule):
-                self.assertIn('could not be used (SystemExit',
+                self.assertIn(f'could not be used ({name}',
                               self.assertRefused('flutter build ios', self.wt))
 
     def test_a_project_rule_sees_the_whole_line(self):
