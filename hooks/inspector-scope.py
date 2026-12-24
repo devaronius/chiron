@@ -1087,15 +1087,24 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
 #: `dart run`) cannot be listed safely on that alone (#68). `local/` is the project's: the
 #: installer never writes there, and the inspector cannot — it is outside the scratchpad.
 PROJECT_TOOLCHAIN = pathlib.Path(__file__).resolve().parent / 'local' / 'inspector_toolchain.py'
+#: Whether the project relies on that file: `agents.inspector.localRules`, false by default.
+#: When it does, a missing file refuses, since every rule in it would lift unseen
+#: (chiron#203). Any value but `false` counts as yes: a misspelt one must not lift them.
+LOCAL_RULES = _AGENTS.get('localRules', False) is not False
 
 
 def refuse_project_toolchain(words: list[str], where: pathlib.Path) -> str | None:
     """What the project's `refuse_toolchain(words, where, scope)` says of a build command
     this hook already allowed: None to allow it, or the refusal. `scope` holds this hook's
-    names, for its path checks (`in_scratchpad`, `in_review_tree`). No file, no further rule; a
-    file that cannot be loaded or run refuses, since its rules are then unknown."""
+    names, for its path checks (`in_scratchpad`, `in_review_tree`). No file, no further rule,
+    unless the project says it has one (LOCAL_RULES); then, and for a file that cannot be
+    loaded or run, it refuses, since the rules are unknown."""
     if not PROJECT_TOOLCHAIN.is_file():
-        return None
+        if not LOCAL_RULES:
+            return None
+        return (f'local/{PROJECT_TOOLCHAIN.name} beside this hook is missing, and '
+                '`agents.inspector.localRules` says this project keeps its toolchain rules '
+                f'there, so `{words[0]}` is refused. Report it; the file needs restoring.')
     try:
         import importlib.util
         spec = importlib.util.spec_from_file_location('inspector_toolchain', PROJECT_TOOLCHAIN)
@@ -1105,7 +1114,7 @@ def refuse_project_toolchain(words: list[str], where: pathlib.Path) -> str | Non
         # there is no module of its own to import.
         import types
         reason = module.refuse_toolchain(words, where, types.SimpleNamespace(**globals()))
-    except Exception as error:
+    except BaseException as error:               # `sys.exit(0)` there would allow the call
         return (f'{PROJECT_TOOLCHAIN.name} in the hooks\' local/ folder holds this project\'s '
                 f'toolchain rules and could not be used ({type(error).__name__}: {error}), so '
                 f'`{words[0]}` is refused. Report it; the file needs fixing.')

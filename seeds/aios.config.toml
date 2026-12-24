@@ -42,6 +42,9 @@ tracker = "{{INSPECTOR_TRACKER}}"    # github or ado; "" leaves PR reviews off
 scripts = {{INSPECTOR_SCRIPTS}}
 # The project's toolchain the inspector may run ("flutter", "npm", …).
 buildCommands = []
+# true when the project keeps rules of its own in .claude/hooks/local/inspector_toolchain.py:
+# if that file goes missing, build commands are then refused, not run without it.
+localRules = false
 # What `tree` counts as able to change a test result: a suffix, or a folder ending in /.
 testAffecting = []
 # PRs into or out of these branches are release integration, which `sync` refuses.

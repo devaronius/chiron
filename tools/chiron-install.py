@@ -671,6 +671,9 @@ CONFIG_KEY_HELP = {
     "agents.inspector.acHeadings": "the headings a ticket's acceptance criteria sit under, "
                                    "matched at level 2 or 3 in any case (e.g. `Done when`); "
                                    "the list replaces the default",
+    "agents.inspector.localRules": "`true` when the project keeps rules in "
+                                   "`.claude/hooks/local/inspector_toolchain.py`, so a missing "
+                                   "file refuses its build commands",
     "agents.inspector.shard": "the sharded review over the cap: `capFiles`/`capLines` the cap, "
                               "`packageMarkers` the manifests that make a directory a package, "
                               "`exempt` the generated files no shard reads, `seams` the files "
