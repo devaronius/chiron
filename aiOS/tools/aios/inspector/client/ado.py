@@ -90,8 +90,11 @@ def http(method: str, url: str, body: object = None) -> dict:
                     '(read) scopes.')
             answer = json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
-        raise core.InspectorError(f'HTTP {e.code} on {method} {url}: '
-                                  f'{e.read().decode()[:300]}') from None
+        try:
+            why = e.read().decode()[:300]
+        except HTTPException as cut:
+            why = f'broken answer: {cut!r}'
+        raise core.InspectorError(f'HTTP {e.code} on {method} {url}: {why}') from None
     except HTTPException as e:  # a cut-off answer; not an `OSError`
         raise core.InspectorError(f'broken answer to {method} {url}: {e!r}') from None
     if not isinstance(answer, dict):

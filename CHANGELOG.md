@@ -21,7 +21,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **The research template's open-item line carries `[assignee:: <who>]`**, so an item copied from it no longer lands unrouted.
 - **An `[assignee:: <who>]` nobody filled in reads as unrouted**, so the digest shows the item instead of hiding it as someone else's.
 - **A `local/inspector_toolchain.py` that exits, or raises anything else, refuses the command** instead of allowing it (#203).
-- **`pr.py show` lists a linked ticket it cannot read with its `error`** and still returns the PR and its other tickets, instead of failing (#207).
+- **`pr.py show` lists a linked ticket it cannot read with its `error`** and still returns the PR and its other tickets, instead of failing; a review with an unread ticket cannot recommend Approve (#207).
 
 ## [4.17.2] — 2026-12-24
 

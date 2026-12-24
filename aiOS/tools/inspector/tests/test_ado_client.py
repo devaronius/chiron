@@ -15,6 +15,7 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from http.client import IncompleteRead
 from unittest import mock
+from urllib.error import HTTPError
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
 
@@ -174,6 +175,15 @@ class GivenABrokenAnswer(unittest.TestCase):
                           ({'return_value': b'[]'}, 'no JSON object')):
             with self.subTest(read=read), self.assertRaisesRegex(core.InspectorError, why):
                 self.answered(**read)
+
+    def test_WHEN_an_error_answer_is_cut_off_THEN_it_still_names_the_status(self):
+        body = mock.MagicMock()
+        body.read.side_effect = IncompleteRead(b'{')
+        gone = HTTPError('https://ado.test/x', 404, 'Not Found', None, body)
+        with mock.patch.dict('os.environ', {'SYSTEM_ACCESSTOKEN': 'fake'}), \
+                mock.patch('urllib.request.urlopen', side_effect=gone), \
+                self.assertRaisesRegex(core.InspectorError, 'HTTP 404 .*broken answer'):
+            http('GET', 'https://ado.test/x')
 
     def test_WHEN_it_is_an_object_or_empty_THEN_it_is_returned(self):
         self.assertEqual(self.answered(return_value=b'{"id": 1}'), {'id': 1})
