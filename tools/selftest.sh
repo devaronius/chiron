@@ -960,6 +960,28 @@ grep -q "  calendar.cadence = " <<<"$out" && ok "a nested key is named by its pa
 check "--json carries them" \
   "$(inst --target "$T29" --plan --json | python3 -c "import json,sys;print(sorted(k['key'] for k in json.load(sys.stdin)['newConfigKeys']))")" \
   "['baseBranch', 'calendar.cadence', 'commits', 'pathRoots']"
+# A project running the testbench hears of each key added to it since; one without the
+# section is asked about it once (#204).
+T29B=$(new_repo config-testbench)
+inst --target "$T29B" --apply --project-name "Bench" >/dev/null 2>&1
+bench_keys () { inst --target "$T29B" --plan --json | python3 -c "import json,sys;print(sorted(k['key'] for k in json.load(sys.stdin)['newConfigKeys']))"; }
+tedit "$T29B/aiOS/aios.config.toml" '
+for k in ("localRules", "exactOptions"):
+    c["agents"]["testbench"].pop(k)'
+check "an upgrade lists each testbench key the section lacks" "$(bench_keys)" \
+  "['agents.testbench.exactOptions', 'agents.testbench.localRules']"
+grep -q '  agents.testbench.localRules = false  — true when the project keeps rules' \
+  <<<"$(inst --target "$T29B" --plan 2>&1)" && ok "and says what each is for" \
+                                            || bad "and says what each is for"
+tedit "$T29B/aiOS/aios.config.toml" 'c["agents"]["testbench"] = {}'
+check "no testbench key is missing a description" "$(bench_keys)" \
+  "$(python3 -c "
+import re,sys,tomllib
+part=open(sys.argv[1]).read().split('[agents.testbench]')[1]
+part=re.split(r'\n\[(?!agents\.testbench)', part)[0]
+print(sorted('agents.testbench.'+k for k in tomllib.loads('[agents.testbench]'+part)['agents']['testbench']))" "$CHIRON/seeds/aios.config.toml")"
+tedit "$T29B/aiOS/aios.config.toml" 'c["agents"].pop("testbench")'
+check "a config without the section is asked about it once" "$(bench_keys)" "['agents.testbench']"
 grep -q "  rootNotes = " <<<"$out" && bad "a framework key you removed is not nagged about" \
                                  || ok "a framework key you removed is not nagged about"
 printf '[' > "$T29/aiOS/aios.config.toml"
