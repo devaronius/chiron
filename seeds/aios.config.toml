@@ -111,6 +111,9 @@ scratchFiles = []
 # tool in buildCommands, so only when none of them reads the option as an abbreviation;
 # the value still gets the path rule.
 exactOptions = []
+# true when the project keeps rules of its own in .claude/hooks/local/testbench_toolchain.py:
+# if that file goes missing, build and device commands are then refused, not run without it.
+localRules = false
 
 [agents.researcher]
 scripts = []

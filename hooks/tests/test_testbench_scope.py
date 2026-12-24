@@ -43,6 +43,7 @@ class ScopeCase(unittest.TestCase):
         for patch in (mock.patch.object(scope, '_remote_names', return_value={'origin'}),
                       mock.patch.object(scope, 'PROJECT_TOOLCHAIN',
                                         HOOKS_DIR / 'local' / 'no-such-toolchain.py'),
+                      mock.patch.object(scope, 'LOCAL_RULES', False),
                       mock.patch.object(scope, 'EXACT_OPTIONS', ()),
                       mock.patch.object(scope, 'SETUP_SCRIPTS', ()),
                       mock.patch.object(scope, 'WIPE_SERIALS', ()),
@@ -428,6 +429,32 @@ class TestToolchain(TempTree):
         rule.write_text('def refuse_toolchain(words, where, scope):\n    return 3\n')
         with mock.patch.object(scope, 'PROJECT_TOOLCHAIN', rule):
             self.assertIn('must return None', self.assertRefused('flutter build ios', self.wt))
+
+    def test_a_missing_rules_file_refuses_only_when_the_project_relies_on_it(self):
+        # chiron#198: a deleted or renamed file must not lift the project's rules unseen.
+        self.assertAllowed('flutter build ios', self.wt)
+        self.assertAllowed('agent-device open x', self.pad)
+        with mock.patch.object(scope, 'LOCAL_RULES', True):
+            for command, where in (('flutter build ios', self.wt),
+                                   ('agent-device open x', self.pad)):
+                with self.subTest(command=command):
+                    self.assertIn('no-such-toolchain.py beside this hook is missing',
+                                  self.assertRefused(command, where))
+            self.assertAllowed('ls', self.wt)
+            rule = self.base / 'testbench_toolchain.py'
+            rule.write_text('def refuse_toolchain(words, where, scope):\n    return None\n')
+            with mock.patch.object(scope, 'PROJECT_TOOLCHAIN', rule):
+                self.assertAllowed('flutter build ios', self.wt)
+
+    def test_a_project_rule_that_exits_refuses(self):
+        # chiron#198: `sys.exit(0)` ended the hook with 0, which allows the call.
+        rule = self.base / 'testbench_toolchain.py'
+        for text in ('import sys\nsys.exit(0)\n',
+                     'import sys\ndef refuse_toolchain(words, where, scope):\n    sys.exit(0)\n'):
+            rule.write_text(text)
+            with self.subTest(text=text), mock.patch.object(scope, 'PROJECT_TOOLCHAIN', rule):
+                self.assertIn('could not be used (SystemExit',
+                              self.assertRefused('flutter build ios', self.wt))
 
     def test_a_project_rule_sees_the_whole_line(self):
         # chiron#174: a project ties a step to the one before it, as an install only
@@ -1275,6 +1302,16 @@ class TestTheConfigIsRead(InstalledHook):
                 encoding='utf-8')
             scope = runpy.run_path(str(hook), run_name='exact_options_probe')
         self.assertEqual(scope['EXACT_OPTIONS'], ('--project',))
+
+    def test_local_rules_is_read_from_the_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pad = pathlib.Path(tmp).resolve() / 'scratchpad'
+            pad.mkdir()
+            for line, code in (('', 0), ('localRules = false\n', 0),
+                               ('localRules = true\n', 2), ('localRules = "yes"\n', 2)):
+                with self.subTest(line=line):
+                    done = self.run_hook(f'cd {pad} && agent-device open x', self.CONFIG + line)
+                    self.assertEqual(done.returncode, code, done.stderr)
 
     def test_each_key_grants_what_it_names_and_nothing_more(self):
         with tempfile.TemporaryDirectory() as tmp:

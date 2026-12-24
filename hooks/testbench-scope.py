@@ -1113,6 +1113,10 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
 
 
 PROJECT_TOOLCHAIN = pathlib.Path(__file__).resolve().parent / 'local' / 'testbench_toolchain.py'
+#: Whether the project relies on that file: `agents.testbench.localRules`, false by default.
+#: When it does, a missing file refuses, since every rule in it would lift unseen
+#: (chiron#198). Any value but `false` counts as yes: a misspelt one must not lift them.
+LOCAL_RULES = _AGENTS.get('localRules', False) is not False
 
 
 def refuse_project_toolchain(words: list[str], where: pathlib.Path,
@@ -1131,10 +1135,14 @@ def refuse_project_toolchain(words: list[str], where: pathlib.Path,
     A wrapper that runs steps of its own (a script runner's body, an emulator's `exec`
     script) is judged by handing each step to `scope.refuse_bash(step, where)`, as though
     the testbench had typed it; a rule that does so bounds its own depth. No file, no
-    further rule; a file that cannot be loaded or run refuses, since its rules are then
-    unknown."""
+    further rule, unless the project says it has one (LOCAL_RULES); then, and for a file
+    that cannot be loaded or run, it refuses, since the rules are unknown."""
     if not PROJECT_TOOLCHAIN.is_file():
-        return None
+        if not LOCAL_RULES:
+            return None
+        return (f'local/{PROJECT_TOOLCHAIN.name} beside this hook is missing, and '
+                '`agents.testbench.localRules` says this project keeps its toolchain rules '
+                f'there, so `{words[0]}` is refused. Report it; the file needs restoring.')
     try:
         import importlib.util
         spec = importlib.util.spec_from_file_location('testbench_toolchain', PROJECT_TOOLCHAIN)
@@ -1144,7 +1152,7 @@ def refuse_project_toolchain(words: list[str], where: pathlib.Path,
         reason = module.refuse_toolchain(words, where, types.SimpleNamespace(
             **globals(), line=tuple(tuple(w) for w in line), index=index,
             joins=tuple(joins)))
-    except Exception as error:
+    except (Exception, SystemExit) as error:     # `sys.exit(0)` there would allow the call
         return (f'{PROJECT_TOOLCHAIN.name} in the hooks\' local/ folder holds this project\'s '
                 f'toolchain rules and could not be used ({type(error).__name__}: {error}), so '
                 f'`{words[0]}` is refused. Report it; the file needs fixing.')
