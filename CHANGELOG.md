@@ -7,6 +7,16 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **`test_open_items_panel.py` runs the live task-flow panel's own script in node and hovers, clicks and double-clicks it**, so a lost handler fails a test.
+
+### Fixed
+
+- **The live task-flow panel draws the line from the centre to a scoped-out starter as rust dashes**, like the item's other lines.
+
 ## [4.17.0] — 2026-12-23
 
 ### Added
