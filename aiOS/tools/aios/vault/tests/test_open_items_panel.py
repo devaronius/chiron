@@ -415,6 +415,21 @@ class Drawing(Page):
         self.assertCountEqual(lit, [[None, A4], [A4, A2]])
         self.assertCountEqual(dim, [[None, A1], [A1, A3]])
 
+    def test_hovering_lights_the_lines_on_both_sides_of_an_item_in_a_fork(self):
+        # 51591-AC2: A four forks into A two and A one, which meet again in A three
+        items = scan_notes([('efforts/works/trips.md', note(
+            line('A four'), line('A two', f'[after:: {A4}]'), line('A one', f'[after:: {A4}]'),
+            line('A three', f'[after:: {A2}]', f'[after:: {A1}]')))])
+        (lit, dim), (top, off) = self.run_page(f'''
+          const on = c => G.lines.filter(l => l.el.classList.contains(c)).map(l => [l.a, l.b]);
+          fire(node("{A2}"), "pointerenter");
+          const middle = [on("hi"), on("dim")];
+          fire(node("{A4}"), "pointerenter");
+          return [middle, [dimmed(), on("dim")]];''', items=items)
+        self.assertCountEqual(lit, [[None, A4], [A4, A2], [A2, A3]])
+        self.assertCountEqual(dim, [[A4, A1], [A1, A3]])
+        self.assertEqual((top, off), ([], []))
+
     def test_every_line_into_and_out_of_a_scoped_out_item_is_cut(self):
         # 51591-AC4: in its wheel, to an outside node, and on a bridge
         gone = '\n    → 2026-12-23 scoped out: later'
@@ -480,8 +495,8 @@ class Drawing(Page):
         css = skill_tree.PAGE.split('</style>', 1)[0]
         for rule in (r'\.e\.lit {[^}]*var\(--gold\)', r'\.e\.bridge\.lit {[^}]*var\(--gold\)',
                      r'\.e\.cut {[^}]*var\(--rust\)[^}]*stroke-dasharray',
-                     r'\.e\.bridge\.cut {[^}]*var\(--rust\)', r'\.n\.removed {[^}]*opacity',
-                     r'\.dim {[^}]*opacity'):
+                     r'\.e\.bridge\.cut {[^}]*var\(--rust\)', r'\.n\.removed {[^}]*opacity: \.\d',
+                     r'\.dim {[^}]*opacity: \.\d'):
             self.assertRegex(css, rule)
 
 
