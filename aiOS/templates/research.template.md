@@ -108,7 +108,7 @@ ruled out" is a finding.
 
 ## Open
 
-- [ ] One line per thing still to settle, each naming who can settle it. [status:: open] [raised:: {{date}}]
+- [ ] One line per thing still to settle, each assigned to who can settle it. [assignee:: <who>] [status:: open] [raised:: {{date}}]
 
 ## Glossary
 

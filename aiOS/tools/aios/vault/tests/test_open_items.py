@@ -122,6 +122,28 @@ class TestLaneOf(unittest.TestCase):
                          'blocked, no owner configured')
 
 
+class TestTheResearchTemplateRoutesItsOpenItems(unittest.TestCase):
+    def lanes(self, who):
+        """The lanes of the template's open items, its `<who>` replaced by `who`."""
+        template = HERE.parents[3] / 'templates' / 'research.template.md'
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp)
+            (source / 'findings.md').write_text(
+                template.read_text(encoding='utf-8').replace('<who>', who), encoding='utf-8')
+            return [oi.lane_of(it, self_handle=SELF) for it in oi.scan(TODAY, source)]
+
+    def test_a_copied_open_line_names_who_acts_next(self):
+        # A researcher copies this line, so a field it lacks is missing from every note.
+        self.assertEqual(self.lanes(SELF), ['mine'])
+
+    def test_a_placeholder_left_in_is_unrouted_not_someone_elses(self):
+        # `other` is silent in every digest, so a forgotten placeholder would hide the item.
+        # `<who>?` is the day-note runbook's spelling, `?` for optional.
+        for left_in in ('<who>', '<who>?'):
+            with self.subTest(assignee=left_in):
+                self.assertEqual(self.lanes(left_in), ['unrouted'])
+
+
 class TestLaneOfFollowsThePerson(unittest.TestCase):
     """The digest is the lane of whoever is at the keyboard, not of the vault's owner."""
 

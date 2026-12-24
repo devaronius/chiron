@@ -17,6 +17,8 @@ FENCE_RE = re.compile(r"^\s*(?:>\s?)*```")           # code-fence toggle
 TASK_RE = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*(.*)$")
 FIELD_RE = re.compile(
     r"\[(status|due|raised|owner|assignee|completed|needs|after|blocked-by|step|title)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]")
+# A template's `[assignee:: <who>]` nobody filled in: it names no one, so it reads as absent.
+UNFILLED_RE = re.compile(r"^<.*>\??$")
 # A value may hold a wikilink: `[blocked-by:: [[effort]]]` names an effort.
 WIKILINK_RE = re.compile(r"\[\[([^\]|#]+)(?:[|#][^\]]*)?\]\]")
 GLYPH_RE = re.compile(r"^(?:[✅\U0001F534⏳\U0001F4C5⚠️]\s*)+")
@@ -656,7 +658,7 @@ def scan_notes(notes: list[tuple[str, str]],
                 due=fields.get("due") or "",
                 raised=fields.get("raised") or "",
                 owner=fields.get("owner") or owner,
-                assignee=fields.get("assignee") or "",
+                assignee=UNFILLED_RE.sub("", fields.get("assignee") or ""),
                 src=rel,
                 needs=fields.get("needs") or "",
                 after=[v.strip() for k, v in pairs if k == "after"],  # repeats; the dict keeps one

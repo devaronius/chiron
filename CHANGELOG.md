@@ -16,6 +16,8 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 ### Fixed
 
 - **A `local/testbench_toolchain.py` that calls `sys.exit` refuses the command** instead of allowing it (#198).
+- **The research template's open-item line carries `[assignee:: <who>]`**, so an item copied from it no longer lands unrouted.
+- **An `[assignee:: <who>]` nobody filled in reads as unrouted**, so the digest shows the item instead of hiding it as someone else's.
 
 ## [4.17.2] — 2026-12-24
 

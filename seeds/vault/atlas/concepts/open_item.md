@@ -89,7 +89,7 @@ An unattributed closure is indistinguishable from an inferred one: the next read
 - **Context:** a ledger that says what is open and when it is due, but never **who will move it**, cannot schedule anything once an agent can do real work unattended: an item an agent could have finished sits next to one waiting on a colleague, and both wait on somebody noticing them.
 - **Decision:** one inline field, **`assignee::` — who must act next** — and the lanes derived from it.
 
-  **Values.** `agent` is a reserved literal. **Any other name is a real person** — free text, so a wait on a named colleague stops living in prose. Absent means **unrouted**, its own lane: absence is *never* read as `agent`, because an agent must never infer it may start work nobody delegated.
+  **Values.** `agent` is a reserved literal. **Any other name is a real person** — free text, so a wait on a named colleague stops living in prose. Absent means **unrouted**, its own lane: absence is *never* read as `agent`, because an agent must never infer it may start work nobody delegated. A `<…>` placeholder nobody filled in reads as absent too.
 
   **Whose lane is *yours* follows the person at the keyboard.** `open-items.py --lane` takes their git email and looks it up in `assignees.people` in `aios.config.toml` (`"<email>" = "<handle>"` under `[assignees.people]`); a person who is not mapped sees only the unrouted items. A vault that maps nobody is one person's, and *yours* is the owner's — `assignees.self`. `--claim`, `--dispatch` and the ledger run's claim sweep read it the same way. The ledger table is always computed as the owner, so it reads the same whoever regenerates it.
 
