@@ -128,6 +128,8 @@ class GitHub:
     def ticket(self, number: int) -> dict:
         data = self._json(['issue', 'view', str(number), '--json',
                            'number,title,body,state,url,labels'])
+        if not isinstance(data, dict) or 'number' not in data:
+            raise core.InspectorError(f'gh issue view {number} answered with no issue')
         return {'number': data['number'], 'title': data['title'], 'state': data['state'],
                 'url': data['url'], 'labels': [label['name'] for label in data.get('labels') or []],
                 'body': data.get('body') or ''}

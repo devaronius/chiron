@@ -32,6 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
+from http.client import HTTPException
 
 from aios.inspector.client import core
 
@@ -87,10 +88,15 @@ def http(method: str, url: str, body: object = None) -> dict:
                     'Azure DevOps answered with a sign-in page, not JSON: the token is '
                     'expired, revoked, or lacks the Code (read & write) and Work Items '
                     '(read) scopes.')
-            return json.loads(raw) if raw else {}
+            answer = json.loads(raw) if raw else {}
     except urllib.error.HTTPError as e:
         raise core.InspectorError(f'HTTP {e.code} on {method} {url}: '
                                   f'{e.read().decode()[:300]}') from None
+    except HTTPException as e:  # a cut-off answer; not an `OSError`
+        raise core.InspectorError(f'broken answer to {method} {url}: {e!r}') from None
+    if not isinstance(answer, dict):
+        raise core.InspectorError(f'{method} {url} answered with no JSON object')
+    return answer
 
 
 def git(*args: str, auth: str | None = None) -> str:
@@ -241,7 +247,9 @@ class Ado:
         }
 
     def ticket(self, number: int) -> dict:
-        fields = self._get(f'{self.base}/wit/workitems/{number}')['fields']
+        fields = self._get(f'{self.base}/wit/workitems/{number}').get('fields')
+        if not fields:
+            raise core.InspectorError(f'work item {number} came back without its fields')
         # A Bug keeps its prose in Repro Steps, not the description; reading only the
         # description reports a well-documented bug as blank.
         parts = [html_text(fields.get('System.Description') or '')]

@@ -794,8 +794,11 @@ class GivenShowAndStory(unittest.TestCase):
     def test_WHEN_one_ticket_cannot_be_read_THEN_show_still_returns_the_rest(self):
         def refused(args, stdin):
             raise core.InspectorError('gh issue view 5 failed: HTTP 404')
+        def offline(args, stdin):
+            raise OSError('no gh here')
         both = {**PR7, 'closingIssuesReferences': [{'number': 5}, {'number': 9}]}
-        for answer, why in ((refused, 'HTTP 404'), ('<html>not json</html>', 'Expecting value')):
+        for answer, why in ((refused, 'HTTP 404'), ('<html>not json</html>', 'Expecting value'),
+                            (offline, 'no gh here'), ('null', 'no issue'), ('{}', 'no issue')):
             fake = cli_gh(both)
             fake.answers['issue view 5'] = answer
             with self.subTest(why=why):

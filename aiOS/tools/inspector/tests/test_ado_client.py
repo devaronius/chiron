@@ -13,13 +13,14 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from http.client import IncompleteRead
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/tools, home of aios
 
 from aios.inspector import pr as cli  # noqa: E402
 from aios.inspector.client import core  # noqa: E402
-from aios.inspector.client.ado import Ado, criteria_items, html_text  # noqa: E402
+from aios.inspector.client.ado import Ado, criteria_items, html_text, http  # noqa: E402
 
 ME = 'dev@example.com'
 CONFIG = {'ado': {'org': 'acme', 'project': 'Cargo App', 'repoName': 'mobile'},
@@ -158,7 +159,35 @@ class GivenAPullRequest(unittest.TestCase):
         self.assertFalse(can('lib/b.dart', 1))
 
 
+class GivenABrokenAnswer(unittest.TestCase):
+    def answered(self, **read):
+        resp = mock.MagicMock(status=200)
+        resp.__enter__.return_value = resp
+        resp.read.configure_mock(**read)
+        with mock.patch.dict('os.environ', {'SYSTEM_ACCESSTOKEN': 'fake'}), \
+                mock.patch('urllib.request.urlopen', return_value=resp):
+            return http('GET', 'https://ado.test/x')
+
+    def test_WHEN_it_is_cut_off_or_no_object_THEN_it_is_an_inspector_error(self):
+        for read, why in (({'side_effect': IncompleteRead(b'{')}, 'broken answer'),
+                          ({'return_value': b'null'}, 'no JSON object'),
+                          ({'return_value': b'[]'}, 'no JSON object')):
+            with self.subTest(read=read), self.assertRaisesRegex(core.InspectorError, why):
+                self.answered(**read)
+
+    def test_WHEN_it_is_an_object_or_empty_THEN_it_is_returned(self):
+        self.assertEqual(self.answered(return_value=b'{"id": 1}'), {'id': 1})
+        self.assertEqual(self.answered(return_value=b''), {})
+
+
 class GivenAWorkItem(unittest.TestCase):
+    def test_WHEN_it_comes_back_without_fields_THEN_it_is_an_inspector_error(self):
+        for answer in ({}, {'fields': None}):
+            fake = FakeAdo({('GET', '/_apis/wit/workitems/5'): answer})
+            with self.subTest(answer=answer), \
+                    self.assertRaisesRegex(core.InspectorError, 'without its fields'):
+                ado(fake).ticket(5)
+
     def item(self, **fields):
         fake = FakeAdo({('GET', '/_apis/wit/workitems/5'): {'fields': {
             'System.Title': 'T', 'System.State': 'Active', 'System.Tags': 'a; b', **fields}}})
