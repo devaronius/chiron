@@ -225,7 +225,7 @@ class GivenAWikiPageThatLostItsText(WikiSyncCase):
     def test_when_the_page_is_empty_then_it_is_lost_and_the_check_fails(self):
         for text in ('', ' \n\n', '---\nupdated: 2026-10-05\n---\n', '---\nup: x\n---',
                      '---\nup: [[a', '---\n---\n', '---\nup: x\n--- \n', '\ufeff',
-                     '\ufeff---\nup: x\n---\n'):
+                     '\ufeff---\nup: x\n---\n', '--- \nup: x\n---\n'):
             self.page.write_text(text, encoding='utf-8')
             with self.subTest(text=text):
                 self.assertEqual(self.run_cli(), (1, (
@@ -238,7 +238,8 @@ class GivenAWikiPageThatLostItsText(WikiSyncCase):
 
     def test_when_the_page_holds_text_then_it_is_not_lost(self):
         for text in ('text', '---\nup: x\n---\ntext', '\ufeff---\nup: x\n---\n\ntext\n',
-                     '---\nup: x\n---\n---\ntext'):
+                     '---\nup: x\n---\n---\ntext', '---\nup: x\n---\ntext\n---\n',
+                     '---\nup: x\n--- \ntext'):
             self.page.write_text(text, encoding='utf-8')
             with self.subTest(text=text):
                 self.assertEqual(self.run_cli('--quiet')[0], 0)
@@ -411,6 +412,7 @@ class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
         self.assertTrue(out.startswith('✗ Refusing --update: the wiki does not reflect these sources yet.\n'))
         self.assertIn('  NEW, no wiki note cites it: atlas/b.md\n', out)
         self.assertIn('or pass --force if leaving them uncovered is deliberate.', out)
+        self.assertNotIn('LOST', out)
         self.assertEqual(self.manifest_files(), ['atlas/a.md'])
 
     def test_when_it_refuses_then_the_catalog_is_left_alone(self):
