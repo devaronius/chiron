@@ -171,6 +171,17 @@ class GivenATokenInTheEnvironment(unittest.TestCase):
         self.assertEqual(self.header(AZURE_DEVOPS_EXT_PAT='sekret\n'),
                          self.header(AZURE_DEVOPS_EXT_PAT='sekret'))
 
+    def test_WHEN_it_is_only_whitespace_THEN_it_counts_as_unset(self):
+        self.assertEqual(self.header(SYSTEM_ACCESSTOKEN=' \n', AZURE_DEVOPS_EXT_PAT='sekret'),
+                         self.header(AZURE_DEVOPS_EXT_PAT='sekret'))
+        with mock.patch('aios.inspector.client.ado._keychain_pat', return_value='stored'):
+            self.assertEqual(self.header(AZURE_DEVOPS_EXT_PAT=' \n'),
+                             self.header(AZURE_DEVOPS_EXT_PAT='stored'))
+
+    def test_WHEN_both_are_set_THEN_the_pipeline_token_wins(self):
+        self.assertEqual(self.header(SYSTEM_ACCESSTOKEN='job', AZURE_DEVOPS_EXT_PAT='sekret'),
+                         'Bearer job')
+
     def test_WHEN_a_header_cannot_carry_it_THEN_the_error_names_the_variable_only(self):
         for token in ('sek\nret', 'sek\u20acret'):
             with self.subTest(token=token), self.assertRaises(core.InspectorError) as refused:
