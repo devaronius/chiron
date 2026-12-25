@@ -155,6 +155,10 @@ def basis_warning(client, report: dict, headings=core.AC_HEADINGS) -> str | None
     if now != seen and 'parent_error' in told:
         return (f'warning: could not re-read the parent of #{ticket} to check the basis '
                 f'({told["parent_error"]})')
+    if now != seen and seen == core.fingerprint(json.dumps({})):
+        # Nothing changed for certain: the parent may have been unread at the review.
+        return (f'WARNING: #{ticket} now has acceptance criteria that this review did not have. '
+                'Review against them before posting.')
     if now != seen:
         return (f'WARNING: #{ticket} acceptance criteria changed since this review was written '
                 f'({seen} -> {now}). The basis line may quote wording that no longer exists — '

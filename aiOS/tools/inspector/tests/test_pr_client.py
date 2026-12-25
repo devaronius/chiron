@@ -856,13 +856,22 @@ class GivenShowAndStory(unittest.TestCase):
     def test_WHEN_the_parent_cannot_be_re_read_THEN_the_basis_is_not_called_changed(self):
         def refused(args, stdin):
             raise core.InspectorError('HTTP 403')
-        report = {'ticket': 5, 'basis_fingerprint': cli.story(
-            GitHub(run=self.with_parent('## Acceptance criteria\n- one')), 5)['basis_fingerprint']}
+        read = GitHub(run=self.with_parent('## Acceptance criteria\n- one'))
         fake = self.with_parent('## Acceptance criteria\n- one')
         fake.answers['issue view 3'] = refused
-        warned = cli.basis_warning(GitHub(run=fake), report)
-        self.assertIn('could not re-read the parent of #5', warned)
-        self.assertNotIn('changed', warned)
+        unread = GitHub(run=fake)
+        for at_review, at_sync, said in ((read, unread, 'could not re-read the parent of #5'),
+                                         (unread, read, 'criteria that this review did not have'),
+                                         (unread, unread, None)):
+            report = {'ticket': 5,
+                      'basis_fingerprint': cli.story(at_review, 5)['basis_fingerprint']}
+            with self.subTest(said=said):
+                warned = cli.basis_warning(at_sync, report)
+                if said is None:
+                    self.assertIsNone(warned)
+                else:
+                    self.assertIn(said, warned)
+                    self.assertNotIn('changed', warned)
 
     def test_WHEN_the_parents_criteria_change_THEN_the_childs_basis_warns(self):
         seen = cli.story(GitHub(run=self.with_parent('## Acceptance criteria\n- one')), 5)
