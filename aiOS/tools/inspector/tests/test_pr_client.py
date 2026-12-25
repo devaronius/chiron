@@ -752,6 +752,7 @@ class GivenShowAndStory(unittest.TestCase):
         told = cli.story(GitHub(run=self.with_parent('prose only')), 5)
         self.assertEqual(told['acceptance_criteria'], {})
         self.assertNotIn('parent', told)
+        self.assertNotIn('parent_error', told)
         self.assertIn('review against the title and body', told['reason'])
 
     def test_WHEN_show_lists_such_a_ticket_THEN_it_carries_the_parent_too(self):
@@ -784,10 +785,16 @@ class GivenShowAndStory(unittest.TestCase):
             fake = self.with_parent('## Acceptance criteria\n- one')
             fake.answers[failing] = answer
             with self.subTest(failing=failing, answer=str(answer)[:12]):
-                code, out, _ = run_cli(['show', '--pr', '7'], GitHub(run=fake))
+                code, out, err = run_cli(['show', '--pr', '7'], GitHub(run=fake))
                 self.assertEqual(code, 0)
-                ticket = json.loads(out)['tickets'][0]
+                shown = json.loads(out)
+                ticket = shown['tickets'][0]
                 self.assertEqual(ticket['acceptance_criteria'], {})
+                self.assertIn('403' if answer is refused else 'Expecting value',
+                              ticket['parent_error'])
+                self.assertEqual(shown['basis'], '#5 (its parent could not be read)')
+                self.assertIn('#5 has no acceptance criteria, and its parent could not be read',
+                              err)
                 self.assertIn('review against the title and body', ticket['reason'])
                 self.assertIn('its parent could not be read', ticket['reason'])
 
@@ -845,6 +852,26 @@ class GivenShowAndStory(unittest.TestCase):
             fake.answers[f'api repos/{{owner}}/{{repo}}/issues/{number}/parent'] = refused
             with self.subTest(number=number), self.assertRaises(core.InspectorError):
                 GitHub(run=fake).parent_of(number)
+
+    def test_WHEN_the_parent_cannot_be_re_read_THEN_the_basis_is_not_called_changed(self):
+        def refused(args, stdin):
+            raise core.InspectorError('HTTP 403')
+        read = GitHub(run=self.with_parent('## Acceptance criteria\n- one'))
+        fake = self.with_parent('## Acceptance criteria\n- one')
+        fake.answers['issue view 3'] = refused
+        unread = GitHub(run=fake)
+        for at_review, at_sync, said in ((read, unread, 'could not re-read the parent of #5'),
+                                         (unread, read, 'criteria that this review did not have'),
+                                         (unread, unread, None)):
+            report = {'ticket': 5,
+                      'basis_fingerprint': cli.story(at_review, 5)['basis_fingerprint']}
+            with self.subTest(said=said):
+                warned = cli.basis_warning(at_sync, report)
+                if said is None:
+                    self.assertIsNone(warned)
+                else:
+                    self.assertIn(said, warned)
+                    self.assertNotIn('changed', warned)
 
     def test_WHEN_the_parents_criteria_change_THEN_the_childs_basis_warns(self):
         seen = cli.story(GitHub(run=self.with_parent('## Acceptance criteria\n- one')), 5)

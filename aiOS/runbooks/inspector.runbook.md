@@ -39,7 +39,7 @@ Everything else — how you judge, how you grade, what you refuse — is identic
 
 | Verb | Answers |
 |---|---|
-| `show` | the PR's metadata, and the work items it links to; one that cannot be read carries an `error` in place of its text |
+| `show` | the PR's metadata, and the work items it links to; one that cannot be read carries an `error` in place of its text, and one whose parent cannot be read a `parent_error` |
 | `story` | a work item's title, description and acceptance criteria, as plain text; for an item with none of its own, its parent's criteria, with the parent under `parent` |
 | `diff` | the changed files, and the diff itself |
 | `tree` | can this working tree serve as the test bed, or is a worktree needed |
@@ -94,9 +94,9 @@ Find what the change is supposed to do, in this order, and stop at the first tha
 3. The **PR description**.
 4. **Nothing.**
 
-**Where the client's `story` returns the item's parent (a `parent` key, the criteria numbered under it), a child with no criteria of its own takes the parent's.** Verify against the parent's criteria and name both items in the basis line. Record the child as the ticket, with the fingerprint exactly as `story` returned it for the child. This is still case 1, so it earns no `missing-ac` finding: the criteria exist. Where they do not cover the child's own work, say so in the basis line and read the child's title and description, then the PR description, for the rest; that is not a finding either. Where `story` returns no parent, judge the child by cases 2–4 as it stands.
+**Where the client's `story` returns the item's parent (a `parent` key, the criteria numbered under it), a child with no criteria of its own takes the parent's.** Verify against the parent's criteria and name both items in the basis line. Record the child as the ticket, with the fingerprint exactly as `story` returned it for the child. This is still case 1, so it earns no `missing-ac` finding: the criteria exist. Where they do not cover the child's own work, say so in the basis line and read the child's title and description, then the PR description, for the rest; that is not a finding either. Where `story` returns no parent and no `parent_error`, judge the child by cases 2–4 as it stands.
 
-**A linked item that `show` returns with an `error` exists but was not read.** Try `story` on it once. If that fails too, name the item and the error in the basis line, verify against what you could read, and earn no `missing-ac` or `missing-work-item` finding for it. Set `"capped": true` and name the unread item in `coverage`: you cannot recommend approving against criteria you did not read. Keep every open finding of yours that rests on them, as its thread states it: `sync` answers one missing from the report as fixed. The same goes for one listed only in the summary, under *Findings outside the diff*.
+**A linked item that `show` returns with an `error` exists but was not read. One with a `parent_error` was read, but has no criteria of its own, and its parent's were not read.** Try `story` on it once. If that fails too, or still returns a `parent_error`, name the unread item and the error in the basis line, verify against what you could read, and earn no `missing-ac` or `missing-work-item` finding for it. Set `"capped": true` and name the unread item in `coverage`: you cannot recommend approving against criteria you did not read. Keep every open finding of yours that rests on them, as its thread states it: `sync` answers one missing from the report as fixed. The same goes for one listed only in the summary, under *Findings outside the diff*.
 
 Then open your report with the basis, stated plainly — this is not decoration, it is how the reader knows what your verdict is worth:
 
@@ -106,6 +106,7 @@ Verified against: #44244 AC1–AC4 (parent of #44310)
 Verified against: #44244 AC1–AC4 (parent of #44310), which do not cover the retry; #44310 description for that
 Verified against: #44244 title + description (no ACs on the story)
 Verified against: PR description only (#44244 is linked but could not be read: HTTP 404)
+Verified against: #44310 title + description (no ACs of its own; its parent could not be read: HTTP 403)
 Verified against: PR description only (no linked work item, none in branch name)
 Verified against: nothing — no ticket, no description
 ```

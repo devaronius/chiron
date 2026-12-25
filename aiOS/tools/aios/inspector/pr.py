@@ -97,7 +97,7 @@ def story(client, number: int, headings=core.AC_HEADINGS) -> dict:
     the fingerprint is the parent's criteria — so `basis_warning`, which runs this again
     on the same ticket, notices when the parent's criteria change. One level up only.
     A parent that cannot be read does not fail the ticket: it is reviewed as it stands,
-    and `reason` says the parent was not read.
+    `parent_error` holds the failure, and `reason` says the parent was not read.
     """
     issue = client.ticket(number)
     criteria = _criteria(issue, headings)
@@ -126,6 +126,7 @@ def story(client, number: int, headings=core.AC_HEADINGS) -> dict:
                   + ' (agents.inspector.acHeadings)')
         out['reason'] = f'no acceptance criteria under {looked} — review against the title and body'
     if unread:
+        out['parent_error'] = str(unread)
         out['reason'] = '; '.join(filter(None, [
             out.get('reason'), f'its parent could not be read ({unread})']))
     out['basis_fingerprint'] = core.fingerprint(json.dumps(out['acceptance_criteria']))
@@ -147,9 +148,17 @@ def basis_warning(client, report: dict, headings=core.AC_HEADINGS) -> str | None
         return ('warning: the report carries no `basis_fingerprint`, so a stale basis line '
                 'cannot be detected — record the one `story` returns')
     try:
-        now = story(client, int(ticket), headings)['basis_fingerprint']
+        told = story(client, int(ticket), headings)
     except UNREADABLE as e:
         return f'warning: could not re-read #{ticket} to check the basis ({e})'
+    now = told['basis_fingerprint']
+    if now != seen and 'parent_error' in told:
+        return (f'warning: could not re-read the parent of #{ticket} to check the basis '
+                f'({told["parent_error"]})')
+    if now != seen and seen == core.fingerprint(json.dumps({})):
+        # Nothing changed for certain: the parent may have been unread at the review.
+        return (f'WARNING: #{ticket} now has acceptance criteria that this review did not have. '
+                'Review against them before posting.')
     if now != seen:
         return (f'WARNING: #{ticket} acceptance criteria changed since this review was written '
                 f'({seen} -> {now}). The basis line may quote wording that no longer exists — '
@@ -159,16 +168,23 @@ def basis_warning(client, report: dict, headings=core.AC_HEADINGS) -> str | None
 
 def cmd_show(client, config, args) -> dict:
     """The PR's facts and its tickets. A ticket that cannot be read is listed with its
-    `error` and named on stderr: it costs the review that basis, not the rest of the PR."""
+    `error` and named on stderr: it costs the review that basis, not the rest of the PR.
+    One whose parent cannot be read carries `parent_error`, and is named the same way."""
     pr = client.pull_request(args.pr)
     gate, headings = settings(config), ac_headings(config)
     tickets = []
     for n in pr['tickets']:
         try:
-            tickets.append(story(client, n, headings))
+            ticket = story(client, n, headings)
         except UNREADABLE as e:
-            tickets.append({'number': n, 'error': str(e)})
-            print(f'WARNING: #{n} is linked but could not be read ({e})', file=sys.stderr)
+            ticket = {'number': n, 'error': str(e)}
+        tickets.append(ticket)
+        if 'error' in ticket:
+            print(f'WARNING: #{n} is linked but could not be read ({ticket["error"]})',
+                  file=sys.stderr)
+        elif 'parent_error' in ticket:
+            print(f'WARNING: #{n} has no acceptance criteria, and its parent could not be read '
+                  f'({ticket["parent_error"]})', file=sys.stderr)
     return {
         **{k: pr[k] for k in ('number', 'title', 'state', 'url', 'author', 'base', 'head',
                               'head_sha')},
@@ -176,7 +192,9 @@ def cmd_show(client, config, args) -> dict:
         'release_pr': core.release_gate(pr['base'], pr['head'], gate.get('releaseTargets') or (),
                                         gate.get('releaseSources') or ()),
         'tickets': tickets,
-        'basis': (', '.join(f'#{t["number"]}' + (' (could not be read)' if 'error' in t else '')
+        'basis': (', '.join(f'#{t["number"]}' + (
+                                ' (could not be read)' if 'error' in t else
+                                ' (its parent could not be read)' if 'parent_error' in t else '')
                             for t in tickets) if tickets
                   else 'no linked ticket — review against the PR description'),
         'existing': sorted(p.key for p in client.mine(args.pr)),
