@@ -281,6 +281,36 @@ class FakeAdo:
         return {}
 
 
+class GivenATokenInTheEnvironment(unittest.TestCase):
+    def header(self, **env):
+        with mock.patch.dict('os.environ', {'SYSTEM_ACCESSTOKEN': '',
+                                            'AZURE_DEVOPS_EXT_PAT': '', **env}):
+            return evidence.authorization()
+
+    def test_WHEN_whitespace_surrounds_it_THEN_the_header_is_the_bare_one(self):
+        self.assertEqual(self.header(SYSTEM_ACCESSTOKEN=' sekret\r\n'), 'Bearer sekret')
+        self.assertEqual(self.header(AZURE_DEVOPS_EXT_PAT='sekret\n'),
+                         self.header(AZURE_DEVOPS_EXT_PAT='sekret'))
+
+    def test_WHEN_it_is_only_whitespace_THEN_it_counts_as_unset(self):
+        self.assertEqual(self.header(SYSTEM_ACCESSTOKEN=' \n', AZURE_DEVOPS_EXT_PAT='sekret'),
+                         self.header(AZURE_DEVOPS_EXT_PAT='sekret'))
+        with mock.patch('aios.testbench.evidence._keychain_pat', return_value='stored'):
+            self.assertEqual(self.header(AZURE_DEVOPS_EXT_PAT=' \n'),
+                             self.header(AZURE_DEVOPS_EXT_PAT='stored'))
+
+    def test_WHEN_both_are_set_THEN_the_pipeline_token_wins(self):
+        self.assertEqual(self.header(SYSTEM_ACCESSTOKEN='job', AZURE_DEVOPS_EXT_PAT='sekret'),
+                         'Bearer job')
+
+    def test_WHEN_a_header_cannot_carry_it_THEN_the_error_names_the_variable_only(self):
+        for token in ('sek\nret', 'sek\u20acret'):
+            with self.subTest(token=token), self.assertRaises(EvidenceError) as refused:
+                self.header(SYSTEM_ACCESSTOKEN=token)
+            self.assertIn('SYSTEM_ACCESSTOKEN', str(refused.exception))
+            self.assertNotIn('sek', str(refused.exception))
+
+
 class GivenTheAdoTracker(PackageCase):
     def attach(self, fake):
         return evidence.attach(self.pkg, evidence.Ado(ADO_CONFIG, request=fake))

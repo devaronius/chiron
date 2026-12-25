@@ -66,10 +66,15 @@ def _keychain_pat() -> str:
 
 
 def authorization() -> str:
-    """The Authorization header value. Never logged."""
-    if token := os.environ.get('SYSTEM_ACCESSTOKEN'):
+    """The Authorization header value. Never logged: a header that cannot be sent is
+    refused here, because the error Python raises for one quotes it whole."""
+    if token := os.environ.get('SYSTEM_ACCESSTOKEN', '').strip():
+        if not (token.isascii() and token.isprintable()):
+            raise core.InspectorError(
+                'SYSTEM_ACCESSTOKEN holds a character an HTTP header cannot carry, such as a '
+                'line break')
         return f'Bearer {token}'
-    pat = os.environ.get('AZURE_DEVOPS_EXT_PAT') or _keychain_pat()
+    pat = os.environ.get('AZURE_DEVOPS_EXT_PAT', '').strip() or _keychain_pat()
     return 'Basic ' + base64.b64encode(f':{pat}'.encode()).decode()
 
 

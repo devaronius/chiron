@@ -21,7 +21,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))  # aiOS/too
 
 from aios.inspector import pr as cli  # noqa: E402
 from aios.inspector.client import core  # noqa: E402
-from aios.inspector.client.ado import Ado, criteria_items, html_text, http  # noqa: E402
+from aios.inspector.client.ado import Ado, authorization, criteria_items, html_text, http  # noqa: E402
 
 ME = 'dev@example.com'
 CONFIG = {'ado': {'org': 'acme', 'project': 'Cargo App', 'repoName': 'mobile'},
@@ -158,6 +158,36 @@ class GivenAPullRequest(unittest.TestCase):
         can = ado().anchors(7)
         self.assertTrue(can('lib/a.dart', 999))
         self.assertFalse(can('lib/b.dart', 1))
+
+
+class GivenATokenInTheEnvironment(unittest.TestCase):
+    def header(self, **env):
+        with mock.patch.dict('os.environ', {'SYSTEM_ACCESSTOKEN': '',
+                                            'AZURE_DEVOPS_EXT_PAT': '', **env}):
+            return authorization()
+
+    def test_WHEN_whitespace_surrounds_it_THEN_the_header_is_the_bare_one(self):
+        self.assertEqual(self.header(SYSTEM_ACCESSTOKEN=' sekret\r\n'), 'Bearer sekret')
+        self.assertEqual(self.header(AZURE_DEVOPS_EXT_PAT='sekret\n'),
+                         self.header(AZURE_DEVOPS_EXT_PAT='sekret'))
+
+    def test_WHEN_it_is_only_whitespace_THEN_it_counts_as_unset(self):
+        self.assertEqual(self.header(SYSTEM_ACCESSTOKEN=' \n', AZURE_DEVOPS_EXT_PAT='sekret'),
+                         self.header(AZURE_DEVOPS_EXT_PAT='sekret'))
+        with mock.patch('aios.inspector.client.ado._keychain_pat', return_value='stored'):
+            self.assertEqual(self.header(AZURE_DEVOPS_EXT_PAT=' \n'),
+                             self.header(AZURE_DEVOPS_EXT_PAT='stored'))
+
+    def test_WHEN_both_are_set_THEN_the_pipeline_token_wins(self):
+        self.assertEqual(self.header(SYSTEM_ACCESSTOKEN='job', AZURE_DEVOPS_EXT_PAT='sekret'),
+                         'Bearer job')
+
+    def test_WHEN_a_header_cannot_carry_it_THEN_the_error_names_the_variable_only(self):
+        for token in ('sek\nret', 'sek\u20acret'):
+            with self.subTest(token=token), self.assertRaises(core.InspectorError) as refused:
+                self.header(SYSTEM_ACCESSTOKEN=token)
+            self.assertIn('SYSTEM_ACCESSTOKEN', str(refused.exception))
+            self.assertNotIn('sek', str(refused.exception))
 
 
 class GivenABrokenAnswer(unittest.TestCase):

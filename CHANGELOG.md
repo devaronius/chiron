@@ -17,6 +17,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 ### Fixed
 
 - **An upgrade lists each `[agents.testbench]` key a config lacks**, where it named the section only when all of it was missing (#204).
+- **A `SYSTEM_ACCESSTOKEN` with a newline no longer ends up in an error message**: whitespace around a token or PAT is dropped, and a token a header cannot carry is refused without showing it (#210).
 - **A `local/testbench_toolchain.py` that calls `sys.exit` refuses the command** instead of allowing it (#198).
 - **The research template's open-item line carries `[assignee:: <who>]`**, so an item copied from it no longer lands unrouted.
 - **An `[assignee:: <who>]` nobody filled in reads as unrouted**, so the digest shows the item instead of hiding it as someone else's.
