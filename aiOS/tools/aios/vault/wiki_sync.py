@@ -246,6 +246,16 @@ def body_of(text: str) -> str:
     return text[head.end():] if head else text
 
 
+def has_text(page: str) -> bool:
+    """Whether a page holds anything below its frontmatter. A page cut off inside its
+    frontmatter has no closing `---`, and so nothing below it."""
+    lines = page.splitlines()
+    if lines and lines[0].rstrip() == "---":
+        ends = [i for i, line in enumerate(lines[1:], 1) if line.rstrip() == "---"]
+        lines = lines[ends[0] + 1:] if ends else []
+    return any(line.strip() for line in lines)
+
+
 def lost_pages(wiki: Path, catalog: Path) -> list[tuple[str, str]]:
     """(path relative to wiki/, why) for each page with nothing left to read: no body, or
     named by a catalog row and not there.
@@ -254,7 +264,7 @@ def lost_pages(wiki: Path, catalog: Path) -> list[tuple[str, str]]:
     cut to 0 bytes, and the run read "in sync" while the catalog still described both.
     """
     out = {p.relative_to(wiki).as_posix(): "no body" for p in sorted(wiki.rglob("*.md"))
-           if not body_of(p.read_text(encoding="utf-8")).strip()}
+           if not has_text(p.read_text(encoding="utf-8-sig"))}
     lines = catalog.read_text(encoding="utf-8").splitlines() if catalog.is_file() else []
     for line in lines:
         if not line.strip():
@@ -368,16 +378,21 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
             new_uncited = [k for k in new if not notes_for(k, cover)]
             stale = unreconciled(changed, cover, catalog, source)
             if new_uncited or stale or lost:
-                print("✗ Refusing --update: the wiki does not reflect these sources yet.")
+                if new_uncited or stale:
+                    print("✗ Refusing --update: the wiki does not reflect these sources yet.")
+                else:
+                    print("✗ Refusing --update: the wiki has pages with no text.")
                 for k in new_uncited:
                     print(f"  NEW, no wiki note cites it: {k}")
                 for src, note in stale:
                     print(f"  NOT RECONCILED: {src} → {note}")
                 for rel, why in lost:
                     print(f"  LOST: {rel} ({why})")
-                print("  Compile them (a new wiki page also needs its catalog row: coverage comes only\n"
-                      "  from the catalog's sources[]), restore a LOST page,\n"
-                      "  or pass --force if leaving them uncovered is deliberate.")
+                if new_uncited or stale:
+                    print("  Compile them (a new wiki page also needs its catalog row: coverage comes only\n"
+                          "  from the catalog's sources[]), or pass --force if leaving them uncovered is deliberate.")
+                if lost:
+                    print("  Restore each LOST page, or pass --force to baseline without it.")
                 return 1
         added, rows = refresh_identifier_aliases(vault.wiki, catalog)
         if added:

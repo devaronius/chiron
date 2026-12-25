@@ -102,8 +102,9 @@ Two vault areas are explicitly in scope (don't leave them uncovered):
 - Grep for inbound `[[links]]` to the removed notes and fix or remove them so no dangling links remain.
 
 ### LOST — restore the page
-- **No body:** something emptied it. Find the last commit that held the text (`git log -p -- <page>`), restore that version, then treat its sources as CHANGED. With no such commit, compile it again from its `sources`.
-- **Missing:** restore it the same way. If it was retired on purpose, remove its catalog row and the inbound `[[links]]` instead (the DELETED playbook).
+The report prints the path relative to `wiki/`. Git needs it from the repo root, `<vault root>/wiki/<page>`: with the short path it prints nothing, as if the page had no history.
+- **No body:** something emptied it. Find the last commit that held the text (`git log -p -- <vault root>/wiki/<page>`), restore that version (`git checkout <commit> -- <vault root>/wiki/<page>`), then treat its sources as CHANGED. With no such commit, compile it again from its `sources`.
+- **Missing:** look for the page elsewhere under `wiki/` first; if it moved, correct the row's `path`. Otherwise restore it the same way. If it was retired on purpose, remove its catalog row and the inbound `[[links]]` instead (the DELETED playbook).
 
 ### LONG — split the note
 An agent answering one question reads the note whole, so a long note is paid for on every lookup. Split it in the same pass:
@@ -163,4 +164,4 @@ The `aliases[]` field carries the alternate names/spellings of the note's subjec
 - Touch only `wiki/**` (notes + catalog) and the manifest via `--update`. Never edit files under `vault/**`.
 - Keep notes short and single-purpose — if a note grows long or covers two ideas, split it (the `LONG` playbook above).
 - Don't run `--update` until the wiki actually reflects the sources; the baseline is "this is compiled", not "I saw the change".
-- `--update` refuses while a NEW source is cited by no wiki note or a source is NOT RECONCILED, or a page is LOST. Coverage comes only from the catalog's `sources[]`, so a new wiki page needs its catalog row. Pass `--force` only when leaving a source uncovered is deliberate (a calendar entry with nothing doc-worthy), and say so in your report.
+- `--update` refuses while a NEW source is cited by no wiki note or a source is NOT RECONCILED, or a page is LOST; the first run, with no manifest yet, is exempt. Coverage comes only from the catalog's `sources[]`, so a new wiki page needs its catalog row. Pass `--force` only when leaving a source uncovered is deliberate (a calendar entry with nothing doc-worthy), and say so in your report.

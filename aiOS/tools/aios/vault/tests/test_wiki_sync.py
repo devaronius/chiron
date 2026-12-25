@@ -223,7 +223,9 @@ class GivenAWikiPageThatLostItsText(WikiSyncCase):
             json.dumps({'id': 'a-note', 'sources': ['a'], **fields}) + '\n', encoding='utf-8')
 
     def test_when_the_page_is_empty_then_it_is_lost_and_the_check_fails(self):
-        for text in ('', ' \n\n', '---\nupdated: 2026-10-05\n---\n', '---\nup: x\n---'):
+        for text in ('', ' \n\n', '---\nupdated: 2026-10-05\n---\n', '---\nup: x\n---',
+                     '---\nup: [[a', '---\n---\n', '---\nup: x\n--- \n', '\ufeff',
+                     '\ufeff---\nup: x\n---\n'):
             self.page.write_text(text, encoding='utf-8')
             with self.subTest(text=text):
                 self.assertEqual(self.run_cli(), (1, (
@@ -233,6 +235,13 @@ class GivenAWikiPageThatLostItsText(WikiSyncCase):
                     '  concepts/a-note.md  no body\n'
                     '\nSummary: 0 new, 0 changed, 0 deleted, 0 uncovered, ✗ 1 LOST.'
                     '  Restore the LOST pages.\n')))
+
+    def test_when_the_page_holds_text_then_it_is_not_lost(self):
+        for text in ('text', '---\nup: x\n---\ntext', '\ufeff---\nup: x\n---\n\ntext\n',
+                     '---\nup: x\n---\n---\ntext'):
+            self.page.write_text(text, encoding='utf-8')
+            with self.subTest(text=text):
+                self.assertEqual(self.run_cli('--quiet')[0], 0)
 
     def test_when_an_empty_page_has_no_catalog_row_then_it_is_lost_too(self):
         (self.wiki / 'index.md').write_text('', encoding='utf-8')
@@ -266,7 +275,10 @@ class GivenAWikiPageThatLostItsText(WikiSyncCase):
         self.page.write_text('', encoding='utf-8')
         code, out = self.run_cli('--update')
         self.assertEqual(code, 1)
-        self.assertIn('  LOST: concepts/a-note.md (no body)\n', out)
+        self.assertEqual(out, (
+            '✗ Refusing --update: the wiki has pages with no text.\n'
+            '  LOST: concepts/a-note.md (no body)\n'
+            '  Restore each LOST page, or pass --force to baseline without it.\n'))
         self.assertEqual(self.run_cli('--update', '--force')[0], 0)
 
     # The librarian reads vault-report, not wiki-sync's own output.
@@ -277,6 +289,7 @@ class GivenAWikiPageThatLostItsText(WikiSyncCase):
         self.assertIn('- `concepts/a-note.md` — no body', lines)
         self.assertNotIn('_Wiki is in sync._', lines)
         self.assertEqual(counts['lost'], 1)
+        self.assertIn(' · 1 wiki drift · ', vault_report.build(self.vault)[0])
 
 
 class GivenASourceWhoseUpdatedDateMoves(WikiSyncCase):
