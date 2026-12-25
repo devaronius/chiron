@@ -28,11 +28,12 @@ The wiki spec lives in two files, both live. Read them before compiling: the bri
    ```bash
    python3 aiOS/tools/wiki/wiki-sync.py
    ```
-   It prints its buckets and exits `1` if any of NEW/CHANGED/DELETED is non-empty (on the first run, with no manifest yet, it exits `0` and asks for `--update`):
+   It prints its buckets and exits `1` if any of NEW/CHANGED/DELETED/LOST is non-empty (on the first run, with no manifest yet, only LOST does; otherwise it exits `0` and asks for `--update`):
    - `＋ NEW` — source with no manifest entry → needs a new wiki note.
    - `～ CHANGED` — content hash differs from baseline → the listed `affects:` notes may be stale.
    - `－ DELETED` — tracked source gone → the listed notes are orphaned.
    - `• UNCOVERED` — source no wiki note cites → never compiled.
+   - `✗ LOST` — a wiki page with no body, or one a catalog row names that is not there → restore it.
    - `⚠ LONG` — a wiki note over 8000 characters → split it. A warning, not drift: it never changes the exit code, so the summary can read "in sync" while it lists notes.
    - `✗ NOT RECONCILED` — a CHANGED source whose compiled note has an **older `updated:` than the source**. The note was not re-read. This is the check for the trap below; it fires before you can `--update` past it.
 
@@ -100,6 +101,10 @@ Two vault areas are explicitly in scope (don't leave them uncovered):
 - The report lists the orphaned notes. Confirm with the user, then remove those note files and their catalog rows.
 - Grep for inbound `[[links]]` to the removed notes and fix or remove them so no dangling links remain.
 
+### LOST — restore the page
+- **No body:** something emptied it. Find the last commit that held the text (`git log -p -- <page>`), restore that version, then treat its sources as CHANGED. With no such commit, compile it again from its `sources`.
+- **Missing:** restore it the same way. If it was retired on purpose, remove its catalog row and the inbound `[[links]]` instead (the DELETED playbook).
+
 ### LONG — split the note
 An agent answering one question reads the note whole, so a long note is paid for on every lookup. Split it in the same pass:
 - **The core stays under the old id**: the definition and the rules a reader needs to act. Every inbound `[[link]]` keeps landing there.
@@ -158,4 +163,4 @@ The `aliases[]` field carries the alternate names/spellings of the note's subjec
 - Touch only `wiki/**` (notes + catalog) and the manifest via `--update`. Never edit files under `vault/**`.
 - Keep notes short and single-purpose — if a note grows long or covers two ideas, split it (the `LONG` playbook above).
 - Don't run `--update` until the wiki actually reflects the sources; the baseline is "this is compiled", not "I saw the change".
-- `--update` refuses while a NEW source is cited by no wiki note or a source is NOT RECONCILED. Coverage comes only from the catalog's `sources[]`, so a new wiki page needs its catalog row. Pass `--force` only when leaving a source uncovered is deliberate (a calendar entry with nothing doc-worthy), and say so in your report.
+- `--update` refuses while a NEW source is cited by no wiki note or a source is NOT RECONCILED, or a page is LOST. Coverage comes only from the catalog's `sources[]`, so a new wiki page needs its catalog row. Pass `--force` only when leaving a source uncovered is deliberate (a calendar entry with nothing doc-worthy), and say so in your report.

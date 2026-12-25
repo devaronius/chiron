@@ -157,7 +157,7 @@ class GivenEveryKindOfDrift(WikiSyncCase):
 
     def test_when_the_compiled_note_is_bumped_then_it_is_no_longer_unreconciled(self):
         (self.wiki / 'concepts' / 'changed-note.md').write_text(
-            '---\nupdated: 2026-10-05\n---\n', encoding='utf-8')
+            '---\nupdated: 2026-10-05\n---\n# note\n', encoding='utf-8')
         code, out = self.run_cli('--quiet')
         self.assertEqual(code, 1)
         self.assertEqual(out, '\nSummary: 1 new, 1 changed, 1 deleted, 1 uncovered.'
@@ -204,7 +204,79 @@ class GivenAWikiNoteOverTheSizeLimit(WikiSyncCase):
         self.assertIn('### LONG — over 8000 characters, split it (1)', lines)
         self.assertIn('- `concepts/long-note.md` — 8001 characters', lines)
         self.assertNotIn('- `concepts/limit-note.md` — 8000 characters', lines)
-        self.assertEqual(counts, {'new': 0, 'changed': 0, 'deleted': 0, 'uncovered': 0})
+        self.assertEqual(counts, {'new': 0, 'changed': 0, 'deleted': 0, 'uncovered': 0,
+                                  'lost': 0})
+
+
+class GivenAWikiPageThatLostItsText(WikiSyncCase):
+    """The buckets compare sources, so an emptied page read "in sync" (#169)."""
+
+    def setUp(self):
+        super().setUp()
+        self.source('atlas/a.md')
+        self.note('a-note', ['a'])
+        self.baseline()
+        self.page = self.wiki / 'concepts' / 'a-note.md'
+
+    def row(self, **fields) -> None:
+        (self.wiki / 'wiki.catalog.jsonl').write_text(
+            json.dumps({'id': 'a-note', 'sources': ['a'], **fields}) + '\n', encoding='utf-8')
+
+    def test_when_the_page_is_empty_then_it_is_lost_and_the_check_fails(self):
+        for text in ('', ' \n\n', '---\nupdated: 2026-10-05\n---\n', '---\nup: x\n---'):
+            self.page.write_text(text, encoding='utf-8')
+            with self.subTest(text=text):
+                self.assertEqual(self.run_cli(), (1, (
+                    'Wiki ↔ vault sync   (<VAULT>)\n\n'
+                    '  unchanged: 1\n'
+                    '\n✗ LOST (wiki page with no text: restore or recompile it) (1)\n'
+                    '  concepts/a-note.md  no body\n'
+                    '\nSummary: 0 new, 0 changed, 0 deleted, 0 uncovered, ✗ 1 LOST.'
+                    '  Restore the LOST pages.\n')))
+
+    def test_when_an_empty_page_has_no_catalog_row_then_it_is_lost_too(self):
+        (self.wiki / 'index.md').write_text('', encoding='utf-8')
+        code, out = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn('  index.md  no body\n', out)
+
+    def test_when_the_page_a_row_names_is_missing_then_it_is_lost(self):
+        self.page.unlink()
+        for fields, named in (({'path': 'concepts/a-note.md'}, 'concepts/a-note.md'),
+                              ({}, 'a-note.md')):
+            self.row(**fields)
+            with self.subTest(fields=fields):
+                code, out = self.run_cli()
+                self.assertEqual(code, 1)
+                self.assertIn(f'  {named}  missing, but the catalog row `a-note` names it\n', out)
+
+    def test_when_the_page_a_row_names_is_there_then_it_is_in_sync(self):
+        self.row(path='concepts/a-note.md')
+        self.assertEqual(self.run_cli('--quiet'), (
+            0, '\nSummary: 0 new, 0 changed, 0 deleted, 0 uncovered.  Wiki is in sync.\n'))
+
+    def test_when_there_is_no_manifest_yet_then_it_still_fails(self):
+        (self.wiki / '.wiki-sync.json').unlink()
+        self.page.write_text('', encoding='utf-8')
+        code, out = self.run_cli()
+        self.assertEqual(code, 1)
+        self.assertIn('  concepts/a-note.md  no body\n', out)
+
+    def test_when_updated_then_it_refuses_unless_forced(self):
+        self.page.write_text('', encoding='utf-8')
+        code, out = self.run_cli('--update')
+        self.assertEqual(code, 1)
+        self.assertIn('  LOST: concepts/a-note.md (no body)\n', out)
+        self.assertEqual(self.run_cli('--update', '--force')[0], 0)
+
+    # The librarian reads vault-report, not wiki-sync's own output.
+    def test_when_the_vault_report_renders_it_then_it_lists_the_page_and_is_not_in_sync(self):
+        from aios.vault import vault_report
+        self.page.write_text('', encoding='utf-8')
+        lines, counts = vault_report.render_wiki(ws, self.vault)
+        self.assertIn('- `concepts/a-note.md` — no body', lines)
+        self.assertNotIn('_Wiki is in sync._', lines)
+        self.assertEqual(counts['lost'], 1)
 
 
 class GivenASourceWhoseUpdatedDateMoves(WikiSyncCase):
@@ -356,7 +428,7 @@ class GivenAnUpdateOverUncompiledSources(WikiSyncCase):
 
     def test_when_the_changed_source_is_reconciled_then_it_baselines(self):
         self.source('atlas/a.md', updated='2026-10-05', body='edited')
-        (self.wiki / 'concepts' / 'a-note.md').write_text('---\nupdated: 2026-10-05\n---\n',
+        (self.wiki / 'concepts' / 'a-note.md').write_text('---\nupdated: 2026-10-05\n---\n# note\n',
                                                           encoding='utf-8')
         self.assertEqual(self.run_cli('--update')[0], 0)
 
