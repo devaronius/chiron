@@ -6,11 +6,14 @@ It compares the raw source notes under vault/ against:
   2. the wiki catalog (wiki/wiki.catalog.jsonl), whose `sources[]` say which note(s)
      each source was compiled into.
 
-and reports four states:
+and reports four states of a source:
   + NEW       source exists, no manifest entry      → needs a new wiki note
   ~ CHANGED   content hash differs from manifest     → wiki note(s) may be stale
   - DELETED   manifest entry, file gone              → wiki note(s) orphaned
     UNCOVERED source not cited by any wiki note      → never compiled
+
+and, whatever the manifest says, a wiki page that lost its text: one with no body, or
+one its catalog row names that is not there (LOST). That fails the check too.
 
 It does NOT write wiki notes (compilation is a judgment call). After you reconcile
 the wiki, run `--update` to re-snapshot the manifest as the new baseline. `--update`
@@ -22,9 +25,9 @@ operates on wiki/ + vault/ of the `Vault` it is given, so it runs from any
 working directory.
 
 Usage:
-  python3 aiOS/tools/wiki/wiki-sync.py            # check; exits 1 if drift is found
+  python3 aiOS/tools/wiki/wiki-sync.py            # check; exits 1 on drift or a LOST page
   python3 aiOS/tools/wiki/wiki-sync.py --update   # re-snapshot the manifest (new baseline); append code identifiers to catalog aliases
-  python3 aiOS/tools/wiki/wiki-sync.py --update --force   # baseline even with uncompiled NEW / NOT RECONCILED sources
+  python3 aiOS/tools/wiki/wiki-sync.py --update --force   # baseline even with uncompiled NEW / NOT RECONCILED sources or LOST pages
   python3 aiOS/tools/wiki/wiki-sync.py --quiet    # only print the summary line
 """
 from __future__ import annotations
@@ -243,6 +246,40 @@ def body_of(text: str) -> str:
     return text[head.end():] if head else text
 
 
+def has_text(page: str) -> bool:
+    """Whether a page holds anything below its frontmatter. A page cut off inside its
+    frontmatter has no closing `---`, and so nothing below it."""
+    lines = page.splitlines()
+    if lines and lines[0].rstrip() == "---":
+        ends = [i for i, line in enumerate(lines[1:], 1) if line.rstrip() == "---"]
+        lines = lines[ends[0] + 1:] if ends else []
+    return any(line.strip() for line in lines)
+
+
+def lost_pages(wiki: Path, catalog: Path) -> list[tuple[str, str]]:
+    """(path relative to wiki/, why) for each page with nothing left to read: no body, or
+    named by a catalog row and not there.
+
+    The buckets compare sources and never open a page. In a consumer vault two pages were
+    cut to 0 bytes, and the run read "in sync" while the catalog still described both.
+    """
+    out = {p.relative_to(wiki).as_posix(): "no body" for p in sorted(wiki.rglob("*.md"))
+           if not has_text(p.read_text(encoding="utf-8-sig"))}
+    lines = catalog.read_text(encoding="utf-8").splitlines() if catalog.is_file() else []
+    for line in lines:
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        path = row.get("path")
+        # A row without a path names its page by id, as `unreconciled` finds it.
+        note = row.get("id")
+        named = path if isinstance(path, str) and path else f"{note}.md"
+        found = (wiki / named).is_file() if named == path else any(wiki.rglob(named))
+        if not found:
+            out[named] = f"missing, but the catalog row `{note}` names it"
+    return sorted(out.items())
+
+
 def refresh_identifier_aliases(wiki: Path, catalog: Path) -> tuple[int, int]:
     """Append each row's note's code identifiers to its `aliases`; return (added, rows).
 
@@ -308,7 +345,8 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
                          "each note's code identifiers to its catalog row's aliases.")
     ap.add_argument("--force", action="store_true",
                     help="With --update: baseline even while NEW sources no wiki note cites, or NOT "
-                         "RECONCILED sources, remain (e.g. calendar notes deliberately left uncovered).")
+                         "RECONCILED sources, or LOST pages, remain (e.g. calendar notes "
+                         "deliberately left uncovered).")
     ap.add_argument("-q", "--quiet", action="store_true", help="Print only the summary line.")
     args = ap.parse_args(argv)
 
@@ -326,6 +364,8 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     # Sources present on disk that no wiki note cites (regardless of manifest state).
     uncovered = sorted(k for k in cur_keys if not notes_for(k, cover))
 
+    lost = lost_pages(vault.wiki, catalog)
+
     first_run = not manifest_path.exists()
 
     if args.update:
@@ -337,14 +377,22 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
         if not first_run and not args.force:
             new_uncited = [k for k in new if not notes_for(k, cover)]
             stale = unreconciled(changed, cover, catalog, source)
-            if new_uncited or stale:
-                print("✗ Refusing --update: the wiki does not reflect these sources yet.")
+            if new_uncited or stale or lost:
+                if new_uncited or stale:
+                    print("✗ Refusing --update: the wiki does not reflect these sources yet.")
+                else:
+                    print("✗ Refusing --update: the wiki has pages with no text.")
                 for k in new_uncited:
                     print(f"  NEW, no wiki note cites it: {k}")
                 for src, note in stale:
                     print(f"  NOT RECONCILED: {src} → {note}")
-                print("  Compile them (a new wiki page also needs its catalog row: coverage comes only\n"
-                      "  from the catalog's sources[]), or pass --force if leaving them uncovered is deliberate.")
+                for rel, why in lost:
+                    print(f"  LOST: {rel} ({why})")
+                if new_uncited or stale:
+                    print("  Compile them (a new wiki page also needs its catalog row: coverage comes only\n"
+                          "  from the catalog's sources[]), or pass --force if leaving them uncovered is deliberate.")
+                if lost:
+                    print("  Restore each LOST page, or pass --force to baseline without it.")
                 return 1
         added, rows = refresh_identifier_aliases(vault.wiki, catalog)
         if added:
@@ -395,6 +443,10 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
                     print(f"  {rel}  {size}")
                 print()
             print(f"  unchanged: {len(unchanged)}")
+        if lost:
+            print(f"\n✗ LOST (wiki page with no text: restore or recompile it) ({len(lost)})")
+            for rel, why in lost:
+                print(f"  {rel}  {why}")
 
     # Counted again here rather than passed down, so the summary cannot drift from the
     # block above it. It belongs on this line because this is the line a caller piping
@@ -402,11 +454,13 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     # gets run past.
     stale_now = unreconciled(changed, cover, catalog, source) if not first_run else []
     alarm = (f", ⚠ {len(stale_now)} NOT RECONCILED" if stale_now else "")
+    alarm += (f", ✗ {len(lost)} LOST" if lost else "")
     long_now = long_notes(vault.wiki) if not first_run else []
     alarm += (f", ⚠ {len(long_now)} long" if long_now else "")
     print(f"\nSummary: {len(new)} new, {len(changed)} changed, {len(deleted)} deleted, "
           f"{len(uncovered)} uncovered{alarm}"
-          + (".  Run with --update after reconciling the wiki." if drift else ".  Wiki is in sync."))
+          + (".  Run with --update after reconciling the wiki." if drift
+             else ".  Restore the LOST pages." if lost else ".  Wiki is in sync."))
 
-    return 1 if (drift and not first_run) else 0
+    return 1 if lost or (drift and not first_run) else 0
 

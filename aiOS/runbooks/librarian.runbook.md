@@ -64,7 +64,7 @@ This writes `vault-report.md` and prints a one-line summary. It aggregates the a
 
 ### 3. Reconcile the wiki
 
-If section 2 of the report shows NEW / CHANGED / DELETED / UNCOVERED or LONG, reconcile per the **wiki-sync skill** — read its `SKILL.md` and follow its per-bucket playbook exactly. It owns `wiki/`; no other procedure compiles it.
+If section 2 of the report shows NEW / CHANGED / DELETED / UNCOVERED, LOST or LONG, reconcile per the **wiki-sync skill** — read its `SKILL.md` and follow its per-bucket playbook exactly. It owns `wiki/`; no other procedure compiles it.
 
 Then re-snapshot **only if you reconciled everything**:
 

@@ -265,6 +265,8 @@ def render_wiki(sync, vault: Vault) -> tuple[list[str], dict[str, int]]:
 
     counts = {"new": len(new), "changed": len(changed),
               "deleted": len(deleted), "uncovered": len(uncovered)}
+    lost = sync.lost_pages(vault.wiki, vault.wiki / sync.CATALOG_NAME)
+    counts["lost"] = len(lost)
 
     lines = ["## 2. Wiki sync — `wiki-sync`", ""]
     lines.append("Tier 1: compiling these is the sweep's own job. Reconcile per the "
@@ -285,6 +287,10 @@ def render_wiki(sync, vault: Vault) -> tuple[list[str], dict[str, int]]:
             affects = sync.notes_for(k, cover) if show else []
             suffix = f" — affects: {', '.join(affects)}" if affects else ""
             lines.append(f"- `{k}`{suffix}")
+        lines.append("")
+    if lost:
+        lines.append(f"### LOST — wiki page with no text, restore or recompile it ({len(lost)})")
+        lines += [f"- `{rel}` — {why}" for rel, why in lost]
         lines.append("")
     if not any(counts.values()):
         lines += ["_Wiki is in sync._", ""]
@@ -419,7 +425,7 @@ def build(vault: Vault) -> tuple[str, str]:
     con_lines, con_total = render_contradictions(con, vault)
     inv_lines, inv_total = render_invariants(vault)
 
-    drift = wiki_counts["new"] + wiki_counts["changed"] + wiki_counts["deleted"]
+    drift = sum(wiki_counts[k] for k in ("new", "changed", "deleted", "lost"))
     headline = (
         f"_As of **{today}** — {len(notes)} notes · "
         f"{lint_counts.get('FATAL', 0)} fatal · "

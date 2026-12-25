@@ -24,6 +24,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **A `local/inspector_toolchain.py` that exits, or raises anything else, refuses the command** instead of allowing it (#203).
 - **`pr.py show` lists a linked ticket it cannot read with its `error`** and still returns the PR and its other tickets, instead of failing; a review with an unread ticket cannot recommend Approve (#207).
 - **A linked ticket whose parent cannot be read carries `parent_error`** and counts as unread, instead of being reviewed as if there were no criteria (#209).
+- **`wiki-sync` fails on a wiki page with no body, or one the catalog names that is missing**, and `vault-report` lists it as LOST (#169).
 
 ## [4.17.2] — 2026-12-24
 
