@@ -1096,11 +1096,14 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
     longs = tuple(o for o in BUILD_ELSEWHERE if o.startswith('--'))
     for word in words[1:]:
         name = word.split('=', 1)[0]
+        # Another case of a long option may still be the option to some tool (#186); `-C` is
+        # not `-c`, so a short one is compared as spelled.
+        spelled = name.lower() if name.startswith('--') else name
         # `-C`, `-Cdir`, and a short-flag cluster carrying it (`-sC dir`) — lowercase
         # flags up to the `C`, so `-DCMAKE_…` and `-ldflags '-X …'` are not taken for one.
         clustered = re.match(r'-[a-z]*C', word) is not None
-        if name in BUILD_ELSEWHERE or clustered or (
-                name not in EXACT_OPTIONS and _abbreviates(word, longs)):
+        if spelled in BUILD_ELSEWHERE or clustered or (
+                name not in EXACT_OPTIONS and _abbreviates(spelled, longs)):
             return (f'`{word}` points `{words[0]}` at a folder other than the one the hook '
                     f'checked. Run it as `cd <folder> && {words[0]} …`.')
     for verb in _possible_verbs(words):
