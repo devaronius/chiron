@@ -637,7 +637,7 @@ def _within(path, root) -> bool:
         real = os.path.realpath(root)
         return str(candidate) == real or str(candidate).startswith(real + os.sep)
     for ancestor in (candidate, *candidate.parents):
-        if ancestor.exists():
+        if os.path.exists(ancestor):             # Path.exists raises on a long name (3.12)
             try:
                 if os.path.samefile(ancestor, root):
                     return True
@@ -1130,11 +1130,11 @@ def _paths_given(word: str, where: pathlib.Path) -> list[str]:
         named = top and '..' not in piece.split('/') and not os.path.lexists(f'/{top.group(1)}')
         if not named and piece != '/dev/null':
             paths.append(piece)
-    # A link needs no `/` to lead out: `-p lnk`, `-plnk`, `-BClnk`. An absolute path was
-    # judged above, where `http://usr/x` is no path.
+    # A link needs no `/` to lead out: `-p lnk`, `-plnk`, `-BClnk`, `-olnk/new`. An
+    # absolute path was judged above, where `http://usr/x` is no path.
     for part in re.split(r'[,;:=]+', word):
         glued = [part[n:] for n in (2, 3, 4)] if re.match(r'-[^-]', part) else []
-        paths += [p for p in (part, *glued) if p and p[0] != '/' and os.path.lexists(where / p)]
+        paths += [p for p in (part, *glued) if p and p[0] != '/' and os.path.lexists(where / p.split('/')[0])]
     return paths
 
 
@@ -1155,7 +1155,7 @@ def refuse_paths(words: list[str], where: pathlib.Path) -> str | None:
                     f'scratchpad, so `{words[0]}` would read, run or write something the hook '
                     'never looked at. Keep every path it gets inside them, output in your '
                     'scratchpad; if it is a test name, leave the path out of the name.')
-        folder = landed if landed.is_dir() else tree and pathlib.Path(tree)
+        folder = landed if os.path.isdir(landed) else tree and pathlib.Path(tree)
         if tree and folder not in judged:
             judged.add(folder)
             reason = refuse_linked_output(folder, roots)

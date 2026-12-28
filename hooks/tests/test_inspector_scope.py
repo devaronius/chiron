@@ -1298,7 +1298,8 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
         (repo / 'new').symlink_to(self.outside / 'not-made-yet')
         with registered(repo):
             for command in ('make -p lnk', 'make -plnk', 'make -BClnk', 'make lnk', 'make -p=lnk',
-                            'make --x=a,lnk', 'make -psub/dl', 'make -o new'):
+                            'make --x=a,lnk', 'make -psub/dl', 'make -o new',
+                            'make -sBClnk', 'make -olnk/new', 'make -psub/dl/new'):
                 with self.subTest(command=command):
                     self.assertIn('outside', self.run_in(command, repo) or '')
             self.assertIsNone(self.run_in('make sub', repo))
@@ -1322,6 +1323,21 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
                                    (f'make -b {other}/f', REPO_ROOT), ('make -p ./sub', self.wt)):
                 with self.subTest(command=command, where=where):
                     self.assertIn('leads out', self.run_in(command, where) or '')
+
+    def test_a_folder_beside_a_tree_that_starts_with_its_name_is_refused(self):
+        beside = self.base / f'{self.outside.name}-old'
+        beside.mkdir()
+        with registered(self.wt, self.outside):
+            self.assertIsNone(self.run_in(f'make -p {self.outside}', self.wt))
+            self.assertIn('-old', self.run_in(f'make -p {beside}', self.wt) or '')
+
+    def test_a_word_longer_than_a_file_name_may_be_is_judged(self):
+        # Python 3.12 raises on it where 3.14 says there is no such file.
+        pattern = '|'.join(f'pkg/order_{n}_test.dart' for n in range(40))
+        for where in (self.wt, REPO_ROOT):
+            for word in (pattern, 'pkg/' + 'x' * 300):
+                with self.subTest(where=where, word=word[:20]):
+                    self.assertIsNone(self.run_in(f"make -t '{word}'", where))
 
     def test_a_file_is_judged_by_the_innermost_tree_it_is_in(self):
         inner = self.wt / 'inner'

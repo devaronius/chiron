@@ -304,7 +304,7 @@ and the seeded file says what each key does in a comment beside it.
 | `ado.bodyFields` | optional; the board's own work-item fields to read into a ticket's body, each under a heading (`{ "Custom.ActualResult" = "Actual result" }`); Repro Steps is always read | none |
 
 **Narrowing a build tool.** `buildCommands` grants a tool whole: the hook judges where it
-starts, not which of its verbs run, so with `dart` listed `dart test` and `dart run` both
+starts and the paths it is given, not which of its verbs run, so with `dart` listed `dart test` and `dart run` both
 pass. A project that needs only the verbs that read writes its own rule in
 `.claude/hooks/local/inspector_toolchain.py`:
 

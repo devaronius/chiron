@@ -663,7 +663,7 @@ def _within(path, root) -> bool:
         real = os.path.realpath(root)
         return str(candidate) == real or str(candidate).startswith(real + os.sep)
     for ancestor in (candidate, *candidate.parents):
-        if ancestor.exists():
+        if os.path.exists(ancestor):             # Path.exists raises on a long name (3.12)
             try:
                 if os.path.samefile(ancestor, root):
                     return True
