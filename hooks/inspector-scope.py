@@ -637,7 +637,7 @@ def _within(path, root) -> bool:
         real = os.path.realpath(root)
         return str(candidate) == real or str(candidate).startswith(real + os.sep)
     for ancestor in (candidate, *candidate.parents):
-        if ancestor.exists():
+        if os.path.exists(ancestor):             # Path.exists raises on a long name (3.12)
             try:
                 if os.path.samefile(ancestor, root):
                     return True
@@ -1056,9 +1056,9 @@ BUILD_ELSEWHERE = ('-C', '--directory', '--prefix', '--cwd', '--manifest-path',
 def _points_elsewhere(word: str, exact: tuple[str, ...] = ()) -> bool:
     """Whether [word] spells an option of BUILD_ELSEWHERE, in a way some tool reads as it.
 
-    npm and gradle take a long name under any number of dashes, terraform has only `-chdir`,
-    and npm also splits `--yes=--prefix=x` into two options, so every `=` part is judged
-    (#220). Long names count in any case (#186). `-C` counts as spelled, since `-c` is an
+    npm takes a long name under any number of dashes, gradle under one or two, terraform
+    has only `-chdir`, and npm also splits `--yes=--prefix=x` into two options, so every `=`
+    part is judged (#220). Long names count in any case (#186). `-C` counts as spelled, since `-c` is an
     ordinary flag, alone or in a cluster of lowercase flags (`-sC`): `-DCMAKE_…` is neither.
 
     Abbreviations count too: npm expands `-prefi`. Under two dashes any length does; anywhere
@@ -1083,6 +1083,87 @@ def _points_elsewhere(word: str, exact: tuple[str, ...] = ()) -> bool:
     return False
 
 
+def _path_pieces(word: str, kinds: tuple[str, ...] = ()) -> list[str]:
+    """Every piece of [word] that could be a path, `~` expanded. A path hides behind a
+    prefix as easily as it stands alone — `-f/abs`, `-o../x`, `KEY=/abs`, `file:/abs`, a
+    JSON value — so the word is split on the characters that join such pieces, and an
+    option letter glued to a path is dropped (QA on chiron PR 153). A piece is a path when
+    it holds a `/`, is `.` or `..`, starts with `~`, or ends in one of [kinds]."""
+    pieces = []
+    # An address (`https://…`, a deep link `myapp://trip/1`) is judged as a path relative to
+    # where the tool runs: a real one lands inside it, while a tool that reads
+    # `https://x/../../abs` as a file climbs out and is refused (QA on chiron PR 153).
+    # `file://` is left alone: its path is a path.
+    word = re.sub(r'(?i)\b(?!file:)([a-z][a-z0-9+.-]*)://', r'\1/', word)
+    for piece in re.split(r'[\s"\'{}\[\](),;:=]+', word):
+        piece = piece.lstrip('@')                # `@file`: an argument file
+        candidates = [piece]
+        glued = re.match(r'^-+[A-Za-z0-9_]*([~./].*)$', piece)
+        if glued:
+            # `-o../x`, `-I/abs`, `-Xfoo/abs`: the path after the option's letters. Judged
+            # beside the whole word, so the testbench refuses `-tlib/main.dart` too; write
+            # the option and its value as two words (`-t lib/main.dart`).
+            candidates.append(glued.group(1))
+        for candidate in candidates:
+            if ('/' in candidate or candidate in ('.', '..') or candidate.startswith('~')
+                    or (kinds and candidate.lower().endswith(kinds))):
+                pieces.append(os.path.expanduser(candidate))
+    return pieces
+
+
+def _paths_given(word: str, where: pathlib.Path) -> list[str]:
+    """The paths in one [word] of a build command. A tool has more ways to spell "work over
+    there" than BUILD_ELSEWHERE can list (`gradle -p`, `pnpm -dir`, `make -BC`), so the path
+    itself is judged, whatever option carries it (#222).
+
+    A review names tests, and a name can look like a path. So a word with spaces is one
+    piece and not split at them (`redirects to /home`), and an absolute path whose top
+    folder this machine lacks is a name, not a place (`/login`), unless it climbs: the split
+    makes `/../../x` of `a=/../../x`, which the tool reads from where it runs."""
+    # A tool may trim the spaces before a value. The others are hidden from the split and
+    # put back, so `/a/with space` stays one path.
+    word = re.sub(r'^((?:[^\s=]*=)*)\s+', r'\1', word)
+    paths = []
+    for piece in _path_pieces(re.sub(r'\s', '\x01', word)):
+        piece = piece.replace('\x01', ' ')
+        top = re.match(r'/+([^/]+)', piece)
+        named = top and '..' not in piece.split('/') and not os.path.lexists(f'/{top.group(1)}')
+        if not named and piece != '/dev/null':
+            paths.append(piece)
+    # A link needs no `/` to lead out: `-p lnk`, `-plnk`, `-BClnk`, `-olnk/new`. An
+    # absolute path was judged above, where `http://usr/x` is no path.
+    for part in re.split(r'[,;:=]+', word):
+        glued = [part[n:] for n in (2, 3, 4)] if re.match(r'-[^-]', part) else []
+        paths += [p for p in (part, *glued) if p and p[0] != '/' and os.path.lexists(where / p.split('/')[0])]
+    return paths
+
+
+def refuse_paths(words: list[str], where: pathlib.Path) -> str | None:
+    """A path argument that leads outside the repository, its registered worktrees and the
+    scratchpad, or to a folder there whose own links lead out."""
+    # Read once: each reading is a git call, and a hook that times out lets the call through.
+    roots = sorted(_registered_roots(), key=len, reverse=True)
+    judged = set()
+    for path in dict.fromkeys(p for word in words[1:] for p in _paths_given(word, where)):
+        landed = _land(path, where)
+        # By spelling first, which is cheap; by file identity when that finds none.
+        tree = (next((r for r in roots if f'{landed}{os.sep}'.startswith(r + os.sep)), None)
+                or (None if in_scratchpad(landed)
+                    else next((r for r in roots if _within(landed, r)), None)))
+        if tree is None and not in_scratchpad(landed):
+            return (f'`{path}` is outside this repository, its registered worktrees and your '
+                    f'scratchpad, so `{words[0]}` would read, run or write something the hook '
+                    'never looked at. Keep every path it gets inside them, output in your '
+                    'scratchpad; if it is a test name, leave the path out of the name.')
+        folder = landed if os.path.isdir(landed) else tree and pathlib.Path(tree)
+        if tree and folder not in judged:
+            judged.add(folder)
+            reason = refuse_linked_output(folder, roots)
+            if reason:
+                return reason
+    return None
+
+
 # One listing per worktree per command, cleared at the start of each: a line can run the
 # toolchain more than once, and every listing is a git call inside the hook's time limit.
 LISTINGS: dict[pathlib.Path, list[pathlib.Path] | None] = {}
@@ -1097,6 +1178,8 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
     dropped: a framework cannot list a project's output folders, so EVERY committed link of
     the worktree is judged, plus every link at the top of the folder and of the worktree.
     In place on the author's tree the toolchain was always allowed to write; that holds.
+    A path argument may lead to another of these trees, or to the scratchpad for output, and
+    nowhere else (`refuse_paths`).
     """
     if not in_review_tree('.', where):
         return (f'Run `{words[0]}` in this repository or a worktree git registered for it '
@@ -1106,7 +1189,7 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
         if _points_elsewhere(word):
             return (f'`{word}` points `{words[0]}` at a folder other than the one the hook '
                     f'checked. Run it as `cd <folder> && {words[0]} …`.')
-    return refuse_linked_output(where)
+    return refuse_paths(words, where) or refuse_linked_output(where)
 
 
 #: The project's own rules for its toolchain, beside this hook. `buildCommands` grants a
@@ -1172,8 +1255,9 @@ def _links_out(root: pathlib.Path) -> list[pathlib.Path] | None:
     return LISTINGS[root]
 
 
-def refuse_linked_output(where: pathlib.Path) -> str | None:
-    """None unless the toolchain would run in the scratchpad and write out of it."""
+def refuse_linked_output(where: pathlib.Path, roots=None) -> str | None:
+    """None unless the toolchain would run in the scratchpad and write out of it. [roots] is
+    `_registered_roots()` when the caller has read it already."""
     spelled = pathlib.Path(os.path.normpath(where))
     real = pathlib.Path(os.path.realpath(where))
     if _within(real, REPO_ROOT) or (not _scratchpad_spelling(spelled)
@@ -1185,7 +1269,7 @@ def refuse_linked_output(where: pathlib.Path) -> str | None:
     folder = scratchpad_folder(real)
     root = next((p for p in (real, *real.parents)
                  if (p / '.git').exists() and folder in (p, *p.parents)), None)
-    roots = _registered_roots()
+    roots = _registered_roots() if roots is None else roots
     if root is None or os.path.realpath(root) not in roots:
         return (f'{where} is not inside a worktree of this repository that you made with '
                 '`git worktree add`, so the hook cannot list what its links point at. Run the '
