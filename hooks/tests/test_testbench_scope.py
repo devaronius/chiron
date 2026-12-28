@@ -516,6 +516,22 @@ class TestToolchain(TempTree):
                         'flutter --prefix /x build', f'npm -wC {self.outside} x'):
             self.assertIn('points', self.assertRefused(command, self.wt))
 
+    def test_a_long_option_points_elsewhere_in_any_case(self):
+        # chiron#186: `--PREFIX sub` was judged as an option the hook does not know.
+        for option in ('--PREFIX sub', '--PREFIX=sub', '--Prefix sub', '--PREF=sub',
+                       '--PROJECT-DIR sub', '--Cwd=sub'):
+            with self.subTest(option=option):
+                self.assertIn('points', self.assertRefused(f'npm {option} test', self.wt))
+        # Only `-C` is one of them: `-c` is an ordinary flag in many tools.
+        self.assertAllowed('npm test -c', self.wt)
+
+    def test_an_exact_option_is_exact_in_its_case_too(self):
+        with mock.patch.object(scope, 'EXACT_OPTIONS', ('--Project', '--PREFIX')):
+            self.assertAllowed('npm test --Project demo', self.wt)
+            for option in ('--project demo', '--PREFIX sub'):
+                with self.subTest(option=option):
+                    self.assertIn('points', self.assertRefused(f'npm test {option}', self.wt))
+
     def test_an_exact_option_is_not_read_as_an_abbreviation(self):
         # chiron#174: `firebase --project demo-x` names a project, not `--project-dir`.
         with mock.patch.object(scope, 'BUILD_HEADS', {'firebase'}), \
