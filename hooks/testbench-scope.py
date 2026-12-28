@@ -1018,6 +1018,10 @@ def refuse_head(words: list[str]) -> str | None:
 #: spelled `cd <folder> && <command>`, which it follows.
 BUILD_ELSEWHERE = ('-C', '--directory', '--prefix', '--cwd', '--manifest-path',
                    '--project-dir', '--chdir')
+#: The long ones by name. npm and gradle read a whole name under any number of dashes, npm in
+#: another option's value too (`--yes=--prefix=x`), and terraform has only `-chdir` (#220).
+#: Never an abbreviation: under one dash that is another flag (`xcodebuild -project`).
+ELSEWHERE_NAMES = {o[2:] for o in BUILD_ELSEWHERE if o.startswith('--')}
 #: Long options the project's tools take as spelled, never as an abbreviation of one of
 #: BUILD_ELSEWHERE: `firebase --project demo-x` names a project, not `--project-dir`
 #: (chiron#174). `agents.testbench.exactOptions`, empty by default. The list holds for every
@@ -1099,10 +1103,13 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
         # Another case of a long option may still be the option to some tool (#186); `-C` is
         # not `-c`, so a short one is compared as spelled.
         spelled = name.lower() if name.startswith('--') else name
+        named = word.startswith('-') and any(
+            part.startswith('-') and part.lstrip('-').lower() in ELSEWHERE_NAMES
+            for part in word.split('='))
         # `-C`, `-Cdir`, and a short-flag cluster carrying it (`-sC dir`) — lowercase
         # flags up to the `C`, so `-DCMAKE_…` and `-ldflags '-X …'` are not taken for one.
         clustered = re.match(r'-[a-z]*C', word) is not None
-        if spelled in BUILD_ELSEWHERE or clustered or (
+        if named or clustered or (
                 name not in EXACT_OPTIONS and _abbreviates(spelled, longs)):
             return (f'`{word}` points `{words[0]}` at a folder other than the one the hook '
                     f'checked. Run it as `cd <folder> && {words[0]} …`.')

@@ -1254,12 +1254,16 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
                         f'make -sC {self.outside}', f'make --direct={self.outside}',
                         'make --pref=/x install',
                         # a long option in another case (#186)
-                        'make --PREFIX sub', 'make --Direct=sub'):
+                        'make --PREFIX sub', 'make --Direct=sub',
+                        # a whole name under one dash or three, or as a value (#220)
+                        f'make -prefix {self.outside}', 'make -project-dir=sub',
+                        'make ---prefix sub', 'make -chdir=sub', 'make --yes=--prefix=sub'):
             self.assertIsNotNone(self.run_in(command, self.wt), command)
         self.assertIsNone(self.run_in('make -s test', self.wt))
         # A capital C in an ordinary flag is not a cluster (#26 QA round 2).
         for command in ("make -ldflags '-X main.Commit=abc'", 'make -DCMAKE_BUILD_TYPE=Debug',
-                        'make -j4 -k', 'make -c x'):
+                        'make -j4 -k', 'make -c x', 'make -project App',
+                        'make -PmyProp=1', 'make -p', 'make FLAGS=--prefix=x'):
             self.assertIsNone(self.run_in(command, self.wt), command)
 
     def test_the_toolchain_starts_only_in_the_repo_or_a_registered_worktree(self):
