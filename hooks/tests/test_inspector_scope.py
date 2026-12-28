@@ -1294,7 +1294,6 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
             with self.subTest(command=command):
                 self.assertIn('outside', self.run_in(command, self.wt) or '')
         self.assertIn('outside', self.run_in(f'make -p {out}', REPO_ROOT) or '')
-        self.assertIn('outside', self.run_in('make ..', REPO_ROOT) or '')
 
     def test_a_link_out_named_without_a_slash_is_refused(self):
         # In place nothing else looks for links, so the repository is what is tested here.
@@ -1310,6 +1309,8 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
                 with self.subTest(command=command):
                     self.assertIn('outside', self.run_in(command, repo) or '')
             self.assertIsNone(self.run_in('make sub', repo))
+            # Not from REPO_ROOT: that may sit right under a scratchpad, where `..` is fine (#227).
+            self.assertIn('outside', self.run_in('make ..', repo) or '')
 
     def test_a_tree_or_folder_whose_links_lead_out_is_refused_as_an_argument_too(self):
         # `cd <there> && make` is refused for the same link.
