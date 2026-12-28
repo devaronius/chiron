@@ -1058,15 +1058,18 @@ def _points_elsewhere(word: str, exact: tuple[str, ...] = ()) -> bool:
 
     npm takes a long name under any number of dashes, gradle under one or two, terraform
     has only `-chdir`, and npm also splits `--yes=--prefix=x` into two options, so every `=`
-    part is judged (#220). Long names count in any case (#186). `-C` counts as spelled, since `-c` is an
-    ordinary flag, alone or in a cluster of lowercase flags (`-sC`): `-DCMAKE_…` is neither.
+    part is judged (#220). Long names count in any case (#186). `-C` counts as spelled, since
+    `-c` is an ordinary flag, alone or in a cluster of lowercase flags (`-sC`): `-DCMAKE_…` is
+    neither. Four letters or more before a `C` inside a word are a name, not flags:
+    xcodebuild's `-enableCodeCoverage` (#224).
 
     Abbreviations count too: npm expands `-prefi`. Under two dashes any length does; anywhere
     else four letters or more, and never `-project`, which is xcodebuild's own flag. A name
     in [exact] is not read as an abbreviation."""
     if not word.startswith('-'):
         return False
-    if re.match(r'-[a-z]*C', word):                      # `-C`, `-Cdir`, `-sC`
+    if (re.match(r'-[a-z]*C', word)                      # `-C`, `-Cdir`, `-sC`
+            and not re.match(r'-[a-z]{4,}C[A-Za-z]+(=|$)', word)):
         return True
     longs = [o[2:] for o in BUILD_ELSEWHERE if o.startswith('--')]
     for i, part in enumerate(word.split('=')):

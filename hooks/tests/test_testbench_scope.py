@@ -541,6 +541,20 @@ class TestToolchain(TempTree):
             with self.subTest(option=option):
                 self.assertAllowed(f'npm test {option}', self.wt)
 
+    def test_a_name_with_a_capital_c_inside_is_not_the_c_option(self):
+        # chiron#224: xcodebuild's own options, read as make's `-e -n … -C odeCoverage`.
+        for option in ('-enableCodeCoverage YES', '-enableCodeCoverage=YES', '-showComponent x',
+                       '-packageCachePath ./pkgs'):
+            with self.subTest(option=option):
+                self.assertAllowed(f'npm test {option}', self.wt)
+        self.assertIn('outside the worktree', self.assertRefused(
+            f'npm test -packageCachePath {self.outside}/x', self.wt))
+        # A cluster of flags that ends in `-C`, or has its folder glued on.
+        for option in ('-sCsub', '-skCsub', '-skiCsub', '-sknrC sub', '-sknrC=sub',
+                       '-sknrC./sub', '-sknrCsub/x'):
+            with self.subTest(option=option):
+                self.assertIn('points', self.assertRefused(f'npm test {option}', self.wt))
+
     def test_an_exact_option_is_exact_in_its_case_too(self):
         with mock.patch.object(scope, 'EXACT_OPTIONS', ('--Project', '--PREFIX')):
             self.assertAllowed('npm test --Project demo', self.wt)

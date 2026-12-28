@@ -1260,15 +1260,22 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
                         f'make -prefix {self.outside}', 'make -project-dir=sub',
                         'make ---prefix sub', 'make -chdir=sub', 'make --yes=--prefix=sub',
                         'make -PREFIX sub', 'make ---CWD=sub', f'make ---C {self.outside}', 'make --yes=-C sub',
-                        'make --yes=-sC=sub', 'make -prefi sub', 'make --yes=--prefi=sub'):
+                        'make --yes=-sC=sub', 'make -prefi sub', 'make --yes=--prefi=sub',
+                        # flags before `-C`, its folder glued on or not (#224)
+                        'make -sCsub', 'make -skCsub', 'make -skiCsub', 'make -sknrC sub',
+                        'make -sknrC=sub', 'make -sknrC./sub', 'make -sknrCsub/x'):
             self.assertIsNotNone(self.run_in(command, self.wt), command)
         self.assertIsNone(self.run_in('make -s test', self.wt))
         # A capital C in an ordinary flag is not a cluster (#26 QA round 2).
         for command in ("make -ldflags '-X main.Commit=abc'", 'make -DCMAKE_BUILD_TYPE=Debug',
                         'make -j4 -k', 'make -c x', 'make -project App',
                         'make -PmyProp=1', 'make -p', 'make -proj=x', 'make --args=--dir', 'make -pre=x',
-                        'make -backend-config=prefix=state', 'make FLAGS=--prefix=x'):
+                        'make -backend-config=prefix=state', 'make FLAGS=--prefix=x',
+                        # xcodebuild's own options (#224)
+                        'make -enableCodeCoverage YES', 'make -enableCodeCoverage=YES',
+                        'make -showComponent x', 'make -packageCachePath ./pkgs'):
             self.assertIsNone(self.run_in(command, self.wt), command)
+        self.assertIn('outside', self.run_in(f'make -packageCachePath {self.outside}/x', self.wt))
 
     def test_a_path_outside_the_trees_and_the_scratchpad_is_refused(self):
         # However the tool spells the option (#222): these are not on BUILD_ELSEWHERE.

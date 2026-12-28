@@ -14,6 +14,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **A build option that points a tool at another folder is refused in any case**, so `npm --PREFIX sub` no longer passes the testbench and inspector hooks where `--prefix` is refused (#186).
 - **The same options are refused under any number of dashes**, so `npm -prefix <dir>`, `gradle -project-dir <dir>` and `terraform -chdir=<dir>` no longer pass the testbench and inspector hooks (#220).
 - **The inspector hook refuses a build command given a path outside the repository, its worktrees and the scratchpad**, however the option is spelled, as the testbench hook already did for its worktree (#222).
+- **xcodebuild's `-enableCodeCoverage` and `-packageCachePath` are allowed** in the testbench and inspector hooks, which read them as make's `-C <dir>` (#224).
 
 ## [4.18.0] — 2026-12-28
 
