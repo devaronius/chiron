@@ -9,6 +9,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ## [Unreleased]
 
+### Changed
+
+- **The librarian's spec-vs-code step compares five efforts a sweep, longest unchecked first**, and carries an earlier sweep's proposals until they are promoted or the effort is compared again; `spec-check.py --compared` keeps the turns in a machine-local record (#158).
+
 ### Fixed
 
 - **One unreviewed `daily-librarian` sweep no longer stops every later one**: the next run keeps its uncommitted work on a local `librarian/unreviewed-<time>` branch and carries on, and still pauses on work that may be a person's (#215).
