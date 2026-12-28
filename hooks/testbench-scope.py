@@ -1023,8 +1023,8 @@ BUILD_ELSEWHERE = ('-C', '--directory', '--prefix', '--cwd', '--manifest-path',
 def _points_elsewhere(word: str, exact: tuple[str, ...] = ()) -> bool:
     """Whether [word] spells an option of BUILD_ELSEWHERE, in a way some tool reads as it.
 
-    npm and gradle take a long name under any number of dashes, terraform has only `-chdir`,
-    and npm also splits `--yes=--prefix=x` into two options, so every `=` part is judged
+    npm takes a long name under any number of dashes, gradle under one, terraform has only
+    `-chdir`, and npm also splits `--yes=--prefix=x` into two options, so every `=` part is judged
     (#220). Long names count in any case (#186). `-C` counts as spelled, since `-c` is an
     ordinary flag, alone or in a cluster of lowercase flags (`-sC`): `-DCMAKE_…` is neither.
 

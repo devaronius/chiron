@@ -1388,7 +1388,7 @@ SHARED = ('_config', '_names', 'ALLOWED_HEADS', 'HEAD_REFUSED_OPTIONS', 'SED_PRI
           'FIND_VALUES', 'FIND_TESTS', 'SORT_SHORT', 'SORT_LONG', 'UNIQ_VALUES', 'UNIQ_SHORT',
           'UNIQ_LONG', 'GREP_SHORT', 'GREP_VALUES', 'GREP_LONG', 'RG_SHORT', 'RG_VALUES',
           'RG_LONG', 'OPTION_LISTS', '_unlisted_option', '_unlisted_find_predicate',
-          'refuse_head', 'BUILD_ELSEWHERE', '_points_elsewhere', 'LISTINGS', '_links_out', '_worktree_action',
+          'refuse_head', 'BUILD_ELSEWHERE', '_points_elsewhere', '_path_pieces', 'LISTINGS', '_links_out', '_worktree_action',
           'TEMP_ROOT', 'SESSION_ID', '_scratchpad_spelling', 'in_scratchpad',
           'scratchpad_folder')
 

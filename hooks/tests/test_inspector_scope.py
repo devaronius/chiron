@@ -1269,6 +1269,36 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
                         'make -backend-config=prefix=state', 'make FLAGS=--prefix=x'):
             self.assertIsNone(self.run_in(command, self.wt), command)
 
+    def test_a_path_outside_the_trees_and_the_scratchpad_is_refused(self):
+        # However the tool spells the option (#222): these are not on BUILD_ELSEWHERE.
+        out = self.outside
+        for command in (f'make -p {out} build', f'make -p{out} build', 'make -p ../../outside',
+                        'make -SC ../../outside', f'make -dir={out}', f'make -b {out}/x.gradle',
+                        f'make {out}', f'make PREFIX={out}', f'make --x=file://{out}',
+                        f'make --x=a:{out}', f'make "--x={out}/with space"',
+                        f'make "{out}/with space"', 'make -p ../link', 'make -p ~/x',
+                        f'make --x={out}/not/made/yet', f'make -p /no-such-top/..{out}'):
+            with self.subTest(command=command):
+                self.assertIn('outside', self.run_in(command, self.wt) or '')
+        self.assertIn('outside', self.run_in(f'make -p {out}', REPO_ROOT) or '')
+
+    def test_a_path_in_a_tree_or_the_scratchpad_is_allowed(self):
+        for command in ('make -p pkg build', 'make pkg/f ./pkg/...', f'make -p {self.wt}/pkg',
+                        f'make -o {self.pad}/out/report.xml', 'make -o /dev/null',
+                        f'make -p {REPO_ROOT}', 'make URL=https://example.com/a/b'):
+            with self.subTest(command=command):
+                self.assertIsNone(self.run_in(command, self.wt))
+        self.assertIsNone(self.run_in('make ../f', self.wt / 'pkg'))
+        self.assertIsNone(self.run_in(f'make {REPO_ROOT}/hooks', REPO_ROOT))
+
+    def test_a_test_name_that_looks_like_a_path_is_allowed(self):
+        # `flutter test --name /login`: a route, on a machine with no folder of that name.
+        for name in ('/no-such-top', '/no-such-top/:id', '^/no-such-top$', 'redirects to /tmp',
+                     'goes back ../ once', 'from /tmp to /usr', 'a/b'):
+            for command in (f"make --name '{name}'", f"make --name='{name}'"):
+                with self.subTest(command=command):
+                    self.assertIsNone(self.run_in(command, self.wt))
+
     def test_the_toolchain_starts_only_in_the_repo_or_a_registered_worktree(self):
         # Outside both, the scratchpad rule did not apply and nothing else did (#26 QA).
         self.assertIn('registered', self.run_in(f'cd {self.outside} && make', REPO_ROOT))
