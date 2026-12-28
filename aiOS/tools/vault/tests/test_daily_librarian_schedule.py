@@ -127,6 +127,66 @@ class Step0(unittest.TestCase):
         self.assertEqual(git('rev-parse', 'HEAD', cwd=self.wt), before)
         self.assertEqual((self.wt / 'a.txt').read_text(), 'mine\n')
 
+    def kept_branches(self):
+        return git('branch', '--list', 'librarian/*', '--format=%(refname:short)',
+                   cwd=self.main).split()
+
+    def test_an_unreviewed_sweep_is_kept_on_a_branch_and_the_next_one_runs(self):
+        (self.main / 'gone.txt').write_text('x\n')
+        git('add', '.', cwd=self.main)
+        git('commit', '-q', '-m', 'gone', cwd=self.main)
+        git('push', '-q', 'origin', 'development', cwd=self.main)
+        self.assertEqual(self.run_block(self.wt), (0, 'synced'))
+        (self.wt / 'a.txt').write_text('swept\n')
+        (self.wt / 'new note.txt').write_text('new\n')
+        (self.wt / 'gone.txt').unlink()
+        head = self.advance_origin()
+        code, out = self.run_block(self.wt)
+        [kept] = self.kept_branches()
+        self.assertEqual((code, out), (0, f'kept {kept}\nsynced'))
+        self.assertEqual(git('rev-parse', 'HEAD', cwd=self.wt), head)
+        self.assertEqual(git('branch', '--show-current', cwd=self.wt), '')
+        self.assertEqual(git('status', '--porcelain', cwd=self.wt), '')
+        self.assertEqual(git('show', f'{kept}:a.txt', cwd=self.wt), 'swept')
+        self.assertEqual(git('show', f'{kept}:new note.txt', cwd=self.wt), 'new')
+        self.assertNotIn('gone.txt', git('ls-tree', '--name-only', kept, cwd=self.wt))
+
+    def test_a_dirty_main_checkout_pauses_and_changes_nothing(self):
+        for detach in (False, True):
+            with self.subTest(detached=detach):
+                if detach:
+                    git('switch', '-q', '--detach', cwd=self.main)
+                (self.main / 'a.txt').write_text('mine\n')
+                self.assertEqual(self.run_block(self.main), (0, 'paused'))
+                self.assertEqual((self.main / 'a.txt').read_text(), 'mine\n')
+                self.assertEqual(self.kept_branches(), [])
+
+    def test_a_merge_or_rebase_in_progress_pauses_and_changes_nothing(self):
+        git('switch', '-q', '-c', 'side', cwd=self.wt)
+        (self.wt / 'a.txt').write_text('side\n')
+        git('commit', '-qam', 'side', cwd=self.wt)
+        self.advance_origin()
+        for command in (('merge', 'side'), ('cherry-pick', 'side'),
+                        ('rebase', 'origin/development', 'side')):
+            with self.subTest(command=command[0]):
+                git('switch', '-q', '--detach', 'origin/development', cwd=self.wt)
+                stopped = subprocess.run(('git',) + command, cwd=self.wt, capture_output=True)
+                self.assertNotEqual(stopped.returncode, 0, 'the setup must conflict')
+                before = git('status', '--porcelain', cwd=self.wt)
+                self.assertEqual(self.run_block(self.wt), (0, 'paused'))
+                self.assertEqual(git('status', '--porcelain', cwd=self.wt), before)
+                self.assertEqual(self.kept_branches(), [])
+                git(command[0], '--abort', cwd=self.wt)
+
+    def test_leftovers_that_cannot_be_kept_stop_the_run_and_stay(self):
+        git('switch', '-q', '--detach', cwd=self.wt)
+        (self.wt / 'a.txt').write_text('swept\n')
+        git('branch', 'librarian', cwd=self.main)   # blocks every `librarian/...` branch name
+        code, out = self.run_block(self.wt)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn('synced', out)
+        self.assertEqual((self.wt / 'a.txt').read_text(), 'swept\n')
+
     def test_detached_commit_origin_lacks_pauses(self):
         git('switch', '-q', '--detach', cwd=self.wt)
         (self.wt / 'a.txt').write_text('mine\n')

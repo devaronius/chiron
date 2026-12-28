@@ -7,6 +7,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Fixed
+
+- **One unreviewed `daily-librarian` sweep no longer stops every later one**: the next run keeps its uncommitted work on a local `librarian/unreviewed-<time>` branch and carries on, and still pauses on work that may be a person's (#215).
+
 ## [4.17.3] — 2026-12-28
 
 ### Added
