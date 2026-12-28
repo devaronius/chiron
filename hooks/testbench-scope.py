@@ -247,8 +247,8 @@ def _path_pieces(word: str, kinds: tuple[str, ...] = ()) -> list[str]:
         glued = re.match(r'^-+[A-Za-z0-9_]*([~./].*)$', piece)
         if glued:
             # `-o../x`, `-I/abs`, `-Xfoo/abs`: the path after the option's letters. Judged
-            # beside the whole word, so `-tlib/main.dart` is refused too; write the option
-            # and its value as two words (`-t lib/main.dart`).
+            # beside the whole word, so the testbench refuses `-tlib/main.dart` too; write
+            # the option and its value as two words (`-t lib/main.dart`).
             candidates.append(glued.group(1))
         for candidate in candidates:
             if ('/' in candidate or candidate in ('.', '..') or candidate.startswith('~')
@@ -1023,9 +1023,9 @@ BUILD_ELSEWHERE = ('-C', '--directory', '--prefix', '--cwd', '--manifest-path',
 def _points_elsewhere(word: str, exact: tuple[str, ...] = ()) -> bool:
     """Whether [word] spells an option of BUILD_ELSEWHERE, in a way some tool reads as it.
 
-    npm takes a long name under any number of dashes, gradle under one, terraform has only
-    `-chdir`, and npm also splits `--yes=--prefix=x` into two options, so every `=` part is judged
-    (#220). Long names count in any case (#186). `-C` counts as spelled, since `-c` is an
+    npm takes a long name under any number of dashes, gradle under one or two, terraform
+    has only `-chdir`, and npm also splits `--yes=--prefix=x` into two options, so every `=`
+    part is judged (#220). Long names count in any case (#186). `-C` counts as spelled, since `-c` is an
     ordinary flag, alone or in a cluster of lowercase flags (`-sC`): `-DCMAKE_…` is neither.
 
     Abbreviations count too: npm expands `-prefi`. Under two dashes any length does; anywhere

@@ -12,6 +12,7 @@ is the only thing the harness acts on.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -1277,10 +1278,72 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
                         f'make {out}', f'make PREFIX={out}', f'make --x=file://{out}',
                         f'make --x=a:{out}', f'make "--x={out}/with space"',
                         f'make "{out}/with space"', 'make -p ../link', 'make -p ~/x',
-                        f'make --x={out}/not/made/yet', f'make -p /no-such-top/..{out}'):
+                        f'make --x={out}/not/made/yet', f'make -p /no-such-top/..{out}',
+                        # what the first version let through (QA on PR 223): `..` after a
+                        # piece is split or expanded, and a space the tool trims off
+                        "make -p 'x=/../../../../../outside'", "make -p '~/../../../../outside'",
+                        f"make -p ' {out}'", f"make '--x= {out}'", "make '--x=~/y'",
+                        f'make @{out}/args'):
             with self.subTest(command=command):
                 self.assertIn('outside', self.run_in(command, self.wt) or '')
         self.assertIn('outside', self.run_in(f'make -p {out}', REPO_ROOT) or '')
+        self.assertIn('outside', self.run_in('make ..', REPO_ROOT) or '')
+
+    def test_a_link_out_named_without_a_slash_is_refused(self):
+        # In place nothing else looks for links, so the repository is what is tested here.
+        repo = self.base / 'repo'
+        (repo / 'sub').mkdir(parents=True)
+        for link in (repo / 'lnk', repo / 'sub' / 'dl'):
+            link.symlink_to(self.outside)
+        (repo / 'new').symlink_to(self.outside / 'not-made-yet')
+        with registered(repo):
+            for command in ('make -p lnk', 'make -plnk', 'make -BClnk', 'make lnk', 'make -p=lnk',
+                            'make --x=a,lnk', 'make -psub/dl', 'make -o new'):
+                with self.subTest(command=command):
+                    self.assertIn('outside', self.run_in(command, repo) or '')
+            self.assertIsNone(self.run_in('make sub', repo))
+
+    def test_a_tree_or_folder_whose_links_lead_out_is_refused_as_an_argument_too(self):
+        # `cd <there> && make` is refused for the same link.
+        other = self.pad / 'other'
+        for folder in (other, self.wt / 'sub'):
+            folder.mkdir()
+            (folder / 'f').write_text('x')
+        _git('init', '-q', str(other))
+        with registered(self.wt, other):
+            self.assertIsNone(self.run_in(f'make -p {other} -b {other}/f', self.wt))
+            self.assertIsNone(self.run_in('make -p ./sub', self.wt))
+            shouted = str(other).upper()
+            if os.path.exists(shouted):              # a filesystem that ignores case
+                self.assertIsNone(self.run_in(f'make -p {shouted}', self.wt))
+            (other / 'build').symlink_to(self.outside)
+            (self.wt / 'sub' / 'build').symlink_to(self.outside)
+            for command, where in ((f'make -p {other}', self.wt), (f'make -p {other}', REPO_ROOT),
+                                   (f'make -b {other}/f', REPO_ROOT), ('make -p ./sub', self.wt)):
+                with self.subTest(command=command, where=where):
+                    self.assertIn('leads out', self.run_in(command, where) or '')
+
+    def test_a_file_is_judged_by_the_innermost_tree_it_is_in(self):
+        inner = self.wt / 'inner'
+        inner.mkdir()
+        _git('init', '-q', str(inner))
+        (inner / 'f').write_text('x')
+        (inner / 'build').symlink_to(self.outside)
+        with registered(self.wt, inner):
+            self.assertIn('leads out', self.run_in('make -b inner/f', self.wt) or '')
+
+    def test_many_paths_cost_one_listing_of_the_worktrees(self):
+        # A hook that times out lets the call through, so the cost may not grow per path.
+        roots, calls = scope._registered_roots(), []
+        with mock.patch.object(scope, '_registered_roots',
+                               new=lambda: calls.append(1) or roots):
+            self.assertIsNone(self.run_in('make a/b', self.wt))
+            one = len(calls)
+            for n in range(50):
+                (self.wt / f'd{n}').mkdir()
+            self.assertIsNone(self.run_in(
+                'make ' + ' '.join(f'a/{n} ./d{n}' for n in range(50)), self.wt))
+            self.assertEqual(len(calls) - one, one)
 
     def test_a_path_in_a_tree_or_the_scratchpad_is_allowed(self):
         for command in ('make -p pkg build', 'make pkg/f ./pkg/...', f'make -p {self.wt}/pkg',
@@ -1294,7 +1357,9 @@ class TestToolchainOutputStaysInTheScratchpad(TempTree):
     def test_a_test_name_that_looks_like_a_path_is_allowed(self):
         # `flutter test --name /login`: a route, on a machine with no folder of that name.
         for name in ('/no-such-top', '/no-such-top/:id', '^/no-such-top$', 'redirects to /tmp',
-                     'goes back ../ once', 'from /tmp to /usr', 'a/b'):
+                     'goes back ../ once', 'from /tmp to /usr', 'a/b',
+                     'ETA (~5 min)', 'value =~ pattern', '~ is expanded',
+                     'http://usr/bin'):
             for command in (f"make --name '{name}'", f"make --name='{name}'"):
                 with self.subTest(command=command):
                     self.assertIsNone(self.run_in(command, self.wt))
