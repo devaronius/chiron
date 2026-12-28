@@ -7,6 +7,12 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Fixed
+
+- **The inspector hook's tests pass in a checkout right under a scratchpad**, where the runbook puts a review worktree and `make ..` is rightly allowed (#227).
+
 ## [4.18.1] — 2026-12-28
 
 ### Fixed
