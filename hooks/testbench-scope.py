@@ -1018,10 +1018,38 @@ def refuse_head(words: list[str]) -> str | None:
 #: spelled `cd <folder> && <command>`, which it follows.
 BUILD_ELSEWHERE = ('-C', '--directory', '--prefix', '--cwd', '--manifest-path',
                    '--project-dir', '--chdir')
-#: The long ones by name. npm and gradle read a whole name under any number of dashes, npm in
-#: another option's value too (`--yes=--prefix=x`), and terraform has only `-chdir` (#220).
-#: Never an abbreviation: under one dash that is another flag (`xcodebuild -project`).
-ELSEWHERE_NAMES = {o[2:] for o in BUILD_ELSEWHERE if o.startswith('--')}
+
+
+def _points_elsewhere(word: str, exact: tuple[str, ...] = ()) -> bool:
+    """Whether [word] spells an option of BUILD_ELSEWHERE, in a way some tool reads as it.
+
+    npm and gradle take a long name under any number of dashes, terraform has only `-chdir`,
+    and npm also splits `--yes=--prefix=x` into two options, so every `=` part is judged
+    (#220). Long names count in any case (#186). `-C` counts as spelled, since `-c` is an
+    ordinary flag, alone or in a cluster of lowercase flags (`-sC`): `-DCMAKE_…` is neither.
+
+    Abbreviations count too: npm expands `-prefi`. Under two dashes any length does; anywhere
+    else four letters or more, and never `-project`, which is xcodebuild's own flag. A name
+    in [exact] is not read as an abbreviation."""
+    if not word.startswith('-'):
+        return False
+    if re.match(r'-[a-z]*C', word):                      # `-C`, `-Cdir`, `-sC`
+        return True
+    longs = [o[2:] for o in BUILD_ELSEWHERE if o.startswith('--')]
+    for i, part in enumerate(word.split('=')):
+        name = part.lstrip('-')
+        if part == name or not name:
+            continue
+        if re.fullmatch(r'[a-z]*C', name) or name.lower() in longs:
+            return True
+        two_dashes = i == 0 and part == f'--{name}'
+        name = name.lower()
+        if part not in exact and any(o.startswith(name) for o in longs) and (
+                two_dashes or (len(name) >= 4 and not 'project'.startswith(name))):
+            return True
+    return False
+
+
 #: Long options the project's tools take as spelled, never as an abbreviation of one of
 #: BUILD_ELSEWHERE: `firebase --project demo-x` names a project, not `--project-dir`
 #: (chiron#174). `agents.testbench.exactOptions`, empty by default. The list holds for every
@@ -1097,20 +1125,8 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
                 return (f'`{word}` points `{words[0]}` at a path outside the worktree it runs '
                         f'in ({root}), so it would run or write something the branch does not '
                         'hold. Keep every path the toolchain gets inside that worktree.')
-    longs = tuple(o for o in BUILD_ELSEWHERE if o.startswith('--'))
     for word in words[1:]:
-        name = word.split('=', 1)[0]
-        # Another case of a long option may still be the option to some tool (#186); `-C` is
-        # not `-c`, so a short one is compared as spelled.
-        spelled = name.lower() if name.startswith('--') else name
-        named = word.startswith('-') and any(
-            part.startswith('-') and part.lstrip('-').lower() in ELSEWHERE_NAMES
-            for part in word.split('='))
-        # `-C`, `-Cdir`, and a short-flag cluster carrying it (`-sC dir`) — lowercase
-        # flags up to the `C`, so `-DCMAKE_…` and `-ldflags '-X …'` are not taken for one.
-        clustered = re.match(r'-[a-z]*C', word) is not None
-        if named or clustered or (
-                name not in EXACT_OPTIONS and _abbreviates(spelled, longs)):
+        if _points_elsewhere(word, EXACT_OPTIONS):
             return (f'`{word}` points `{words[0]}` at a folder other than the one the hook '
                     f'checked. Run it as `cd <folder> && {words[0]} …`.')
     for verb in _possible_verbs(words):
