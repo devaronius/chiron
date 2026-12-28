@@ -5,6 +5,7 @@ Entry script for `aios.vault.spec_check`.
 
 Usage:
   python3 aiOS/tools/vault/spec-check.py
+  python3 aiOS/tools/vault/spec-check.py --compared <note> [--found <file>|-]
 """
 import pathlib
 import sys
