@@ -12,6 +12,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 ### Fixed
 
 - **A build option that points a tool at another folder is refused in any case**, so `npm --PREFIX sub` no longer passes the testbench and inspector hooks where `--prefix` is refused (#186).
+- **The same options are refused under any number of dashes**, so `npm -prefix <dir>`, `gradle -project-dir <dir>` and `terraform -chdir=<dir>` no longer pass the testbench and inspector hooks (#220).
 
 ## [4.18.0] — 2026-12-28
 

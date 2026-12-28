@@ -525,6 +525,22 @@ class TestToolchain(TempTree):
         # Only `-C` is one of them: `-c` is an ordinary flag in many tools.
         self.assertAllowed('npm test -c', self.wt)
 
+    def test_a_whole_name_points_elsewhere_under_any_number_of_dashes(self):
+        # chiron#220: npm and gradle read these as the two-dash option; terraform has no other.
+        for option in ('-prefix sub', '-prefix=sub', '---prefix sub', '-PREFIX=sub',
+                       '-project-dir sub', '-chdir=sub', '--yes=--prefix=sub',
+                       '--yes=-prefix=sub', '-Csub', '---C sub', '--yes=-C sub', '--yes=-sC=sub',
+                       # npm expands this one; `-pref` it finds ambiguous
+                       '-prefi sub', '---PREFI=sub', '--yes=--prefi=sub', '-project-d sub'):
+            with self.subTest(option=option):
+                self.assertIn('points', self.assertRefused(f'npm {option} test', self.wt))
+        # Other flags: `-project` is xcodebuild's, and three letters say too little.
+        for option in ('-project App', '-proj=x', '-PmyProp=1', '-p', '-pre=x', '-d chrome',
+                       '-DCMAKE_BUILD_TYPE=Debug', '--yes=-c', '--build-config=C', '--args=--dir',
+                       '-backend-config=prefix=state', 'FLAGS=--prefix=x'):
+            with self.subTest(option=option):
+                self.assertAllowed(f'npm test {option}', self.wt)
+
     def test_an_exact_option_is_exact_in_its_case_too(self):
         with mock.patch.object(scope, 'EXACT_OPTIONS', ('--Project', '--PREFIX')):
             self.assertAllowed('npm test --Project demo', self.wt)
@@ -546,10 +562,13 @@ class TestToolchain(TempTree):
                     f'firebase emulators:start --project {self.outside}/x', self.wt))
                 self.assertIn('points', self.assertRefused(
                     'firebase emulators:start --project-d x', self.wt))
+            with mock.patch.object(scope, 'EXACT_OPTIONS', ('--manifest',)):
+                self.assertAllowed('firebase deploy --manifest=x', self.wt)
 
     def test_an_option_that_points_elsewhere_stays_refused_when_listed(self):
         with mock.patch.object(scope, 'EXACT_OPTIONS', ('--prefix', '--directory')):
-            for command in ('flutter build --prefix /x', 'flutter pub get --directory=/x'):
+            for command in ('flutter build --prefix /x', 'flutter pub get --directory=/x',
+                            'flutter build -prefix sub'):
                 with self.subTest(command=command):
                     self.assertIn('points', self.assertRefused(command, self.wt))
 
@@ -1369,7 +1388,7 @@ SHARED = ('_config', '_names', 'ALLOWED_HEADS', 'HEAD_REFUSED_OPTIONS', 'SED_PRI
           'FIND_VALUES', 'FIND_TESTS', 'SORT_SHORT', 'SORT_LONG', 'UNIQ_VALUES', 'UNIQ_SHORT',
           'UNIQ_LONG', 'GREP_SHORT', 'GREP_VALUES', 'GREP_LONG', 'RG_SHORT', 'RG_VALUES',
           'RG_LONG', 'OPTION_LISTS', '_unlisted_option', '_unlisted_find_predicate',
-          'refuse_head', 'BUILD_ELSEWHERE', 'LISTINGS', '_links_out', '_worktree_action',
+          'refuse_head', 'BUILD_ELSEWHERE', '_points_elsewhere', 'LISTINGS', '_links_out', '_worktree_action',
           'TEMP_ROOT', 'SESSION_ID', '_scratchpad_spelling', 'in_scratchpad',
           'scratchpad_folder')
 

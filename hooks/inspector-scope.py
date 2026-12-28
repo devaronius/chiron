@@ -1051,6 +1051,38 @@ def refuse_python(segment: str, cwd: pathlib.Path = REPO_ROOT) -> str | None:
 #: spelled `cd <folder> && <command>`, which it follows.
 BUILD_ELSEWHERE = ('-C', '--directory', '--prefix', '--cwd', '--manifest-path',
                    '--project-dir', '--chdir')
+
+
+def _points_elsewhere(word: str, exact: tuple[str, ...] = ()) -> bool:
+    """Whether [word] spells an option of BUILD_ELSEWHERE, in a way some tool reads as it.
+
+    npm and gradle take a long name under any number of dashes, terraform has only `-chdir`,
+    and npm also splits `--yes=--prefix=x` into two options, so every `=` part is judged
+    (#220). Long names count in any case (#186). `-C` counts as spelled, since `-c` is an
+    ordinary flag, alone or in a cluster of lowercase flags (`-sC`): `-DCMAKE_…` is neither.
+
+    Abbreviations count too: npm expands `-prefi`. Under two dashes any length does; anywhere
+    else four letters or more, and never `-project`, which is xcodebuild's own flag. A name
+    in [exact] is not read as an abbreviation."""
+    if not word.startswith('-'):
+        return False
+    if re.match(r'-[a-z]*C', word):                      # `-C`, `-Cdir`, `-sC`
+        return True
+    longs = [o[2:] for o in BUILD_ELSEWHERE if o.startswith('--')]
+    for i, part in enumerate(word.split('=')):
+        name = part.lstrip('-')
+        if part == name or not name:
+            continue
+        if re.fullmatch(r'[a-z]*C', name) or name.lower() in longs:
+            return True
+        two_dashes = i == 0 and part == f'--{name}'
+        name = name.lower()
+        if part not in exact and any(o.startswith(name) for o in longs) and (
+                two_dashes or (len(name) >= 4 and not 'project'.startswith(name))):
+            return True
+    return False
+
+
 # One listing per worktree per command, cleared at the start of each: a line can run the
 # toolchain more than once, and every listing is a git call inside the hook's time limit.
 LISTINGS: dict[pathlib.Path, list[pathlib.Path] | None] = {}
@@ -1070,16 +1102,8 @@ def refuse_build(words: list[str], where: pathlib.Path) -> str | None:
         return (f'Run `{words[0]}` in this repository or a worktree git registered for it '
                 '(`git worktree list`) — anywhere else it builds and runs code the hook '
                 'never looked at.')
-    longs = tuple(o for o in BUILD_ELSEWHERE if o.startswith('--'))
     for word in words[1:]:
-        name = word.split('=', 1)[0]
-        # Another case of a long option may still be the option to some tool (#186); `-C` is
-        # not `-c`, so a short one is compared as spelled.
-        spelled = name.lower() if name.startswith('--') else name
-        # `-C`, `-Cdir`, and a short-flag cluster carrying it (`-sC dir`) — lowercase
-        # flags up to the `C`, so `-DCMAKE_…` and `-ldflags '-X …'` are not taken for one.
-        clustered = re.match(r'-[a-z]*C', word) is not None
-        if spelled in BUILD_ELSEWHERE or clustered or _abbreviates(spelled, longs):
+        if _points_elsewhere(word):
             return (f'`{word}` points `{words[0]}` at a folder other than the one the hook '
                     f'checked. Run it as `cd <folder> && {words[0]} …`.')
     return refuse_linked_output(where)
