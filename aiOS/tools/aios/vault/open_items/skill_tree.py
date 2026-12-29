@@ -513,6 +513,7 @@ function centre(id) {
   halt();
   const box = $("stage").getBoundingClientRect(), d = $("drawer");
   const hidden = d.hidden ? 0 : box.bottom - d.getBoundingClientRect().top;
+  if (box.height <= hidden) return;      // too low a panel to show it anywhere
   // What the stage shows now, which is more than the viewBox when their shapes differ.
   const wide = Math.max(view[2], view[3] * box.width / box.height), tall = box.height / box.width;
   const from = [view[0] - (wide - view[2]) / 2, view[1] - (wide * tall - view[3]) / 2, wide, wide * tall];

@@ -51,7 +51,7 @@ class El {
   // The one bit of layout: the tree's stage, and the drawer over its lower 200 px.
   getBoundingClientRect() {
     const top = this === byId.drawer ? 600 : 200;
-    return { top, bottom: 800, width: stageWidth, height: 800 - top };
+    return { top, bottom: 800, width: stageWidth, height: flat ? 0 : 800 - top };
   }
 }
 const byId = {}, windowOn = new El("window");
@@ -62,7 +62,7 @@ document.getElementById("drawer").hidden = true;
 const addEventListener = (type, f) => windowOn.addEventListener(type, f);
 const innerWidth = 1000, innerHeight = 800, polls = [], setInterval = f => polls.push(f);
 // A frame every 5 ms, and a reader who asked for less motion when a test says so.
-let calm = false, frames = 0, stageWidth = 600;
+let calm = false, frames = 0, stageWidth = 600, flat = false;
 const requestAnimationFrame = f => setTimeout(() => { frames++; f(performance.now()); }, 5);
 const cancelAnimationFrame = clearTimeout, matchMedia = () => ({ matches: calm });
 const realFetch = globalThis.fetch, asked = [], copied = [];
@@ -275,6 +275,20 @@ class LeftToDo(Page):
         self.assertEqual(got, ['▶ A one|ready · unassigned', '🔒 A two|waits on #50700 agents · B two',
                                '🔒 A three|waits on #50999 · not in the vault'])
 
+    def test_what_can_start_comes_first_then_what_is_nearest_the_start(self):
+        done, ready = ident('Zero'), ident('Ready', '50703')
+        items = scan_notes([('efforts/works/trips.md', note(
+            line('Late', f'[after:: {ready}]'), line('Early', '[status:: blocked]').replace(' [status:: open]', ''),
+            line('Zero', done=True), line('Ready', f'[after:: {done}]', ticket='50703')))])
+        got = self.run_page('return all($("rows"), "button").map(b => b.kids[0].textContent);', items=items)
+        self.assertEqual(got, ['▶ Ready #50703', '👤 Early', '🔒 Late'])
+
+    def test_a_row_is_one_line_and_five_and_a_half_show(self):
+        # The stand-in has no layout, so this reads the rules that carry it.
+        self.assertIn('--row: 28px; max-height: calc(var(--row) * 5.5); overflow-y: auto;', skill_tree.PAGE)
+        self.assertRegex(skill_tree.PAGE, r'#rows button \{[^}]*height: var\(--row\)')
+        self.assertRegex(skill_tree.PAGE, r'#rows button > \* \{[^}]*text-overflow: ellipsis; white-space: nowrap')
+
     def test_a_claimed_item_names_who_holds_it_and_what_it_still_waits_on(self):
         got = self.run_page('return row("A three").textContent;', claims={A3: 't3/other'})
         self.assertEqual(got, '◐ A three|claimed by t3/other · waits on #50999 · not in the vault')
@@ -376,6 +390,19 @@ class LeftToDo(Page):
           await until("a frame", () => frames); return [seen(A1), box()[2] * 400 / stageWidth];''')
         self.assertEqual(got[0], [1200, 200])
         self.assertGreaterEqual(got[1], 3 * layout.RING_STEP - 1)
+
+    def test_a_glide_starts_from_what_a_wide_stage_shows(self):
+        # The viewBox is square there and the stage is not: starting from it would jump.
+        got = self.run_page('''
+          stageWidth = 2400; fit(); centre(A1); await until("a frame", () => frames);
+          return box()[2] / box()[3];''')
+        self.assertAlmostEqual(got, 4)
+
+    def test_a_panel_too_low_to_show_the_tree_keeps_its_view(self):
+        got = self.run_page('''
+          const before = box(); flat = true; calm = true; centre(A1);
+          await new Promise(r => setTimeout(r, 30)); return [before, box()];''')
+        self.assertEqual(got[0], got[1])
 
     def test_centring_keeps_a_closer_zoom(self):
         got = self.run_page('''

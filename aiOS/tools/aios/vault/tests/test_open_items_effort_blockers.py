@@ -220,6 +220,50 @@ class WaitsOn(unittest.TestCase):
         states = item_id('Which states? Tracked as [#50452](u)')
         self.assertEqual(self.waits(f'[after:: {states}] [blocked-by:: #50452]'), ['conn · States'])
 
+    def shared(self, fields):
+        """What an item carrying [fields] waits on when two open items track #50100."""
+        items = scan_notes([('efforts/works/lang.md', note(
+            'active', '- [ ] Build it. Tracked as [#50100](u). [title:: Build] [status:: open]',
+            '- [ ] Follow up. Tracked as [#50100](u). [title:: Follow-up] [status:: open]',
+            f'- [ ] Ship it. [title:: Ship] {fields} [status:: open]'))])
+        return waits_on(next(i for i in items if i.title == 'Ship'), items)
+
+    def test_every_open_item_of_a_ticket_is_named(self):
+        self.assertEqual(self.shared('[blocked-by:: #50100]'), ['#50100 Build', '#50100 Follow-up'])
+
+    def test_a_ticket_item_named_by_id_leaves_the_tickets_others_listed(self):
+        build = item_id('Build it. Tracked as [#50100](u)')
+        self.assertEqual(self.shared(f'[after:: {build}] [blocked-by:: #50100]'),
+                         ['Build', '#50100 Follow-up'])
+
+    def test_a_ticket_done_only_on_its_effort_branch_still_holds(self):
+        items = vault(wait_line=WAIT_LINE.replace('[[conn]]', '#50452')) + scan_notes([
+            ('efforts/works/conn2.md', note('active', '- [x] Done there. Tracked as [#50452](u). '
+                                            '[title:: There] [needs:: task] [status:: done]'))])
+        there = items[-1]
+        self.assertEqual(waits_on(waiting(items), items), [])
+        there.read_from, there.branch, there.home = 'origin/effort/c', 'effort/c', 'open'
+        self.assertEqual(waits_on(waiting(items), items),
+                         ['#50452 conn2 · There · done on its branch'])
+
+    def test_a_wait_written_twice_is_listed_once(self):
+        self.assertEqual(self.waits('[blocked-by:: #99999] [blocked-by:: #99999]'),
+                         ['#99999 · not in the vault'])
+
+    def test_an_unreadable_wait_is_shown_as_written(self):
+        self.assertEqual(self.waits('[blocked-by:: the backend]'), ['the backend · not in the vault'])
+
+    def test_an_item_typed_effort_on_another_map_does_not_break_the_panel(self):
+        items = scan_notes([
+            ('efforts/works/lang.md', note('active', f'- [ ] Ship it. [after:: {item_id("Odd one")}] '
+                                           '[status:: open]')),
+            ('efforts/works/conn.md', note('active', '- [ ] Odd one. [title:: Odd] [needs:: effort] '
+                                           '[status:: open]'))])
+        with mock.patch('aios.vault.open_items.flow.scan', return_value=items), \
+                mock.patch('aios.vault.open_items.flow.read_claims', return_value={}):
+            got = flow_json('lang', pathlib.Path('/nowhere'), self_handle='stefan')
+        self.assertEqual([o['title'] for o in got['outside']], ['conn · Odd ▶'])
+
     def plan(self, *under):
         """What a build waits on after a done plan with [under] below it, and the plan itself."""
         items = scan_notes([('efforts/works/lang.md', note(

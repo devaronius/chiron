@@ -158,20 +158,20 @@ def waits_on(it: Item, items) -> list[str]:
             out.append(name(found))
             named.append(found)
     for t in it.blocked_by:
+        ticket = f"#{t}" if t.isdigit() else t      # an unreadable value stays as written
         found = by_ticket.get(t, [])
         held = [c for c in found if seen_by(it, c) != "done"]
-        others = [c for c in held if c is not it]
         if not found:
-            out.append(f"#{t} · not in the vault")
-        elif held and not others:
-            out.append(f"#{t} · its own ticket")
-        elif others and not any(c in named for c in others):  # `after::` may name it too
-            out.append(f"#{t} {name(others[0])}")
+            out.append(f"{ticket} · not in the vault")
+        elif held == [it]:
+            out.append(f"{ticket} · its own ticket")
+        # The ticket waits for every item that tracks it; `after::` may have named one.
+        out += [f"{ticket} {name(c)}" for c in held if c is not it and c not in named]
     out += [f"{effort} · {effort_state(items, effort, status)}"
             for effort, status in it.efforts if status != "shipped"]
     if it.status == "blocked" or it.status == "done" and not approved(it):
         out.append("a person")
-    return out
+    return list(dict.fromkeys(out))
 
 
 def effort_node(name: str) -> str:
@@ -396,7 +396,9 @@ def _wheel_json(items, claims, model: dict, wheel: dict, cx: float, cy: float) -
 
     def outside(o: dict) -> dict:
         # The committed drawing prints an effort's name from its id; the panel shows titles.
-        title = f"{efforts[o['id']]} · {o['title']}" if o["type"] == "effort" else o["title"]
+        # The type alone does not tell: an item elsewhere can be written `needs:: effort`.
+        known = o["type"] == "effort" and o["id"] in efforts
+        title = f"{efforts[o['id']]} · {o['title']}" if known else o["title"]
         return {**o, "title": title, **moved(wheel["outside"][o["id"]])}
 
     return {
