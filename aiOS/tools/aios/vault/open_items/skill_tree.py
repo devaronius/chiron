@@ -303,7 +303,7 @@ function item(n, parent) {
   const big = !!n.label, r = big ? 12 : 9;
   if (n.kind === "frontier") el("circle", { r: r + 2, class: "pulse" }, g);
   if (big) el("rect", { ...attrs, x: -10, y: -10, width: 20, height: 20, transform: "rotate(45)",
-                        stroke: n.kind === "frontier" ? "#fff" : "var(--gold)",
+                        stroke: n.kind === "frontier" || n.kind === "blocked" ? stroke : "var(--gold)",
                         "stroke-width": 2 }, g);
   else el("circle", { ...attrs, r }, g);
   if (n.kind === "claimed")    // half-lit: a half ring marks the session holding it
@@ -458,6 +458,7 @@ function key() {
 
 // What is left to do, in words: a finished node glows, so on the tree alone the few still
 // open are the hardest to see. What can start comes first, then by depth.
+let onRow = false;       // the hover came from the list, not from the tree
 function left() {
   const box = $("rows"), order = { frontier: 0, claimed: 1, blocked: 2 };
   const todo = G.wheels.flatMap(w => w.nodes).filter(n => n.kind in order)
@@ -465,6 +466,11 @@ function left() {
   const total = G.wheels.reduce((s, w) => s + w.total, 0);
   $("count").textContent = todo.length ? `Left to do: ${todo.length} of ${total}` : "Nothing left to do";
   box.classList.toggle("fits", todo.length <= 5);
+  const focused = (document.activeElement && document.activeElement.dataset || {}).row;
+  const scrolled = box.scrollTop;
+  let refocus = null;
+  // The row under the pointer is about to go, and a node that goes never sees it leave.
+  if (onRow) { onRow = false; hovered = null; }
   box.replaceChildren();
   for (const n of todo) {
     const b = h("button", null, n.kind === "frontier" ? "ready" : "");
@@ -479,10 +485,14 @@ function left() {
     b.title = `${name}\n${state}\nDouble-click to centre it on the map`;
     b.onclick = () => pin(n.id);
     b.ondblclick = () => centre(n.id);
-    b.onpointerenter = () => { hovered = n.id; trace(n.id); };
-    b.onpointerleave = () => { hovered = null; untrace(); };
+    b.onpointerenter = () => { onRow = true; hovered = n.id; trace(n.id); };
+    b.onpointerleave = () => { onRow = false; hovered = null; untrace(); };
+    b.dataset.row = n.id;
     box.append(b);
+    if (focused === n.id) refocus = b;
   }
+  if (refocus) refocus.focus({ preventScroll: true });
+  box.scrollTop = scrolled;
 }
 
 // Pan and zoom, by moving the viewBox. Kept across redraws.
@@ -502,9 +512,15 @@ function centre(id) {
   const n = G.get(id); if (!n || !view) return;
   halt();
   const box = $("stage").getBoundingClientRect(), d = $("drawer");
-  const w = Math.min(view[2], flow.radius * 0.7), hh = w * box.height / box.width;
-  const covered = d.hidden ? 0 : (box.bottom - d.getBoundingClientRect().top) * w / box.width;
-  const from = view, to = [n.x - w / 2, n.y - (hh - covered) / 2, w, hh];
+  const hidden = d.hidden ? 0 : box.bottom - d.getBoundingClientRect().top;
+  // What the stage shows now, which is more than the viewBox when their shapes differ.
+  const wide = Math.max(view[2], view[3] * box.width / box.height), tall = box.height / box.width;
+  const from = [view[0] - (wide - view[2]) / 2, view[1] - (wide * tall - view[3]) / 2, wide, wide * tall];
+  // Never so close that the rings on either side (`layout.RING_STEP`, 52) fall outside.
+  const near = 160 * box.width / Math.min(box.width, box.height - hidden);
+  const w = Math.min(wide, Math.max(flow.radius * 0.7, near)), hh = w * tall;
+  const covered = hidden * w / box.width;
+  const to = [n.x - w / 2, n.y - (hh - covered) / 2, w, hh];
   const ms = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 450;
   const start = performance.now();
   const step = now => {

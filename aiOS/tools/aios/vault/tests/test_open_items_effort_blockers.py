@@ -199,7 +199,7 @@ class WaitsOn(unittest.TestCase):
         self.assertEqual(self.waits('[after:: 00000000]'), ['00000000 · not in the vault'])
 
     def test_a_ticket_is_named_with_the_item_that_carries_it(self):
-        self.assertEqual(self.waits('[blocked-by:: #50452]'), ['#50452 States'])
+        self.assertEqual(self.waits('[blocked-by:: #50452]'), ['#50452 conn · States'])
 
     def test_a_ticket_no_item_carries_is_named_alone(self):
         self.assertEqual(self.waits('[blocked-by:: #99999]'), ['#99999 · not in the vault'])
@@ -210,7 +210,44 @@ class WaitsOn(unittest.TestCase):
 
     def test_a_blocked_item_waits_on_a_person_as_well(self):
         self.assertEqual(self.waits('[blocked-by:: #50452]', status='blocked'),
-                         ['#50452 States', 'a person'])
+                         ['#50452 conn · States', 'a person'])
+
+    def test_an_item_on_another_effort_is_named_with_that_effort(self):
+        states = item_id('Which states? Tracked as [#50452](u)')
+        self.assertEqual(self.waits(f'[after:: {states}]'), ['conn · States'])
+
+    def test_one_blocker_named_by_id_and_by_ticket_is_listed_once(self):
+        states = item_id('Which states? Tracked as [#50452](u)')
+        self.assertEqual(self.waits(f'[after:: {states}] [blocked-by:: #50452]'), ['conn · States'])
+
+    def plan(self, *under):
+        """What a build waits on after a done plan with [under] below it, and the plan itself."""
+        items = scan_notes([('efforts/works/lang.md', note(
+            'active', f'- [x] Plan it. [title:: Plan] [needs:: plan] [status:: done]', *under,
+            f'- [ ] Build it. [title:: Build] [needs:: build] [after:: {item_id("Plan it")}] '
+            '[status:: open]'))])
+        plan, build = (next(i for i in items if i.title == t) for t in ('Plan', 'Build'))
+        return waits_on(build, items), waits_on(plan, items)
+
+    def test_a_done_plan_nobody_approved_is_still_waited_on(self):
+        self.assertEqual(self.plan(), (['Plan · not approved'], ['a person']))
+
+    def test_an_approved_plan_is_not(self):
+        self.assertEqual(self.plan('    → 2026-12-10 approved: stefan'), ([], []))
+
+    def test_a_blocker_done_only_on_its_effort_branch_says_so(self):
+        items = vault(wait_line=WAIT_LINE.replace(
+            '[blocked-by:: [[conn]]]', f'[after:: {item_id("Research it")}]'))
+        work = next(i for i in items if i.title == 'Research')
+        self.assertEqual(waits_on(waiting(items), items), [])
+        work.read_from, work.branch, work.home = 'origin/effort/conn', 'effort/conn', 'open'
+        self.assertEqual(waits_on(waiting(items), items),
+                         ['conn · Research · done on its branch'])
+
+    def test_an_effort_with_no_note_keeps_its_own_spelling_on_its_node(self):
+        flow = self.panel(WAIT_LINE.replace('[[conn]]', '[[not-yet]]'))
+        self.assertEqual(flow['outside'][0]['title'], 'not-yet · no effort note')
+        self.assertEqual(flow['nodes'][0]['waits'], ['not-yet · no effort note'])
 
     def panel(self, line=WAIT_LINE, conn='active'):
         items = vault(conn, line)

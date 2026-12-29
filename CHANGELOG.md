@@ -13,6 +13,10 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 - **The live map lists what is left to do above the tree**, one line per item with its state and everything it waits on by name, five in view and the rest a scroll away; a double-click on a row centres it on the map, and the `left` button hides the list.
 
+### Changed
+
+- **A blocked item on the live map has an amber outline**, where it was grey, or gold on a starter.
+
 ### Fixed
 
 - **The live map names an effort an item waits on**, where its node said only `active · 5 open`.

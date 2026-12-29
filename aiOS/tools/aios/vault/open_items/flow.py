@@ -142,26 +142,41 @@ def waits_on(it: Item, items) -> list[str]:
     efforts that are not done, then a person when the item is marked blocked or is a plan
     nobody approved. The names behind `blockers_done`, `tickets_done` and `efforts_done`."""
     by_id, by_ticket = {item_id(i.desc): i for i in items}, carriers(items)
-    out = []
+
+    def name(c: Item) -> str:
+        # An item on another map is named with it, and one that reads done says why it holds.
+        why = "" if c.status != "done" else (
+            " · done on its branch" if approved(c) else " · not approved")
+        return (f"{c.owner} · " if c.owner != it.owner else "") + short_title(c) + why
+
+    out, named = [], []
     for ref in it.after:
         found = by_id.get(ref)
         if found is None:
             out.append(f"{ref} · not in the vault")
         elif seen_by(it, found) != "done" or not approved(found):
-            out.append(short_title(found))
+            out.append(name(found))
+            named.append(found)
     for t in it.blocked_by:
         found = by_ticket.get(t, [])
         held = [c for c in found if seen_by(it, c) != "done"]
-        other = next((c for c in held if c is not it), None)
-        if other:
-            out.append(f"#{t} {short_title(other)}")
-        elif held or not found:
-            out.append(f"#{t} · its own ticket" if held else f"#{t} · not in the vault")
-    out += [f"{name} · {effort_state(items, name, status)}"
-            for name, status in it.efforts if status != "shipped"]
-    if it.status == "blocked" or not approved(it) and it.status == "done":
+        others = [c for c in held if c is not it]
+        if not found:
+            out.append(f"#{t} · not in the vault")
+        elif held and not others:
+            out.append(f"#{t} · its own ticket")
+        elif others and not any(c in named for c in others):  # `after::` may name it too
+            out.append(f"#{t} {name(others[0])}")
+    out += [f"{effort} · {effort_state(items, effort, status)}"
+            for effort, status in it.efforts if status != "shipped"]
+    if it.status == "blocked" or it.status == "done" and not approved(it):
         out.append("a person")
     return out
+
+
+def effort_node(name: str) -> str:
+    """An effort's node id: its name, made one mermaid can take."""
+    return re.sub(r"\W", "_", name)
 
 
 def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False,
@@ -261,7 +276,7 @@ def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False,
                 bridges[layout.centre(name), item_id(i.desc)] = (
                     status == "shipped" and kind(i) == "done")
                 continue
-            source = re.sub(r"\W", "_", name)   # a mermaid node id
+            source = effort_node(name)
             outside.setdefault(source, {"id": source, "kind": "outside", "type": "effort",
                                         "title": effort_state(items, name, status),
                                         "effort": name if name in can_open else ""})
@@ -361,6 +376,7 @@ def flow_json(effort: str, source: Path, *, self_handle: str,
 def _wheel_json(items, claims, model: dict, wheel: dict, cx: float, cy: float) -> dict:
     """One wheel of `flow_json`, moved to its centre (cx, cy)."""
     by_id = {item_id(i.desc): i for i in items if i.owner == model["map_id"]}
+    efforts = {effort_node(name): name for i in by_id.values() for name, _ in i.efforts}
 
     def moved(at: dict) -> dict:
         return {"x": round(at["x"] + cx, 1), "y": round(at["y"] + cy, 1)}
@@ -380,7 +396,7 @@ def _wheel_json(items, claims, model: dict, wheel: dict, cx: float, cy: float) -
 
     def outside(o: dict) -> dict:
         # The committed drawing prints an effort's name from its id; the panel shows titles.
-        title = f"{o['effort'] or o['id']} · {o['title']}" if o["type"] == "effort" else o["title"]
+        title = f"{efforts[o['id']]} · {o['title']}" if o["type"] == "effort" else o["title"]
         return {**o, "title": title, **moved(wheel["outside"][o["id"]])}
 
     return {
