@@ -11,7 +11,7 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 
 ### Added
 
-- **The live map lists what is left to do above the tree**, each item with its state and everything it waits on by name; a double-click on a row centres it on the map, and the `left` button hides the list.
+- **The live map lists what is left to do above the tree**, one line per item with its state and everything it waits on by name, five in view and the rest a scroll away; a double-click on a row centres it on the map, and the `left` button hides the list.
 
 ### Fixed
 

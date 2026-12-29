@@ -40,17 +40,22 @@ PAGE = r"""<!doctype html>
   #key { padding: 0 16px 6px; font-size: 11px; color: var(--muted); line-height: 1.6; }
   #key span { margin-right: 10px; white-space: nowrap; }
   #key[hidden] { display: none; }
-  #left { margin: 0 8px 6px; max-height: 34%; overflow: auto; flex: none;
-          border: 1px solid #5a4a36; border-radius: 6px; background: var(--card); }
+  #left { margin: 0 8px 6px; flex: none; border: 1px solid #5a4a36; border-radius: 6px;
+          background: var(--card); overflow: hidden; }
   #left[hidden] { display: none; }
-  #left h2 { margin: 0; padding: 8px 12px 6px; font-size: 13px; color: var(--gold);
+  #left h2 { margin: 0; padding: 7px 12px 5px; font-size: 13px; color: var(--gold);
              font-weight: 600; }
-  #left button { display: block; width: 100%; text-align: left; background: none; border: 0;
-                 border-top: 1px solid var(--edge); border-radius: 0; padding: 6px 12px;
-                 line-height: 1.4; }
-  #left button:hover, #left button:focus-visible { background: #3a3026; }
-  #left .m { color: var(--muted); font-size: 12px; }
-  #left .ready .m { color: var(--gold); }
+  /* Five rows, and half of the next so it is plain that the list goes on. */
+  #rows { --row: 28px; max-height: calc(var(--row) * 5.5); overflow-y: auto; }
+  #rows.fits { max-height: none; }
+  #rows button { display: flex; align-items: center; gap: 12px; width: 100%;
+                 height: var(--row); text-align: left; background: none; border: 0;
+                 border-top: 1px solid var(--edge); border-radius: 0; padding: 0 12px; }
+  #rows button:hover, #rows button:focus-visible { background: #3a3026; }
+  #rows button > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #rows .t { flex: 1 1 0; min-width: 50%; }
+  #rows .m { flex: 0 1 auto; color: var(--muted); font-size: 12px; }
+  #rows .ready .m { color: var(--gold); }
   #stage { flex: 1; min-height: 0; position: relative; }
   svg#map { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none;
             user-select: none; -webkit-user-select: none; }
@@ -132,7 +137,7 @@ PAGE = r"""<!doctype html>
   </span>
 </header>
 <div id="key" hidden></div>
-<section id="left" aria-label="left to do"></section>
+<section id="left" aria-label="left to do"><h2 id="count"></h2><div id="rows"></div></section>
 <div id="stage">
   <svg id="map" preserveAspectRatio="xMidYMid meet" aria-label="skill tree">
     <defs>
@@ -454,21 +459,24 @@ function key() {
 // What is left to do, in words: a finished node glows, so on the tree alone the few still
 // open are the hardest to see. What can start comes first, then by depth.
 function left() {
-  const box = $("left"), order = { frontier: 0, claimed: 1, blocked: 2 };
+  const box = $("rows"), order = { frontier: 0, claimed: 1, blocked: 2 };
   const todo = G.wheels.flatMap(w => w.nodes).filter(n => n.kind in order)
     .sort((a, b) => order[a.kind] - order[b.kind] || a.depth - b.depth);
   const total = G.wheels.reduce((s, w) => s + w.total, 0);
-  box.replaceChildren(h("h2", todo.length ? `Left to do: ${todo.length} of ${total}` : "Nothing left to do"));
+  $("count").textContent = todo.length ? `Left to do: ${todo.length} of ${total}` : "Nothing left to do";
+  box.classList.toggle("fits", todo.length <= 5);
+  box.replaceChildren();
   for (const n of todo) {
     const b = h("button", null, n.kind === "frontier" ? "ready" : "");
     const glyph = n.kind === "frontier" ? "▶" : n.kind === "claimed" ? "◐" : n.person ? "👤" : "🔒";
+    const name = n.title + (n.ticket ? ` #${n.ticket}` : "") + (G.wheels.length > 1 ? ` · ${n.wheel}` : "");
     const waits = n.waits.length ? "waits on " + n.waits.join(", ") : "";
-    const state = n.kind === "frontier" ? "ready to start · " + (n.assignee || "unassigned")
+    const state = n.kind === "frontier" ? "ready · " + (n.assignee || "unassigned")
                 : n.kind === "claimed" ? ["claimed by " + n.claimed_by, waits].filter(Boolean).join(" · ")
                 : waits;
-    b.append(h("div", `${glyph} ${n.title}` + (n.ticket ? ` #${n.ticket}` : "") +
-                      (G.wheels.length > 1 ? ` · ${n.wheel}` : "")), h("div", state, "m"));
-    b.title = "Double-click to centre it on the map";
+    b.append(h("span", `${glyph} ${name}`, "t"), h("span", state, "m"));
+    // A narrow panel cuts either half short, so the tooltip carries both whole.
+    b.title = `${name}\n${state}\nDouble-click to centre it on the map`;
     b.onclick = () => pin(n.id);
     b.ondblclick = () => centre(n.id);
     b.onpointerenter = () => { hovered = n.id; trace(n.id); };

@@ -100,7 +100,7 @@ const spots = () => Object.fromEntries([...G.els, ...G.origins].map(([k, g]) => 
 const ends = l => ["x1", "y1", "x2", "y2"].map(k => Number(l.el.attrs[k]));
 const spot = g => g.attrs.transform.slice(10, -1).split(",").map(Number);
 const place = id => spot(node(id) || G.origins.get(G.get(id).effort));
-const row = title => all($("left"), "button").find(b => b.textContent.includes(title));
+const row = title => all($("rows"), "button").find(b => b.textContent.includes(title));
 const pressTwice = b => { b.onclick(); b.onclick(); b.ondblclick(); };
 const box = () => svg.attrs.viewBox.split(" ").map(Number);
 // Where [id] is on the stage, in px from its top left.
@@ -270,9 +270,21 @@ class LeftToDo(Page):
     """The list above the tree: every item still to do, and a way to each."""
 
     def test_it_lists_each_open_item_with_its_state_and_its_waits(self):
-        got = self.run_page('return all($("left"), "button").map(b => b.textContent);')
-        self.assertEqual(got, ['▶ A one|ready to start · unassigned', '🔒 A two|waits on #50700 B two',
+        got = self.run_page('return all($("rows"), "button").map(b => b.textContent);')
+        self.assertEqual(got, ['▶ A one|ready · unassigned', '🔒 A two|waits on #50700 B two',
                                '🔒 A three|waits on #50999 · not in the vault'])
+
+    def test_a_rows_tooltip_carries_what_a_narrow_panel_cuts(self):
+        got = self.run_page('return row("A two").title;')
+        self.assertEqual(got.split('\n')[:2], ['A two', 'waits on #50700 B two'])
+
+    def test_only_a_list_past_five_rows_is_cut_and_scrolls(self):
+        for n, fits in ((5, True), (6, False)):
+            with self.subTest(n):
+                items = scan_notes([('efforts/works/trips.md', note(*(line(f'Item {i}') for i in range(n))))])
+                got = self.run_page('return [$("rows").classList.contains("fits"), $("count").textContent];',
+                                    items=items)
+                self.assertEqual(got, [fits, f'Left to do: {n} of {n}'])
 
     def test_a_row_opens_its_drawer_and_lights_its_path(self):
         got = self.run_page('''
