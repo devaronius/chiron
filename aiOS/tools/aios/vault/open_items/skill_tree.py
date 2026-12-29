@@ -40,6 +40,17 @@ PAGE = r"""<!doctype html>
   #key { padding: 0 16px 6px; font-size: 11px; color: var(--muted); line-height: 1.6; }
   #key span { margin-right: 10px; white-space: nowrap; }
   #key[hidden] { display: none; }
+  #left { margin: 0 8px 6px; max-height: 34%; overflow: auto; flex: none;
+          border: 1px solid #5a4a36; border-radius: 6px; background: var(--card); }
+  #left[hidden] { display: none; }
+  #left h2 { margin: 0; padding: 8px 12px 6px; font-size: 13px; color: var(--gold);
+             font-weight: 600; }
+  #left button { display: block; width: 100%; text-align: left; background: none; border: 0;
+                 border-top: 1px solid var(--edge); border-radius: 0; padding: 6px 12px;
+                 line-height: 1.4; }
+  #left button:hover, #left button:focus-visible { background: #3a3026; }
+  #left .m { color: var(--muted); font-size: 12px; }
+  #left .ready .m { color: var(--gold); }
   #stage { flex: 1; min-height: 0; position: relative; }
   svg#map { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none;
             user-select: none; -webkit-user-select: none; }
@@ -116,10 +127,12 @@ PAGE = r"""<!doctype html>
   <span id="tools">
     <button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button>
     <button id="fit" title="Fit every open wheel">fit</button>
+    <button id="leftb" title="Show or hide what is left to do">left</button>
     <button id="keyb" title="Show or hide the key">key</button>
   </span>
 </header>
 <div id="key" hidden></div>
+<section id="left" aria-label="left to do"></section>
 <div id="stage">
   <svg id="map" preserveAspectRatio="xMidYMid meet" aria-label="skill tree">
     <defs>
@@ -194,7 +207,7 @@ function draw(f) {
     G.lines.push({ a: l.a, b: l.b,
       el: el("line", { x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, class: `e bridge ${l.state}` }, edges) });
   for (const w of G.wheels) wheel(w, w !== f, rings, edges, nodes);
-  key();
+  key(); left();
   if (pinned && !G.get(pinned)) pinned = null;
   if (!pinned) $("drawer").hidden = true;
   else if (pinSig(pinned) === pinnedSig) mark(pinned);
@@ -276,8 +289,8 @@ function item(n, parent) {
   const live = n.kind === "done" || n.kind === "frontier" || n.kind === "claimed";
   const fill = live ? s.live : s.dim;
   const stroke = { done: s.stroke, frontier: "#fff", claimed: "#ffd166",
-                   blocked: "#5a5248", removed: "var(--rust)" }[n.kind] || s.stroke;
-  const attrs = { fill, stroke, "stroke-width": n.kind === "frontier" ? 2 : 1.4,
+                   blocked: "#d08a4a", removed: "var(--rust)" }[n.kind] || s.stroke;
+  const attrs = { fill, stroke, "stroke-width": n.kind === "frontier" || n.kind === "blocked" ? 2 : 1.4,
                   class: "body" };
   if (n.kind === "done") attrs.filter = "url(#glow)";
   if (n.kind === "removed") attrs["stroke-dasharray"] = "3 2";
@@ -438,6 +451,30 @@ function key() {
            h("span", "double-click a dashed ring = open its effort · double-click an opened centre = close it"));
 }
 
+// What is left to do, in words: a finished node glows, so on the tree alone the few still
+// open are the hardest to see. What can start comes first, then by depth.
+function left() {
+  const box = $("left"), order = { frontier: 0, claimed: 1, blocked: 2 };
+  const todo = G.wheels.flatMap(w => w.nodes).filter(n => n.kind in order)
+    .sort((a, b) => order[a.kind] - order[b.kind] || a.depth - b.depth);
+  const total = G.wheels.reduce((s, w) => s + w.total, 0);
+  box.replaceChildren(h("h2", todo.length ? `Left to do: ${todo.length} of ${total}` : "Nothing left to do"));
+  for (const n of todo) {
+    const b = h("button", null, n.kind === "frontier" ? "ready" : "");
+    const glyph = n.kind === "frontier" ? "▶" : n.kind === "claimed" ? "◐" : n.person ? "👤" : "🔒";
+    const waits = n.waits.length ? "waits on " + n.waits.join(", ") : "";
+    const state = n.kind === "frontier" ? "ready to start · " + (n.assignee || "unassigned")
+                : n.kind === "claimed" ? ["claimed by " + n.claimed_by, waits].filter(Boolean).join(" · ")
+                : waits;
+    b.append(h("div", `${glyph} ${n.title}` + (n.ticket ? ` #${n.ticket}` : "") +
+                      (G.wheels.length > 1 ? ` · ${n.wheel}` : "")), h("div", state, "m"));
+    b.onclick = () => pin(n.id);
+    b.onpointerenter = () => { hovered = n.id; trace(n.id); };
+    b.onpointerleave = () => { hovered = null; untrace(); };
+    box.append(b);
+  }
+}
+
 // Pan and zoom, by moving the viewBox. Kept across redraws.
 function setView() { svg.setAttribute("viewBox", view.join(" ")); }
 // The box around every open wheel.
@@ -482,6 +519,7 @@ addEventListener("keydown", ev => { if (ev.key === "Escape") unpin(); });
 $("zin").onclick = () => view && zoom(1 / 1.25);
 $("zout").onclick = () => view && zoom(1.25);
 $("fit").onclick = fit;
+$("leftb").onclick = () => { $("left").hidden = !$("left").hidden; };
 $("keyb").onclick = () => { $("key").hidden = !$("key").hidden; };
 
 function query() { return opened.length ? "?open=" + encodeURIComponent(JSON.stringify(opened)) : ""; }

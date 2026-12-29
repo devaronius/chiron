@@ -402,6 +402,12 @@ class Page(unittest.TestCase):
     def test_the_drawer_copies_the_claim_command(self):
         self.assertIn('python3 aiOS/tools/vault/open-items.py --claim ', skill_tree.PAGE)
 
+    def test_what_is_left_is_listed_before_the_tree(self):
+        # The list shows the names and waits the server resolved, not ones it works out.
+        page = skill_tree.PAGE
+        self.assertLess(page.index('id="left"'), page.index('id="stage"'))
+        self.assertIn('n.waits.join', page)
+
     def test_the_effort_name_is_its_one_placeholder(self):
         self.assertEqual(set(re.findall(r'\{\{(\w+)\}\}', skill_tree.PAGE)), {'effort'})
 

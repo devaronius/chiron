@@ -24,7 +24,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))   # aiOS/to
 from aios.vault import wiki_sync  # noqa: E402
 from aios.vault.open_items import cli  # noqa: E402
 from aios.vault.open_items import graph  # noqa: E402
-from aios.vault.open_items.flow import flow_model, frontier, redraw_graphs  # noqa: E402
+from aios.vault.open_items.flow import (  # noqa: E402
+    flow_json, flow_model, frontier, redraw_graphs, waits_on)
 from aios.vault.open_items.items import (  # noqa: E402
     efforts_done, is_ready, item_id, scan_notes, unknown_efforts)
 from aios.vault.vault_lib import DEFAULT_CONFIG, Vault  # noqa: E402
@@ -158,6 +159,73 @@ class Drawn(unittest.TestCase):
         self.assertIn(f'    MAP {graph.ARROWS["holds"]} N{wid}', text)
         # It names no node inside the box, so the map's roots are unchanged.
         self.assertNotIn(f'ORIGIN -.-> N{wid}', text)
+
+
+class WaitsOn(unittest.TestCase):
+    """What the live panel lists under each item still to do: every wait, by name."""
+
+    LINE = ('- [ ] Ship it. [title:: Ship] [needs:: task] [assignee:: agent] {} '
+            '[status:: {}] [raised:: 2026-12-04]')
+
+    def waits(self, fields='', status='open', conn='active'):
+        items = scan_notes([
+            ('efforts/works/lang.md', note(
+                'active', self.LINE.format(fields, status),
+                '- [ ] Pick a word. [title:: Word] [needs:: grill] [status:: open]',
+                '- [x] Pick a font. [title:: Font] [needs:: grill] [status:: done]')),
+            ('efforts/works/conn.md', note(
+                conn, '- [ ] Which states? [title:: States] Tracked as [#50452](u). '
+                      '[needs:: grill] [status:: open]')),
+        ])
+        return waits_on(next(i for i in items if i.desc.startswith('Ship it')), items)
+
+    def test_an_item_that_waits_on_nothing_lists_nothing(self):
+        self.assertEqual(self.waits(), [])
+
+    def test_an_effort_is_named_with_its_state(self):
+        self.assertEqual(self.waits('[blocked-by:: [[conn]]]'), ['conn · active · 1 open'])
+
+    def test_a_shipped_effort_is_no_longer_waited_on(self):
+        self.assertEqual(self.waits('[blocked-by:: [[conn]]]', conn='shipped'), [])
+
+    def test_an_effort_with_no_note_is_named(self):
+        self.assertEqual(self.waits('[blocked-by:: [[gone]]]'), ['gone · no effort note'])
+
+    def test_an_open_item_is_named_and_a_done_one_is_not(self):
+        word, font = item_id('Pick a word'), item_id('Pick a font')
+        self.assertEqual(self.waits(f'[after:: {word}] [after:: {font}]'), ['Word'])
+
+    def test_an_item_no_note_holds_is_named_by_its_id(self):
+        self.assertEqual(self.waits('[after:: 00000000]'), ['00000000 · not in the vault'])
+
+    def test_a_ticket_is_named_with_the_item_that_carries_it(self):
+        self.assertEqual(self.waits('[blocked-by:: #50452]'), ['#50452 States'])
+
+    def test_a_ticket_no_item_carries_is_named_alone(self):
+        self.assertEqual(self.waits('[blocked-by:: #99999]'), ['#99999 · not in the vault'])
+
+    def test_an_item_waiting_on_the_ticket_it_tracks_does_not_name_itself(self):
+        self.assertEqual(self.waits('Tracked as [#50100](u). [blocked-by:: #50100]'),
+                         ['#50100 · its own ticket'])
+
+    def test_a_blocked_item_waits_on_a_person_as_well(self):
+        self.assertEqual(self.waits('[blocked-by:: #50452]', status='blocked'),
+                         ['#50452 States', 'a person'])
+
+    def panel(self, line=WAIT_LINE, conn='active'):
+        items = vault(conn, line)
+        with mock.patch('aios.vault.open_items.flow.scan', return_value=items), \
+                mock.patch('aios.vault.open_items.flow.read_claims', return_value={}):
+            return flow_json('lang', pathlib.Path('/nowhere'), self_handle='stefan')
+
+    def test_the_panel_names_the_effort_on_its_node_and_under_the_item(self):
+        flow = self.panel()
+        self.assertEqual([o['title'] for o in flow['outside']], ['conn · active · 2 open'])
+        self.assertEqual(flow['nodes'][0]['waits'], ['conn · active · 2 open'])
+
+    def test_a_done_item_waits_on_nothing(self):
+        line = WAIT_LINE.replace('- [ ]', '- [x]').replace('[status:: open]', '[status:: done]')
+        self.assertEqual(self.panel(line)['nodes'][0]['waits'], [])
 
 
 class Redraw(unittest.TestCase):

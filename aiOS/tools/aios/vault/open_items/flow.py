@@ -127,6 +127,43 @@ def openable(items) -> set[str]:
             | {name for i in items for name, status in i.efforts if status is not None})
 
 
+def effort_state(items, name: str, status: str | None) -> str:
+    """Where a waited-on effort stands, by its note's [status] and its open items."""
+    if status == "shipped":
+        return "✓ shipped"
+    if status is None:
+        return "no effort note"
+    n_open = sum(1 for c in items if c.owner == name and c.status in ("open", "blocked"))
+    return f"{status or 'no status'} · {n_open} open"
+
+
+def waits_on(it: Item, items) -> list[str]:
+    """What still holds [it], each by name: the `after::` items, `blocked-by::` tickets and
+    efforts that are not done, then a person when the item is marked blocked or is a plan
+    nobody approved. The names behind `blockers_done`, `tickets_done` and `efforts_done`."""
+    by_id, by_ticket = {item_id(i.desc): i for i in items}, carriers(items)
+    out = []
+    for ref in it.after:
+        found = by_id.get(ref)
+        if found is None:
+            out.append(f"{ref} · not in the vault")
+        elif seen_by(it, found) != "done" or not approved(found):
+            out.append(short_title(found))
+    for t in it.blocked_by:
+        found = by_ticket.get(t, [])
+        held = [c for c in found if seen_by(it, c) != "done"]
+        other = next((c for c in held if c is not it), None)
+        if other:
+            out.append(f"#{t} {short_title(other)}")
+        elif held or not found:
+            out.append(f"#{t} · its own ticket" if held else f"#{t} · not in the vault")
+    out += [f"{name} · {effort_state(items, name, status)}"
+            for name, status in it.efforts if status != "shipped"]
+    if it.status == "blocked" or not approved(it) and it.status == "done":
+        out.append("a person")
+    return out
+
+
 def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False,
                shown=()) -> dict:
     """One effort's fog questions as the task-flow model `graph.render` draws.
@@ -225,16 +262,8 @@ def flow_model(items, effort: str, claims: dict[str, str], *, cut: bool = False,
                     status == "shipped" and kind(i) == "done")
                 continue
             source = re.sub(r"\W", "_", name)   # a mermaid node id
-            if status == "shipped":
-                label = "✓ shipped"
-            elif status is None:
-                label = "no effort note"
-            else:
-                n_open = sum(1 for c in items
-                             if c.owner == name and c.status in ("open", "blocked"))
-                label = f"{status or 'no status'} · {n_open} open"
             outside.setdefault(source, {"id": source, "kind": "outside", "type": "effort",
-                                        "title": label,
+                                        "title": effort_state(items, name, status),
                                         "effort": name if name in can_open else ""})
             edges.append((source, item_id(i.desc), "blocks"))
 
@@ -343,10 +372,16 @@ def _wheel_json(items, claims, model: dict, wheel: dict, cx: float, cy: float) -
         person = n["kind"] == "blocked" and (i.status == "blocked" or i.status == "done")
         return {"id": n["id"], "title": n["title"], "desc": i.desc, "kind": n["kind"],
                 "type": n["type"], "assignee": i.assignee, "claimed_by": claims.get(n["id"], ""),
+                "waits": waits_on(i, items) if n["kind"] in ("blocked", "claimed") else [],
                 "person": person, "src": i.src, "trail": i.trail,
                 "ticket": ticket_of(i.desc), "ticket_url": link.group(2) if link else "",
                 **moved(at), "depth": at["depth"], "chain": at["chain"],
                 "starter": at["starter"], "label": at["label"]}
+
+    def outside(o: dict) -> dict:
+        # The committed drawing prints an effort's name from its id; the panel shows titles.
+        title = f"{o['effort'] or o['id']} · {o['title']}" if o["type"] == "effort" else o["title"]
+        return {**o, "title": title, **moved(wheel["outside"][o["id"]])}
 
     return {
         "effort": model["map_id"], "centre": layout.centre(model["map_id"]),
@@ -356,7 +391,7 @@ def _wheel_json(items, claims, model: dict, wheel: dict, cx: float, cy: float) -
         "total": sum(1 for n in model["nodes"] if n["kind"] != "removed"),
         "inner": wheel["inner"], "outer": wheel["outer"], "radius": wheel["radius"],
         "nodes": [node(n) for n in model["nodes"]],
-        "outside": [{**o, **moved(wheel["outside"][o["id"]])} for o in model["outside"]],
+        "outside": [outside(o) for o in model["outside"]],
         "edges": [list(e) for e in model["edges"]],
     }
 

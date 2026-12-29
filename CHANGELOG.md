@@ -7,6 +7,16 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **The live map lists what is left to do above the tree**, each item with its state and everything it waits on by name; the `left` button hides it.
+
+### Fixed
+
+- **The live map names an effort an item waits on**, where its node said only `active · 5 open`.
+
 ## [4.18.2] — 2026-12-28
 
 ### Fixed
