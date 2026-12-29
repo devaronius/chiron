@@ -40,6 +40,22 @@ PAGE = r"""<!doctype html>
   #key { padding: 0 16px 6px; font-size: 11px; color: var(--muted); line-height: 1.6; }
   #key span { margin-right: 10px; white-space: nowrap; }
   #key[hidden] { display: none; }
+  #left { margin: 0 8px 6px; flex: none; border: 1px solid #5a4a36; border-radius: 6px;
+          background: var(--card); overflow: hidden; }
+  #left[hidden] { display: none; }
+  #left h2 { margin: 0; padding: 7px 12px 5px; font-size: 13px; color: var(--gold);
+             font-weight: 600; }
+  /* Five rows, and half of the next so it is plain that the list goes on. */
+  #rows { --row: 28px; max-height: calc(var(--row) * 5.5); overflow-y: auto; }
+  #rows.fits { max-height: none; }
+  #rows button { display: flex; align-items: center; gap: 12px; width: 100%;
+                 height: var(--row); text-align: left; background: none; border: 0;
+                 border-top: 1px solid var(--edge); border-radius: 0; padding: 0 12px; }
+  #rows button:hover, #rows button:focus-visible { background: #3a3026; }
+  #rows button > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #rows .t { flex: 1 1 0; min-width: 50%; }
+  #rows .m { flex: 0 1 auto; color: var(--muted); font-size: 12px; }
+  #rows .ready .m { color: var(--gold); }
   #stage { flex: 1; min-height: 0; position: relative; }
   svg#map { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none;
             user-select: none; -webkit-user-select: none; }
@@ -116,10 +132,12 @@ PAGE = r"""<!doctype html>
   <span id="tools">
     <button id="zin" title="Zoom in">+</button><button id="zout" title="Zoom out">−</button>
     <button id="fit" title="Fit every open wheel">fit</button>
+    <button id="leftb" title="Show or hide what is left to do">left</button>
     <button id="keyb" title="Show or hide the key">key</button>
   </span>
 </header>
 <div id="key" hidden></div>
+<section id="left" aria-label="left to do"><h2 id="count"></h2><div id="rows"></div></section>
 <div id="stage">
   <svg id="map" preserveAspectRatio="xMidYMid meet" aria-label="skill tree">
     <defs>
@@ -194,7 +212,7 @@ function draw(f) {
     G.lines.push({ a: l.a, b: l.b,
       el: el("line", { x1: l.x1, y1: l.y1, x2: l.x2, y2: l.y2, class: `e bridge ${l.state}` }, edges) });
   for (const w of G.wheels) wheel(w, w !== f, rings, edges, nodes);
-  key();
+  key(); left();
   if (pinned && !G.get(pinned)) pinned = null;
   if (!pinned) $("drawer").hidden = true;
   else if (pinSig(pinned) === pinnedSig) mark(pinned);
@@ -276,8 +294,8 @@ function item(n, parent) {
   const live = n.kind === "done" || n.kind === "frontier" || n.kind === "claimed";
   const fill = live ? s.live : s.dim;
   const stroke = { done: s.stroke, frontier: "#fff", claimed: "#ffd166",
-                   blocked: "#5a5248", removed: "var(--rust)" }[n.kind] || s.stroke;
-  const attrs = { fill, stroke, "stroke-width": n.kind === "frontier" ? 2 : 1.4,
+                   blocked: "#d08a4a", removed: "var(--rust)" }[n.kind] || s.stroke;
+  const attrs = { fill, stroke, "stroke-width": n.kind === "frontier" || n.kind === "blocked" ? 2 : 1.4,
                   class: "body" };
   if (n.kind === "done") attrs.filter = "url(#glow)";
   if (n.kind === "removed") attrs["stroke-dasharray"] = "3 2";
@@ -285,7 +303,7 @@ function item(n, parent) {
   const big = !!n.label, r = big ? 12 : 9;
   if (n.kind === "frontier") el("circle", { r: r + 2, class: "pulse" }, g);
   if (big) el("rect", { ...attrs, x: -10, y: -10, width: 20, height: 20, transform: "rotate(45)",
-                        stroke: n.kind === "frontier" ? "#fff" : "var(--gold)",
+                        stroke: n.kind === "frontier" || n.kind === "blocked" ? stroke : "var(--gold)",
                         "stroke-width": 2 }, g);
   else el("circle", { ...attrs, r }, g);
   if (n.kind === "claimed")    // half-lit: a half ring marks the session holding it
@@ -435,7 +453,46 @@ function key() {
   }
   k.append(h("span", "◆ named diamond = starter · gold = done path · rust dashes = cut (scoped out)"),
            h("span", "pulsing ring = frontier · half ring = claimed · 🔒 blocked · 👤 waits on a person · ✗ scoped out · dashed ring = outside"),
-           h("span", "double-click a dashed ring = open its effort · double-click an opened centre = close it"));
+           h("span", "double-click a dashed ring = open its effort · double-click an opened centre = close it · double-click a row of the list = centre it"));
+}
+
+// What is left to do, in words: a finished node glows, so on the tree alone the few still
+// open are the hardest to see. What can start comes first, then by depth.
+let onRow = false;       // the hover came from the list, not from the tree
+function left() {
+  const box = $("rows"), order = { frontier: 0, claimed: 1, blocked: 2 };
+  const todo = G.wheels.flatMap(w => w.nodes).filter(n => n.kind in order)
+    .sort((a, b) => order[a.kind] - order[b.kind] || a.depth - b.depth);
+  const total = G.wheels.reduce((s, w) => s + w.total, 0);
+  $("count").textContent = todo.length ? `Left to do: ${todo.length} of ${total}` : "Nothing left to do";
+  box.classList.toggle("fits", todo.length <= 5);
+  const focused = (document.activeElement && document.activeElement.dataset || {}).row;
+  const scrolled = box.scrollTop;
+  let refocus = null;
+  // The row under the pointer is about to go, and a node that goes never sees it leave.
+  if (onRow) { onRow = false; hovered = null; }
+  box.replaceChildren();
+  for (const n of todo) {
+    const b = h("button", null, n.kind === "frontier" ? "ready" : "");
+    const glyph = n.kind === "frontier" ? "▶" : n.kind === "claimed" ? "◐" : n.person ? "👤" : "🔒";
+    const name = n.title + (n.ticket ? ` #${n.ticket}` : "") + (G.wheels.length > 1 ? ` · ${n.wheel}` : "");
+    const waits = n.waits.length ? "waits on " + n.waits.join(", ") : "";
+    const state = n.kind === "frontier" ? "ready · " + (n.assignee || "unassigned")
+                : n.kind === "claimed" ? ["claimed by " + n.claimed_by, waits].filter(Boolean).join(" · ")
+                : waits;
+    b.append(h("span", `${glyph} ${name}`, "t"), h("span", state, "m"));
+    // A narrow panel cuts either half short, so the tooltip carries both whole.
+    b.title = `${name}\n${state}\nDouble-click to centre it on the map`;
+    b.onclick = () => pin(n.id);
+    b.ondblclick = () => centre(n.id);
+    b.onpointerenter = () => { onRow = true; hovered = n.id; trace(n.id); };
+    b.onpointerleave = () => { onRow = false; hovered = null; untrace(); };
+    b.dataset.row = n.id;
+    box.append(b);
+    if (focused === n.id) refocus = b;
+  }
+  if (refocus) refocus.focus({ preventScroll: true });
+  box.scrollTop = scrolled;
 }
 
 // Pan and zoom, by moving the viewBox. Kept across redraws.
@@ -446,8 +503,36 @@ function extent() {
   const x = Math.min(...ws.map(w => w.cx - w.radius)), y = Math.min(...ws.map(w => w.cy - w.radius));
   return [x, y, Math.max(...ws.map(w => w.cx + w.radius)) - x, Math.max(...ws.map(w => w.cy + w.radius)) - y];
 }
-function fit() { view = extent(); setView(); }
+function fit() { halt(); view = extent(); setView(); }
+// Glide to a node, close enough to read its neighbours, in the middle of what the drawer
+// leaves uncovered. Any pan or zoom of the reader's own stops it.
+let gliding = 0;
+function halt() { cancelAnimationFrame(gliding); }
+function centre(id) {
+  const n = G.get(id); if (!n || !view) return;
+  halt();
+  const box = $("stage").getBoundingClientRect(), d = $("drawer");
+  const hidden = d.hidden ? 0 : box.bottom - d.getBoundingClientRect().top;
+  if (box.height <= hidden) return;      // too low a panel to show it anywhere
+  // What the stage shows now, which is more than the viewBox when their shapes differ.
+  const wide = Math.max(view[2], view[3] * box.width / box.height), tall = box.height / box.width;
+  const from = [view[0] - (wide - view[2]) / 2, view[1] - (wide * tall - view[3]) / 2, wide, wide * tall];
+  // Never so close that the rings on either side (`layout.RING_STEP`, 52) fall outside.
+  const near = 160 * box.width / Math.min(box.width, box.height - hidden);
+  const w = Math.min(wide, Math.max(flow.radius * 0.7, near)), hh = w * tall;
+  const covered = hidden * w / box.width;
+  const to = [n.x - w / 2, n.y - (hh - covered) / 2, w, hh];
+  const ms = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 450;
+  const start = performance.now();
+  const step = now => {
+    const t = ms ? Math.min(Math.max((now - start) / ms, 0), 1) : 1, e = t * t * (3 - 2 * t);
+    view = from.map((v, i) => v + (to[i] - v) * e); setView();
+    if (t < 1) gliding = requestAnimationFrame(step);
+  };
+  gliding = requestAnimationFrame(step);
+}
 function zoom(k, cx, cy) {
+  halt();
   const [, , w, hh] = extent(), R = flow ? flow.radius : 200;
   k = Math.min(Math.max(view[2] * k, R * 0.15), Math.max(w, hh) * 3) / view[2];
   if (cx == null) { cx = view[0] + view[2] / 2; cy = view[1] + view[3] / 2; }
@@ -466,6 +551,7 @@ svg.addEventListener("wheel", ev => {
 let drag = null, moved = false;
 svg.addEventListener("pointerdown", ev => {
   if (!view) return;
+  halt();
   drag = { x: ev.clientX, y: ev.clientY, v: view.slice(), m: svg.getScreenCTM() }; moved = false;
 });
 addEventListener("pointermove", ev => {
@@ -482,6 +568,7 @@ addEventListener("keydown", ev => { if (ev.key === "Escape") unpin(); });
 $("zin").onclick = () => view && zoom(1 / 1.25);
 $("zout").onclick = () => view && zoom(1.25);
 $("fit").onclick = fit;
+$("leftb").onclick = () => { $("left").hidden = !$("left").hidden; };
 $("keyb").onclick = () => { $("key").hidden = !$("key").hidden; };
 
 function query() { return opened.length ? "?open=" + encodeURIComponent(JSON.stringify(opened)) : ""; }

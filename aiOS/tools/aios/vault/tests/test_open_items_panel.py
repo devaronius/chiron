@@ -22,9 +22,9 @@ from unittest import mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3]))   # aiOS/tools
 
-from aios.vault.open_items import flow, skill_tree  # noqa: E402
+from aios.vault.open_items import flow, layout, skill_tree  # noqa: E402
 from aios.vault.open_items.items import scan_notes  # noqa: E402
-from test_open_items_connected import A1, A2, A3, A4, B1, C1, line, note, vault  # noqa: E402
+from test_open_items_connected import A1, A2, A3, A4, B1, C1, ident, line, note, vault  # noqa: E402
 
 SCRIPT = skill_tree.PAGE.split('<script>', 1)[1].split('</script>', 1)[0]
 
@@ -32,7 +32,7 @@ SCRIPT = skill_tree.PAGE.split('<script>', 1)[1].split('</script>', 1)[0]
 DOM = r'''
 class El {
   constructor(tag) { this.tag = tag; this.attrs = {}; this.kids = []; this.on = {};
-    this.style = {}; this.parent = null; this.own = ""; this.names = new Set();
+    this.dataset = {}; this.style = {}; this.parent = null; this.own = ""; this.names = new Set();
     this.offsetWidth = this.offsetHeight = 10;
     const names = this.names;
     this.classList = { add: (...c) => c.forEach(x => names.add(x)),
@@ -42,11 +42,17 @@ class El {
   setAttribute(k, v) { if (k === "class") this.className = v; else this.attrs[k] = String(v); }
   append(...xs) { for (const x of xs) { if (x instanceof El) x.parent = this; this.kids.push(x); } }
   appendChild(x) { this.append(x); return x; }
-  replaceChildren(...xs) { this.kids = []; this.own = ""; this.append(...xs); }
+  replaceChildren(...xs) { this.scrollTop = 0; this.kids = []; this.own = ""; this.append(...xs); }
   set textContent(v) { this.kids = []; this.own = String(v); }
   get textContent() { return this.own + this.kids.map(k => k instanceof El ? k.textContent : k).join("|"); }
   addEventListener(type, f) { (this.on[type] = this.on[type] || []).push(f); }
   getScreenCTM() { return null; }
+  focus() { document.activeElement = this; }
+  // The one bit of layout: the tree's stage, and the drawer over its lower 200 px.
+  getBoundingClientRect() {
+    const top = this === byId.drawer ? 600 : 200;
+    return { top, bottom: 800, width: stageWidth, height: flat ? 0 : 800 - top };
+  }
 }
 const byId = {}, windowOn = new El("window");
 const document = { createElement: t => new El(t), createElementNS: (_, t) => new El(t),
@@ -55,6 +61,10 @@ const document = { createElement: t => new El(t), createElementNS: (_, t) => new
 document.getElementById("drawer").hidden = true;
 const addEventListener = (type, f) => windowOn.addEventListener(type, f);
 const innerWidth = 1000, innerHeight = 800, polls = [], setInterval = f => polls.push(f);
+// A frame every 5 ms, and a reader who asked for less motion when a test says so.
+let calm = false, frames = 0, stageWidth = 600, flat = false;
+const requestAnimationFrame = f => setTimeout(() => { frames++; f(performance.now()); }, 5);
+const cancelAnimationFrame = clearTimeout, matchMedia = () => ({ matches: calm });
 const realFetch = globalThis.fetch, asked = [], copied = [];
 const navigator = { clipboard: { writeText: async t => { copied.push(t); } } };
 let answered = Promise.resolve();
@@ -91,6 +101,12 @@ const spots = () => Object.fromEntries([...G.els, ...G.origins].map(([k, g]) => 
 const ends = l => ["x1", "y1", "x2", "y2"].map(k => Number(l.el.attrs[k]));
 const spot = g => g.attrs.transform.slice(10, -1).split(",").map(Number);
 const place = id => spot(node(id) || G.origins.get(G.get(id).effort));
+const row = title => all($("rows"), "button").find(b => b.textContent.includes(title));
+const pressTwice = b => { b.onclick(); b.onclick(); b.ondblclick(); };
+const box = () => svg.attrs.viewBox.split(" ").map(Number);
+// Where [id] is on the stage, in px from its top left.
+const seen = id => { const [x, y, w] = box(), n = G.get(id), px = stageWidth / w;
+  return [(n.x - x) * px, (n.y - y) * px].map(Math.round); };
 const twice = target => { fire(target, "click"); fire(target, "click"); fire(target, "dblclick"); };
 (async () => {
   await until("the first draw", () => G);
@@ -108,13 +124,13 @@ def modern_node():
 
 
 class Page(unittest.TestCase):
-    def run_page(self, steps, items=None, later=None):
+    def run_page(self, steps, items=None, later=None, claims=None):
         """What [steps], the body of an async function, returns on the panel of `trips`.
         With [later], every answer after the second is drawn from those items."""
         first, scans = items or vault(), itertools.count(1)
         for name, value in (
                 ('scan', lambda *a, **k: first if later is None or next(scans) < 3 else later),
-                ('read_claims', lambda d: {})):
+                ('read_claims', lambda d: claims or {})):
             patcher = mock.patch.object(flow, name, side_effect=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -248,6 +264,151 @@ class Gestures(Page):
                                        items=chain))
         self.assertEqual(looks, [[[False, 'e'], [True, 'e lit trunk']],
                                  [[False, 'cut e'], [True, 'cut e']]])
+
+
+@unittest.skipUnless(modern_node(), 'node 18 or newer is not installed')
+class LeftToDo(Page):
+    """The list above the tree: every item still to do, and a way to each."""
+
+    def test_it_lists_each_open_item_with_its_state_and_its_waits(self):
+        got = self.run_page('return all($("rows"), "button").map(b => b.textContent);')
+        self.assertEqual(got, ['▶ A one|ready · unassigned', '🔒 A two|waits on #50700 agents · B two',
+                               '🔒 A three|waits on #50999 · not in the vault'])
+
+    def test_what_can_start_comes_first_then_what_is_nearest_the_start(self):
+        done, ready = ident('Zero'), ident('Ready', '50703')
+        items = scan_notes([('efforts/works/trips.md', note(
+            line('Late', f'[after:: {ready}]'), line('Early', '[status:: blocked]').replace(' [status:: open]', ''),
+            line('Zero', done=True), line('Ready', f'[after:: {done}]', ticket='50703')))])
+        got = self.run_page('return all($("rows"), "button").map(b => b.kids[0].textContent);', items=items)
+        self.assertEqual(got, ['▶ Ready #50703', '👤 Early', '🔒 Late'])
+
+    def test_a_row_is_one_line_and_five_and_a_half_show(self):
+        # The stand-in has no layout, so this reads the rules that carry it.
+        self.assertIn('--row: 28px; max-height: calc(var(--row) * 5.5); overflow-y: auto;', skill_tree.PAGE)
+        self.assertRegex(skill_tree.PAGE, r'#rows button \{[^}]*height: var\(--row\)')
+        self.assertRegex(skill_tree.PAGE, r'#rows button > \* \{[^}]*text-overflow: ellipsis; white-space: nowrap')
+
+    def test_a_claimed_item_names_who_holds_it_and_what_it_still_waits_on(self):
+        got = self.run_page('return row("A three").textContent;', claims={A3: 't3/other'})
+        self.assertEqual(got, '◐ A three|claimed by t3/other · waits on #50999 · not in the vault')
+
+    def test_with_more_wheels_open_each_row_names_its_effort(self):
+        got = self.run_page('''
+          twice(node(OUT)); await until("the second wheel", () => G.wheels.length === 2);
+          return all($("rows"), "button").map(b => b.kids[0].textContent);''')
+        self.assertIn('▶ A one · trips', got)
+        self.assertTrue(any(r.endswith(' · agents') for r in got), got)
+
+    def test_its_button_hides_it_and_brings_it_back(self):
+        got = self.run_page('''
+          const out = []; for (let i = 0; i < 2; i++) { $("leftb").onclick(); out.push($("left").hidden); }
+          return out;''')
+        self.assertEqual(got, [True, False])
+
+    def test_every_blocked_item_says_what_it_waits_on(self):
+        got = self.run_page('''
+          twice(node(OUT)); await until("the second wheel", () => G.wheels.length === 2);
+          return [...G.mine.values()].filter(n => n.kind === "blocked").map(n => n.waits.length);''')
+        self.assertGreater(len(got), 2)
+        self.assertNotIn(0, got)
+
+    def test_a_redraw_keeps_the_scroll_and_the_focused_row_and_lets_go_of_the_hovered_one(self):
+        # A redraw replaces the rows, so the one under the pointer never sees it leave.
+        got = self.run_page('''
+          await polls[0](); row("A two").focus(); $("rows").scrollTop = 40; row("A one").onpointerenter();
+          const lit = dimmed().length > 0, old = row("A two");
+          await polls[0](); await until("the redraw", () => G.get(A1).kind === "done");
+          return [lit, dimmed(), old !== row("A two"), document.activeElement === row("A two"), $("rows").scrollTop];''',
+          later=vault(a_done=True))
+        self.assertEqual(got, [True, [], True, True, 40])
+
+    def test_a_blocked_starter_carries_the_blocked_colour_too(self):
+        items = scan_notes([('efforts/works/trips.md', note(
+            line('First', '[blocked-by:: #50999]'), line('Next', f'[after:: {ident("First")}]')))])
+        got = self.run_page('''
+          return [...G.els.values()].flatMap(g => g.kids).filter(k => k.names.has("body"))
+            .map(k => [k.tag, k.attrs.stroke]);''', items=items)
+        self.assertIn(['rect', '#d08a4a'], got)
+        self.assertIn(['circle', '#d08a4a'], got)
+
+    def test_a_rows_tooltip_carries_what_a_narrow_panel_cuts(self):
+        got = self.run_page('return row("A two").title;')
+        self.assertEqual(got.split('\n')[:2], ['A two', 'waits on #50700 agents · B two'])
+
+    def test_only_a_list_past_five_rows_is_cut_and_scrolls(self):
+        for n, fits in ((5, True), (6, False)):
+            with self.subTest(n):
+                items = scan_notes([('efforts/works/trips.md', note(*(line(f'Item {i}') for i in range(n))))])
+                got = self.run_page('return [$("rows").classList.contains("fits"), $("count").textContent];',
+                                    items=items)
+                self.assertEqual(got, [fits, f'Left to do: {n} of {n}'])
+
+    def test_a_row_opens_its_drawer_and_lights_its_path(self):
+        got = self.run_page('''
+          row("A two").onpointerenter(); const over = dimmed();
+          row("A two").onpointerleave(); const after = dimmed();
+          row("A two").onclick();
+          return [over.includes("A one"), after, node(pinned).classList.contains("pinned"),
+                  $("drawer").hidden, frames];''')
+        self.assertEqual(got, [True, [], True, False, 0])
+
+    def test_pressing_a_row_twice_glides_to_the_node_above_the_drawer(self):
+        got = self.run_page('''
+          const start = box(); pressTwice(row("A one"));
+          await until("the glide to begin", () => frames > 2); const midway = box();
+          await until("the glide to end", () => seen(A1).join() === "300,200");
+          return [start, midway, box()];''')
+        start, midway, end = got
+        self.assertNotIn(midway, (start, end))
+        self.assertLess(end[2], start[2])
+
+    def test_without_the_drawer_the_node_lands_in_the_middle_of_the_stage(self):
+        got = self.run_page('calm = true; centre(A1); await until("a frame", () => frames); return seen(A1);')
+        self.assertEqual(got, [300, 300])
+
+    def test_a_reader_who_asked_for_less_motion_gets_one_jump(self):
+        got = self.run_page('''
+          calm = true; pressTwice(row("A one")); await until("a frame", () => frames);
+          await new Promise(r => setTimeout(r, 50)); return [seen(A1), frames];''')
+        self.assertEqual(got, [[300, 200], 1])
+
+    def test_the_readers_own_move_stops_the_glide(self):
+        for move in ('$("zout").onclick()', '$("fit").onclick()', 'fire(svg, "pointerdown")'):
+            with self.subTest(move):
+                got = self.run_page(f'''
+                  pressTwice(row("A one")); await until("the glide to begin", () => frames > 2);
+                  {move}; const held = box(), n = frames;
+                  await new Promise(r => setTimeout(r, 50)); return [held, box(), frames - n];''')
+                self.assertEqual(got[0], got[1])
+                self.assertEqual(got[2], 0)
+
+    def test_a_wide_stage_still_shows_the_nodes_neighbours(self):
+        # Zoomed by width alone, a wide stage shows a few units above and below the node.
+        got = self.run_page('''
+          stageWidth = 2400; calm = true; fit(); pressTwice(row("A one"));
+          await until("a frame", () => frames); return [seen(A1), box()[2] * 400 / stageWidth];''')
+        self.assertEqual(got[0], [1200, 200])
+        self.assertGreaterEqual(got[1], 3 * layout.RING_STEP - 1)
+
+    def test_a_glide_starts_from_what_a_wide_stage_shows(self):
+        # The viewBox is square there and the stage is not: starting from it would jump.
+        got = self.run_page('''
+          stageWidth = 2400; fit(); centre(A1); await until("a frame", () => frames);
+          return box()[2] / box()[3];''')
+        self.assertAlmostEqual(got, 4)
+
+    def test_a_panel_too_low_to_show_the_tree_keeps_its_view(self):
+        got = self.run_page('''
+          const before = box(); flat = true; calm = true; centre(A1);
+          await new Promise(r => setTimeout(r, 30)); return [before, box()];''')
+        self.assertEqual(got[0], got[1])
+
+    def test_centring_keeps_a_closer_zoom(self):
+        got = self.run_page('''
+          calm = true; for (let i = 0; i < 12; i++) $("zin").onclick(); const w = box()[2];
+          centre(A1); await until("a frame", () => frames); return [w, box()[2]];''')
+        self.assertAlmostEqual(*got)
 
 
 @unittest.skipUnless(modern_node(), 'node 18 or newer is not installed')
