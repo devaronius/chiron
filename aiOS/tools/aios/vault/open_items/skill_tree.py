@@ -448,7 +448,7 @@ function key() {
   }
   k.append(h("span", "◆ named diamond = starter · gold = done path · rust dashes = cut (scoped out)"),
            h("span", "pulsing ring = frontier · half ring = claimed · 🔒 blocked · 👤 waits on a person · ✗ scoped out · dashed ring = outside"),
-           h("span", "double-click a dashed ring = open its effort · double-click an opened centre = close it"));
+           h("span", "double-click a dashed ring = open its effort · double-click an opened centre = close it · double-click a row of the list = centre it"));
 }
 
 // What is left to do, in words: a finished node glows, so on the tree alone the few still
@@ -468,7 +468,9 @@ function left() {
                 : waits;
     b.append(h("div", `${glyph} ${n.title}` + (n.ticket ? ` #${n.ticket}` : "") +
                       (G.wheels.length > 1 ? ` · ${n.wheel}` : "")), h("div", state, "m"));
+    b.title = "Double-click to centre it on the map";
     b.onclick = () => pin(n.id);
+    b.ondblclick = () => centre(n.id);
     b.onpointerenter = () => { hovered = n.id; trace(n.id); };
     b.onpointerleave = () => { hovered = null; untrace(); };
     box.append(b);
@@ -483,8 +485,29 @@ function extent() {
   const x = Math.min(...ws.map(w => w.cx - w.radius)), y = Math.min(...ws.map(w => w.cy - w.radius));
   return [x, y, Math.max(...ws.map(w => w.cx + w.radius)) - x, Math.max(...ws.map(w => w.cy + w.radius)) - y];
 }
-function fit() { view = extent(); setView(); }
+function fit() { halt(); view = extent(); setView(); }
+// Glide to a node, close enough to read its neighbours, in the middle of what the drawer
+// leaves uncovered. Any pan or zoom of the reader's own stops it.
+let gliding = 0;
+function halt() { cancelAnimationFrame(gliding); }
+function centre(id) {
+  const n = G.get(id); if (!n || !view) return;
+  halt();
+  const box = $("stage").getBoundingClientRect(), d = $("drawer");
+  const w = Math.min(view[2], flow.radius * 0.7), hh = w * box.height / box.width;
+  const covered = d.hidden ? 0 : (box.bottom - d.getBoundingClientRect().top) * w / box.width;
+  const from = view, to = [n.x - w / 2, n.y - (hh - covered) / 2, w, hh];
+  const ms = matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 450;
+  const start = performance.now();
+  const step = now => {
+    const t = ms ? Math.min(Math.max((now - start) / ms, 0), 1) : 1, e = t * t * (3 - 2 * t);
+    view = from.map((v, i) => v + (to[i] - v) * e); setView();
+    if (t < 1) gliding = requestAnimationFrame(step);
+  };
+  gliding = requestAnimationFrame(step);
+}
 function zoom(k, cx, cy) {
+  halt();
   const [, , w, hh] = extent(), R = flow ? flow.radius : 200;
   k = Math.min(Math.max(view[2] * k, R * 0.15), Math.max(w, hh) * 3) / view[2];
   if (cx == null) { cx = view[0] + view[2] / 2; cy = view[1] + view[3] / 2; }
@@ -503,6 +526,7 @@ svg.addEventListener("wheel", ev => {
 let drag = null, moved = false;
 svg.addEventListener("pointerdown", ev => {
   if (!view) return;
+  halt();
   drag = { x: ev.clientX, y: ev.clientY, v: view.slice(), m: svg.getScreenCTM() }; moved = false;
 });
 addEventListener("pointermove", ev => {
