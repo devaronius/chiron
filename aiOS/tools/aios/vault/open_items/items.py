@@ -541,17 +541,19 @@ def _is_ancestor(git: Git, older: str, newer: str) -> bool:
     return True
 
 
-def branch_tip(git: Git, branch: str) -> str:
+def branch_tip(git: Git, branch: str, pushed: bool = False) -> str:
     """The ref to read [branch] at: the remote one, unless the local one is ahead of it
-    (commits not pushed yet) or is all git knows; "" when git knows neither."""
-    known = [r for r in (f"origin/{branch}", branch)
+    (commits not pushed yet) or is all git knows; "" when git knows neither. [pushed]
+    reads only the remote one."""
+    known = [r for r in (f"origin/{branch}", *([] if pushed else [branch]))
              if git.try_run("rev-parse", "--verify", "--quiet", f"{r}^{{commit}}")]
     if len(known) == 2 and _is_ancestor(git, known[0], known[1]):
         return branch
     return known[0] if known else ""
 
 
-def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str | None
+def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str | None,
+                  pushed: bool = False
                   ) -> tuple[list[tuple[str, str]], dict[str, tuple[str, str, bool]]]:
     """[notes] with each marked note's text taken from its effort branch, unless [at]
     builds on that branch; and each marked note's (branch, ref read from, away).
@@ -565,7 +567,7 @@ def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str
     for rel, text in notes:
         branch = branch_of(rel, text)
         if branch:
-            tip = branch_tip(git, branch)
+            tip = branch_tip(git, branch, pushed)
             read, away = "", not (tip and builds_on(git, at, tip, base))
             if not tip:
                 print(f"open-items: {rel} is marked {branch}, which git does not know; "
@@ -593,11 +595,12 @@ def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str
 
 
 def scan(today: dt.date, source: Path, ref: str | None = None,
-         base: str | None = None) -> list[Item]:
+         base: str | None = None, pushed: bool = False) -> list[Item]:
     """Every open item in the vault — the working tree, or as committed at `ref`.
 
     A note marked with its effort branch is read from that branch, unless the checkout
     or `ref` builds on it (`from_branches`); [base] is the branch efforts merge into.
+    [pushed] leaves out what a local effort branch has not pushed.
     """
     if ref:
         notes = notes_at(source, ref)
@@ -606,7 +609,7 @@ def scan(today: dt.date, source: Path, ref: str | None = None,
                  for f in sorted(source.rglob("*.md"))]
     if not any(branch_of(rel, text) for rel, text in notes):
         return scan_notes(notes)
-    read, marks = from_branches(notes, source, ref or "HEAD", base)
+    read, marks = from_branches(notes, source, ref or "HEAD", base, pushed)
     items = scan_notes(read, marks)
     home = {(i.src, i.desc.lower()): i.status
             for i in scan_notes([n for n in notes if marks.get(n[0], ("", ""))[1]])}

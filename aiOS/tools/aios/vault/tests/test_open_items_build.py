@@ -297,7 +297,7 @@ class TheMapOnTheRemote(unittest.TestCase):
         self.assertEqual([r['state'] for r in out['releases']], ['ready', 'waits'])
 
     def test_an_unpushed_commit_on_a_local_effort_branch_is_not_read(self):
-        self.commit([task('A', '[release:: first]'), task('B', '[release:: second]')], 'start\n')
+        self.commit([task('A', '[release:: first]'), task('B', '[release:: second]')], 'start')
         self.git(self.repo, 'fetch', '-q', 'origin')
         self.git(self.repo, 'branch', f'effort/{EFFORT}', f'origin/effort/{EFFORT}')
         self.git(self.repo, 'worktree', 'add', '-q', str(self.root / 'wt'), f'effort/{EFFORT}')

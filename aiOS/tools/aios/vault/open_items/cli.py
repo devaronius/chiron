@@ -113,7 +113,7 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
         # an old checkout shows a finished ticket as ready, and what the base has is released.
         ref = vault.base_ref
     try:
-        items = scan(today, vault.source, ref=ref, base=vault.base_ref)
+        items = scan(today, vault.source, ref=ref, base=vault.base_ref, pushed=bool(args.build))
     except GitError as exc:
         # Loud, but a message rather than a traceback: an empty vault would read as
         # nothing being due, and a missing ref is a setup slip the user fixes.

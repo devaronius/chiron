@@ -59,7 +59,8 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
     A ticket `completes` a flow when every other ticket of it is done. A release point is
     `ready` when nothing is half done: its own ticket and all before it are done, and no
     flow has some tickets done and others not. It is `released` once the base branch's copy
-    of the map has its ticket done, so [items] are scanned at the base branch (`Item.home`).
+    of the map has its ticket done, so [items] are scanned at the base branch (`Item.home`),
+    and as pushed.
     """
     order, circle = _ordered([i for i in items if i.owner == effort], items)
     tickets = [i for i in order if not scoped_out(i)
@@ -78,7 +79,7 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
             'id': ref, 'ticket': ticket_of(it.desc), 'title': short_title(it), 'desc': it.desc,
             'assignee': it.assignee, 'src': it.src,
             'state': 'done' if done else 'ready' if ref in takeable and not holds else 'waits',
-            'waits_on': holds, 'flows': it.flows,
+            'waits_on': holds, 'flows': [flows[_flow_key(name)][0] for name in it.flows],
             'completes': [name for name, members in flows.values()
                           if not done and it in members
                           and all(m.status == 'done' for m in members if m is not it)],
