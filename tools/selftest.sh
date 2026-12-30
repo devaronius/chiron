@@ -161,7 +161,7 @@ check "open-items.py leaves the hand-written open-items.md alone" \
 out=$( cd "$T" && python3 aiOS/tools/vault/vault-report.py --stdout 2>&1 )
 check "a fresh install's skill-map has a correct row for every skill (no [MAP])" \
   "$(grep -c '\[MAP\]' <<<"$out")" "0"
-for skill in wayfinder writing-for-agents c4-diagrams; do
+for skill in wayfinder orchestrator writing-for-agents c4-diagrams; do
   [ -f "$T/.claude/skills/$skill/SKILL.md" ] && ok "$skill installed flat from skills/aios/" \
                                              || bad "$skill installed flat from skills/aios/"
 done
@@ -179,6 +179,8 @@ done
                                               || bad "inspector scope hook installed"
 [ -f "$T/.claude/hooks/testbench-scope.py" ]  && ok "testbench scope hook installed" \
                                               || bad "testbench scope hook installed"
+[ -f "$T/aiOS/runbooks/orchestrator.runbook.md" ] && ok "orchestrator runbook installed" \
+                                              || bad "orchestrator runbook installed"
 [ -f "$T/aiOS/runbooks/review-orchestrator.runbook.md" ] && ok "review-orchestrator runbook installed" \
                                               || bad "review-orchestrator runbook installed"
 [ -f "$T/aiOS/runbooks/inspector/severity-rules.toml" ] && ok "severity rules seeded" \

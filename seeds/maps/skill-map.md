@@ -80,7 +80,10 @@ behaviour lives in a vendor-neutral runbook under `/aiOS/runbooks/`; the file in
 | Answer one scoped question unattended and land it as one note, with a published change for a human to merge | **researcher** | [researcher](/aiOS/runbooks/researcher.runbook.md) |
 | QA a change — session code against the ask, or a pull request against its acceptance criteria | **inspector** | [inspector](/aiOS/runbooks/inspector.runbook.md) |
 | QA a pull request over the inspector's cap, or one the inspector flagged `run_sharded` — one inspector per shard plus a seam inspector, merged into one review | **you, at top level** (a delegated thread where the harness has one) — not a subagent | [review-orchestrator](/aiOS/runbooks/review-orchestrator.runbook.md) |
+| Run the build of one effort between two planning rounds, after the owner's `go`: each ticket built, inspected, recorded when it completes a flow, and merged into the effort branch | **you, at top level**, through the **orchestrator** skill the owner types — not a subagent | [orchestrator](/aiOS/runbooks/orchestrator.runbook.md) |
 | Record one flow on a device (a phone first, else a simulator) at a named commit as one evidence package and attach it to each ticket in the flow; or run a change's integration tests, emulator checks, headless renders and goldens and report what passed; never approves | **testbench** | [testbench](/aiOS/runbooks/testbench.runbook.md) |
+
+**Disambiguation — orchestrator vs. review orchestrator.** The *orchestrator* runs an effort's build over many pull requests; the *review orchestrator* runs one review of one pull request over the cap, and the first hands such a PR to the second. The orchestrator stops and says so until the project has `local/orchestrator.md` and a merge script.
 
 **The testbench needs its project note before it can run at all**: `local/testbench.md`, beside
 its runbook, names the build, the app, the sign-in, the accounts, the device CLI and the flows, as the runbook's *What `local/testbench.md` holds* lists them; without it the testbench
@@ -120,6 +123,7 @@ It renders markdown → HTML → headless Chrome, so Obsidian is never involved,
 | An interview on a plan that writes what it settles into the vault, typed by name | **grill-with-docs** | user only |
 | Chart the open decisions between an effort and its destination as typed open items, work them, or refine a Feature into stories | **wayfinder** | model |
 | Write or edit a skill, map, runbook, schedule, template or the instruction file — and decide which container it belongs in | **writing-for-agents** | model |
+| Run an effort's build after the owner's `go`, or take over one that is running | **orchestrator** | user only |
 | Draw a C4 system context, container or component diagram into a note | **c4-diagrams** | model |
 
 **Disambiguation:** `grilling` settles a plan in one sitting. `wayfinder` is for when the decisions outlive the sitting: each becomes an open item in the effort note, typed by who works it, and the effort is done when none is left.

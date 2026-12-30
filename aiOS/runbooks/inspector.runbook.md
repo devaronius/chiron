@@ -44,6 +44,7 @@ Everything else — how you judge, how you grade, what you refuse — is identic
 | `diff` | the changed files, and the diff itself |
 | `tree` | can this working tree serve as the test bed, or is a worktree needed |
 | `sync` | post the findings as threads — the only verb that writes |
+| `verdict` *(optional)* | what the posted review recommends and for which commit, for a script that decides on a merge |
 | `body` *(optional)* | the published PR body's breaks of the project's template, each with its `rule`, a `summary` and a `fix` |
 | `threads` *(optional)* | every thread on the PR, each flagged `mine` or not; `--full` gives each comment whole |
 | `policy` *(optional)* | the build-validation run for the PR's head: `running`, `queued` or `approved`, and whether it is `current` |
@@ -359,7 +360,7 @@ Each finding gets one level and one rule. The ladder, and what each level must c
 }
 ```
 
-`pr` is omitted in mode 1. Give each finding its own `slug`, and each follow-up too: `sync` finds a thread by path and slug, so two gaps in the PR body need two slugs. `failure`, `why`, `impact` and `fix` are rendered as four labelled blocks. Write each as its own prose and let the renderer lay them out: do not pre-format a field into headings, and do not fuse observation, cause and remedy into one paragraph. `why` and `impact` are optional; `fix` is not, on anything you post. **A finding from `critical` to `low` with no `fix` is refused** — an ask that does not say what to do sends the author back to you.
+`pr` and `commit` are omitted in mode 1. **`commit` is the head you reviewed**, as `show` gives it (`head_sha`, short or full): the summary names it in full beside your recommendation, where a merge script reads it. Give each finding its own `slug`, and each follow-up too: `sync` finds a thread by path and slug, so two gaps in the PR body need two slugs. `failure`, `why`, `impact` and `fix` are rendered as four labelled blocks. Write each as its own prose and let the renderer lay them out: do not pre-format a field into headings, and do not fuse observation, cause and remedy into one paragraph. `why` and `impact` are optional; `fix` is not, on anything you post. **A finding from `critical` to `low` with no `fix` is refused** — an ask that does not say what to do sends the author back to you.
 
 **Check the file before you deliver it, in both modes:**
 
@@ -369,7 +370,7 @@ python3 aiOS/tools/inspector/grading.py <scratchpad>/findings-812.json --pr 812
 
 A refusal names what is wrong — a missing `evidence`, a grade under its floor, a verdict the grades contradict. Fix the report, never the rule list.
 
-**In mode 2, post it** with the client's `sync` verb. It is the only verb that writes: one thread per finding from `critical` to `low`, anchored to its line, `note`s folded into a single summary thread, a ceilinged rule's threads posted already closed, idempotent on a re-run — unchanged findings left alone, a finding whose severity moved rewritten, one reply to what stopped reproducing, and the summary edited in place. A thread the author marked fixed while its finding still reproduces is reopened with one reply saying so — once: marked fixed again after that reply, it is the author's decision. On Azure DevOps only `fixed` counts; `won't fix` and `by design` are the author's answer. On GitHub, which has one resolved state, any resolve does. Threads are matched on path and slug, not the ticket, so a PR that gains a ticket between passes keeps its threads. Carry the `basis_fingerprint` that `story` returned: `sync` warns when the ticket's criteria changed since the review. It never duplicates and never touches a thread that is not yours.
+**In mode 2, post it** with the client's `sync` verb. It is the only verb that writes: one thread per finding from `critical` to `low`, anchored to its line, `note`s folded into a single summary thread, a ceilinged rule's threads posted already closed, idempotent on a re-run — unchanged findings left alone, a finding whose severity moved rewritten, one reply to what stopped reproducing, and the summary edited in place. A thread the author marked fixed while its finding still reproduces is reopened with one reply saying so — once: marked fixed again after that reply, it is the author's decision. On Azure DevOps only `fixed` counts; `won't fix` and `by design` are the author's answer. On GitHub, which has one resolved state, any resolve does. Threads are matched on path and slug, not the ticket, so a PR that gains a ticket between passes keeps its threads. **It refuses when the PR has moved past your `commit`:** review what was pushed since, correct the report, set `commit` to the new head and post. Carry the `basis_fingerprint` that `story` returned: `sync` warns when the ticket's criteria changed since the review. It never duplicates and never touches a thread that is not yours.
 
 **What has no line in the diff depends on the tracker.** On Azure DevOps a thread can sit on the PR as a whole, so a finding without one (a gap in the PR body) gets such a thread, open like any other. Each follow-up gets a thread too, naming its target: the developer closes it to acknowledge it, `sync` never closes it, and the summary counts those still open. Give a follow-up a `path` and `line` when it has a place in the diff. On GitHub only a line in the diff holds a thread that can be resolved, so the summary lists both.
 
@@ -382,7 +383,7 @@ The orchestrator splits a PR over the cap with `pr.py shard` and dispatches one 
 - **`read`** in your report lists every changed file you read, as repo-relative paths. Coverage is proven by this list alone: a file you read and leave out counts as unread, and a file you list but did not read is the one way a sharded review can mislead.
 - **`interfaces`** lists each public surface your shard changed — an exported class or function, a DTO field, a route, a DI registration, a schema column — as `"<path>: <name> — <what changed>"`. The seam inspector reads these.
 - **`shard`** is your shard id.
-- **`commit`** is the head you reviewed, as `pr.py show` gives it (`head_sha`, short or full). `merge` refuses a shard that reviewed another head than the plan's, so a push mid-review is caught, not papered over.
+- **`commit`**: `merge` refuses a shard that reviewed another head than the plan's, so a push mid-review is caught, not papered over.
 - **Copy these exactly, never in your own words**, because `merge` compares them across every report: `ticket` and `basis_fingerprint`, as `story` returned them.
 - Run only the tests of the packages in your shard.
 - **A file over the line cap is a shard of its own.** Read it in full all the same. Only when you truly could not (your harness truncated it), set `capped`, name the lines you read in `coverage`, and recommend `Reviewed in part — …`: the merged review is then in part too.
