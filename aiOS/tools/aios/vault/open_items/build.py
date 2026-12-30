@@ -15,12 +15,12 @@ import pathlib
 
 from aios.vault.open_items.claims import read_claims
 from aios.vault.open_items.flow import carriers, frontier, short_title, waits_on
-from aios.vault.open_items.items import AGENT, item_id, scoped_out, ticket_of
+from aios.vault.open_items.items import AGENT, is_plan, item_id, scoped_out, ticket_of
 
 
 def _ordered(items: list, every: list) -> tuple[list, list]:
-    """([items] with each after all it waits on, otherwise as the note has them; and those
-    that wait on each other, last)."""
+    """([items] with each after all it waits on, otherwise as the note has them, a circle and
+    what waits on it last; and those that wait on each other)."""
     by_ticket = carriers(every)
     ids = {item_id(i.desc) for i in items}
     before = {item_id(i.desc): (set(i.after) | {item_id(c.desc) for t in i.blocked_by
@@ -34,13 +34,23 @@ def _ordered(items: list, every: list) -> tuple[list, list]:
         left.remove(free)
         out.append(free)
         placed.add(item_id(free.desc))
-    return out + left, left
+    circle = left
+    while loose := [i for i in circle     # nothing in the circle waits on it: it only follows
+                    if not any(item_id(i.desc) in before[item_id(o.desc)] for o in circle)]:
+        circle = [i for i in circle if i not in loose]
+    return out + left, circle
 
 
 def _key(name: str) -> str:
     """`Sign  in` and `sign in` are one flow: read as two, each would look complete early. The
     same goes for a release point."""
     return ' '.join(name.split()).casefold()
+
+
+def _own(it, effort: str) -> bool:
+    """In the effort's own note. Another note can lend it an item (`owner::`), but not its
+    branch."""
+    return pathlib.PurePath(it.src).stem == effort
 
 
 def _holds(it, items, claims: dict[str, str], today: dt.date) -> list[str]:
@@ -90,7 +100,7 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
                           and all(m.status == 'done' for m in members if m is not it)],
             'release': it.release,
             'plans': [{'desc': p.desc, 'src': p.src} for p in items
-                      if p.needs.strip().lower() == 'plan' and item_id(p.desc) in it.after]})
+                      if is_plan(p) and item_id(p.desc) in it.after]})
     # A flow half built on the effort branch is work half done, wherever it stands. What the
     # base branch has already went out, so a new ticket on that flow leaves nothing half done.
     half = {item_id(m.desc) for _, members in flows.values()
@@ -114,6 +124,19 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
         if it.release and scoped_out(it) and _key(it.release) not in points:
             warnings.append(f'release point {it.release} is on `{short_title(it)}`, which was '
                             'scoped out: move it')
+    if any(i.branch and _own(i, effort) for i in order):
+        warnings += [f"`{short_title(it)}` is in {it.src}, which is not read from the effort's "
+                     f'branch: move it to {effort}' for it in tickets if not _own(it, effort)]
+    warnings += [f'`{short_title(it)}` is in a flow but names no ticket, so its criteria cannot '
+                 'be recorded' for it in tickets
+                 if it.flows and it.home != 'done' and not ticket_of(it.desc)]
+    for it in order:
+        for name in it.flows if scoped_out(it) else ():
+            said, members = flows.get(_key(name), (name, []))
+            if (all(m.status == 'done' for m in members)
+                    and any(m.home != 'done' for m in members)):
+                warnings.append(f'`{short_title(it)}` of flow {said} was scoped out and no ticket '
+                                'is left to complete it: check that it was recorded')
     for other in items:
         for name in other.flows:
             if other.owner != effort and other.status != 'done' and _key(name) in flows:
@@ -142,9 +165,8 @@ def render(items, effort: str, claims: dict[str, str] | None, today: dt.date, as
     """`--build`: (exit code, text). An effort that owns no item exits 1, as `--frontier`
     does, so a typo is not read as nothing left to build. So does one whose branch this clone
     lacks: [base]'s copy of its map is an old one, and would pass for the real one."""
-    # A note of another name can lend the effort an item (`owner::`), but not its branch.
     one = next(iter(sorted((i for i in items if i.owner == effort),
-                           key=lambda i: pathlib.PurePath(i.src).stem != effort)), None)
+                           key=lambda i: not _own(i, effort))), None)
     if one is None:
         return 1, f"no item is owned by `{effort}` — check the note's basename"
     if base and one.branch and not one.read_from:

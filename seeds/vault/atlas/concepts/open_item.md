@@ -6,7 +6,7 @@ related: ["[[day-note.runbook]]", "[[day-note.template]]"]
 created: {{date}}
 updated: {{date}}
 sources:
-  - aiOS/tools/aios/vault/open_items/ — items, claims, flow, dispatch, ledger
+  - aiOS/tools/aios/vault/open_items/ — items, claims, flow, build, dispatch, ledger
   - aiOS/aios.config.toml — assignees.self, assignees.people, baseBranch
   - .claude/hooks/open-items-lane.py
 aliases: ["Open Item", "open items", "open-item", "action item", "carried backlog", "standing backlog", "lane", "assignee", "claim", "frontier"]

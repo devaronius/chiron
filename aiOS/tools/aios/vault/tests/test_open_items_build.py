@@ -208,7 +208,7 @@ class TheFlow(unittest.TestCase):
         self.assertEqual([t['flows'] for t in out['tickets']], [['Sign in'], ['Sign in']])
 
     def test_a_flow_that_another_map_names_too_is_a_warning(self):
-        items = scan_notes([(REL, task('A', '[flow:: Sign in]', '[release:: x]')),
+        items = scan_notes([(REL, task('A', '[flow:: Sign in]', '[release:: x]', ticket='5001')),
                             ('efforts/works/other.md', task('B', '[flow:: sign in]')
                              + task('C', '[flow:: Sign in]', done=True))])
         said = build.plan(items, EFFORT, {}, TODAY, self_handle='alex')['warnings']

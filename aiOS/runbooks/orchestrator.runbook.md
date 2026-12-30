@@ -48,18 +48,19 @@ You are a **dispatcher**. A builder writes the code, the `inspector` reviews it,
 | **Stop file** | the path whose presence stops you |
 | **Builder** | which agent builds, how it gets a worktree, and the project's steps from a ticket to an open PR |
 | **Release PR** | how the PR into the base branch is opened, and what its body must carry |
-| **Base branch** | how the base branch is brought into the effort branch: a job that does it, or the builder's steps for a PR that does |
+| **Base branch** | how the base branch is brought into the effort branch: a job that does it, or the builder's steps for a PR that does, from a branch of its own |
 | **Protected files** *(optional)* | the paths only a person may merge |
 
 **The merge script is the project's, and it checks the reports itself.** It merges only when all of these hold, and says which one does not:
 
 - `open-items.py --build <effort> --json`, after a `git fetch`, exits 0, and the PR's target is the `branch` it names. With no `branch`, the effort has none and nothing may merge.
+- The PR's head holds the effort branch's latest commit. Behind it, the review and the recording were of a state the branch will never have.
 - `pr.py verdict --pr <N>` says `Approve` and `"current": true`. It reads only a review posted from the account that runs it. Exit 3 is no review and any other non-zero exit an error; neither is an approval.
 - **When the ticket completes a flow** (`completes` in that JSON; it can name more than one), for **each** flow it completes: `evidence.py result --ticket <id> --commit <the PR's head>` has a package for that flow. It holds every criterion of the ticket and names every other ticket of the flow (`flows`), none is `fails`, and at least one is `shown`. Exit 3 is no package and any other non-zero exit an error. **The last `recorded` or `refused` line in the live notes for that ticket, flow and commit is `recorded`:** a refused `attach` leaves an older package in place that reads as good, and only those lines tell the two apart.
 - **A fix on an open release PR** names the ticket whose work it corrects. That ticket is done, so `completes` no longer lists its flows: when the fix changes what a recording of one of them (`flows`) shows, the check above holds for that flow, under that ticket.
 - A change to the app belongs to a ticket that names its `flow::`. Without one, nothing says whether a recording is due.
 - No release PR of the effort is open, unless this PR answers a finding on it.
-- **A PR that only brings the base branch in** needs the review, the target and the protected files, and nothing else. It is one when every commit of its own is a merge: `git rev-list --no-merges <head> ^<effort branch> ^<base branch>` prints nothing. It may merge while a release PR is open, and it is merged **with a merge commit**: squashed, git forgets that the base is in, and the same conflicts come back.
+- **A PR that only brings the base branch in** needs the review, the target, a head that is not behind and no protected file, and nothing else. It is one when every commit of its own is a merge: `git rev-list --no-merges <head> ^<effort branch> ^<base branch>` prints nothing. It may merge while a release PR is open, and it is merged **with a merge commit**: squashed, git forgets that the base is in, and the same conflicts come back.
 - Any other PR without a ticket changes only vault notes.
 - The diff touches no protected file.
 
@@ -78,7 +79,7 @@ One line each, appended as it happens:
 
 ```
 go <owner>: <item id> <item id> …
-build <item id>: branch <name>
+build <branch>: <item id>
 round <n> <item id>: PR <N> at <sha>
 recorded <item id>: <flow> at <sha>
 refused <item id>: <flow> at <sha>
@@ -89,7 +90,7 @@ release <name>: PR <N>
 stopped: <where you were>
 ```
 
-A PR with no item of its own (a fix on the release PR, the base branch brought in, questions for the map) has the same lines with `PR <N>` for `<item id>`, and its `build` line says in one word what it is: `fix`, `base` or `questions`. A fix is recorded under the ticket it corrects.
+A PR with no item of its own (a fix on the release PR, the base branch brought in, questions for the map) has the same lines with `PR <N>` for `<item id>`, and its `build` line says in one word what it is, since there is no number yet: `fix`, `base` or `questions`. A fix is recorded under the ticket it corrects.
 
 Time and tokens are what the harness reports for each agent. What it does not report is `unknown`.
 
@@ -99,7 +100,7 @@ Time and tokens are what the harness reports for each agent. What it does not re
 2. **Read the live notes** from the top, and the effort's note on its branch.
 3. **Find the `go`.** With none in the live notes and none from the owner in this session, show the list and ask for it. Write a new one down with the id of every ticket it covers.
 4. **Pick up what is open,** from the live notes and the open PRs into the effort branch:
-   - **A ticket with a PR**: go to the step it has reached. Its rounds count on from the last `round` line after its last `resume`.
+   - **A ticket with a PR**: go to the step it has reached. Its rounds count on from the last `round` line after its last `resume`. When `pr.py verdict` has no review of that line's commit, its inspection was cut off: inspect again under the same number.
    - **A ticket set `aside` and not resumed**: leave its PR alone.
    - **A `build` line with no PR**: its builder may still be running. Wait for it when the harness shows that it is; otherwise dispatch a new one on the same branch.
    - **A release PR**: the branch is [frozen](#release).
@@ -114,7 +115,7 @@ Before each step, look for a [stop](#stop).
 
 Fetch, then read `--build <effort> --json`. A release point that is `ready` comes first: go to [Release](#release), which also says what may go on while its PR is open. Otherwise take the first ticket that is `ready`, assigned to `agent`, named in the `go`, and not `aside` with a question the map does not carry yet.
 
-**A ticket that was aside and is `ready` again has its answer on the map.** Write its `resume` line; its rounds start again at 1. With a PR still open, go on at the step that PR had reached, and when the answer changes the work, first have a builder continue on that PR with it.
+**A ticket that was aside and is `ready` again has its answer on the map.** Write its `resume` line; its rounds start again at 1. With a PR still open, a builder brings it up to the effort branch, which moved on meanwhile, and works the answer in when it changes the work. Then go on at step 3.
 
 **Ready tickets that change only vault notes go to one builder together,** as one PR with one inspection.
 
@@ -157,7 +158,7 @@ Only when `completes` names a flow; with more than one, each is recorded. Dispat
 
 ### 5. Merge
 
-Run the merge script. A refusal names the step to go back to: a review or a package that is not for the latest commit is step 3 or 4 again. A package that lacks a criterion or a ticket, or shows nothing, cannot be replaced at that commit: set the ticket aside and say what it lacks, so that the owner can have it removed and the flow recorded again. A protected file is the owner's to merge: tell them the PR is ready, and set the ticket aside until they did.
+Run the merge script. A refusal names the step to go back to: a review or a package that is not for the latest commit is step 3 or 4 again. A head that is behind the effort branch is brought up to it by the builder, and is a new round. A package that lacks a criterion or a ticket, or shows nothing, cannot be replaced at that commit: set the ticket aside and say what it lacks, so that the owner can have it removed and the flow recorded again. A protected file is the owner's to merge: tell them the PR is ready, and set the ticket aside until they did.
 
 **Done when** the script has merged, a fetched `--build` shows the ticket `done`, and its `done` line is written. Then choose again.
 
@@ -185,6 +186,8 @@ End your turn. The answers and new tickets reach the map through planning, in a 
 ## Release
 
 At a release point that is `ready`, its ticket and all before it are done and no flow is half built.
+
+**Every flow this release brings has a `recorded` line first.** One has none when its last ticket was scoped out, since nothing completed it (`--build` warns). Have the `testbench` record it on the effort branch, and write the line under one of its tickets.
 
 1. **Bring the base branch in first,** as the project's note says, when it has moved. After a release that was merged as one commit it always has.
 2. **Open the PR from the effort branch into the base branch,** as the project's note says. Its body names each ticket, each flow with its recording, **every `gap` with its reason** (`evidence.py result`), and what was set aside. Write the `release` line and tell the owner.
