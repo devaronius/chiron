@@ -483,7 +483,7 @@ def _send(method: str, url: str, data: bytes | None, content_type: str, accept: 
                     'expired, revoked, or lacks the Work Items (read & write) scope.')
             return raw
     except urllib.error.HTTPError as e:
-        raise EvidenceError(f'HTTP {e.code} on {method} {url}: {e.read().decode()[:300]}') from None
+        raise EvidenceError(f'HTTP {e.code} on {method} {url}: {e.read().decode(errors="replace")[:300]}') from None
     except HTTPException as e:
         raise EvidenceError(f'{method} {url} broke off: {e!r}') from None
 
@@ -569,18 +569,24 @@ class GitHub:
     def __init__(self, config: dict | None = None, run=_gh):
         self.run = run
 
+    def _json(self, args: list[str]):
+        try:
+            return json.loads(self.run(args))
+        except ValueError as error:
+            raise EvidenceError(f'gh {args[0]} answered no JSON: {error}') from None
+
     def _comments(self, ticket: str) -> list[str]:
         # gh takes a pull request's number as an issue's: evidence goes on issues only, never
         # into a PR's conversation, where agents read comments as reviews (QA on chiron PR 153).
-        issue = json.loads(self.run(['api', f'repos/{{owner}}/{{repo}}/issues/{ticket}']) or '{}')
+        issue = self._json(['api', f'repos/{{owner}}/{{repo}}/issues/{ticket}'])
         if 'pull_request' in issue:
             raise EvidenceError(f'#{ticket} is a pull request, not an issue; name the issue')
-        bodies = json.loads(self.run(['api', '--paginate', '--slurp',
-                                      f'repos/{{owner}}/{{repo}}/issues/{ticket}/comments']) or '[]')
+        bodies = self._json(['api', '--paginate', '--slurp',
+                             f'repos/{{owner}}/{{repo}}/issues/{ticket}/comments'])
         return [c.get('body') or '' for page in bodies for c in page]
 
     def carries(self, ticket: str, needle: str) -> bool:
-        return any(needle in body for body in self._comments(ticket))
+        return any(line == needle for line, _ in self.packages(ticket))
 
     def packages(self, ticket: str) -> list[tuple[str, str]]:
         """Each package a comment names on a line of its own, as `attach` writes it: the key
@@ -797,8 +803,9 @@ def _stored(line: str, data: bytes, where: str) -> dict:
 def _refuse_other(manifest: dict, data: bytes, where: str) -> None:
     if _stored(key(manifest), data, where) != manifest:
         raise EvidenceError(f'another recording of this flow at this commit is stored on {where}, '
-                            f'and `result` reads that one. A person removes it there first, or '
-                            f'the flow is recorded at a new commit')
+                            f'and `result` reads that one. A person first removes it and its '
+                            f'testbench comment on every ticket, or the flow is recorded at a '
+                            f'new commit')
 
 
 def _result(ticket: str, line: str, data: bytes) -> dict:

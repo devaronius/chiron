@@ -191,7 +191,7 @@ It names every criterion with neither screenshot, excerpt nor gap, each one whos
 python3 aiOS/tools/testbench/evidence.py attach --package <scratchpad>/tb-evidence-<flow>
 ```
 
-It refuses a package `check` refuses, uploads the zip **once** and puts it on **every ticket** in the flow, each with one comment: the flow, the commit, the link, how the timings were taken, how many gaps, and that the verdict is the owner's. It moves no ticket. Run again for the same flow and commit, it skips a ticket that already carries the package. **It refuses when another recording of that flow and commit is stored**, whose verdicts or gaps differ from yours: report both, and leave the stored one to a person.
+It refuses a package `check` refuses, uploads the zip **once** and puts it on **every ticket** in the flow, each with one comment: the flow, the commit, the link, how the timings were taken, how many gaps, and that the verdict is the owner's. It moves no ticket. Run again for the same flow and commit, it skips a ticket that already carries the package. **It refuses when another recording of that flow and commit is stored**, one whose manifest differs from yours: report both, and leave the stored one to a person.
 
 On `ado` the zip is a work-item attachment on each ticket; on `github`, which cannot attach a file to an issue, it is the asset of a draft release tagged `testbench/<flow>-<sha7>`, visible to the repository's writers.
 
