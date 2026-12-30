@@ -88,7 +88,7 @@ Run this when the user names an effort (its note's basename). Given none, ask wh
    - **Every later one** goes into the effort branch.
 6. **Get the owner's `go`**, when an orchestrator builds the effort. Once the handoff PR has merged and the effort branch exists: `git fetch origin`, then `python3 aiOS/tools/vault/open-items.py --build <effort>`. It prints every story in build order, with what it waits on, its flow and the release points. Beside it, name each story you find **risky** (hard to undo, or touching stored data, sign-in or several packages) and propose a `plan` item it waits on, which the owner approves first. One `go` covers the list, and the orchestrator builds only what the list named.
 
-   Done when the list prints no `⚠️` line, every story that changes the app shows its flow, and the owner has said `go` or what to change.
+   Done when every `⚠️` line the list prints is put right or accepted by the owner, every story that changes the app shows its flow, and the owner has said `go` or what to change.
 
 ### How many items a session resolves
 
