@@ -283,6 +283,15 @@ class TheReleasePoint(unittest.TestCase):
         self.assertEqual(self.built(a.replace('done', 'open').replace('[x]', '[ ]'), gone)['warnings'], [])
         self.assertEqual(self.built(a, gone, released=['A. Tracked as [#5001](u)'])['warnings'], [])
 
+    def test_a_persons_own_act_needs_no_release_point(self):
+        # A console setting is no code: moving the point onto it would hold the release for it.
+        point, act = task('A', '[release:: x]'), task('Flip the setting', assignee='alex')
+        self.assertEqual(self.built(point, act)['warnings'], [])
+        for late in (task('B'), task('B', assignee='')):
+            self.assertIn('`B`', self.built(point, act, late)['warnings'][0])
+        shown = task('B', '[flow:: Sign in]', assignee='alex', ticket='5001')
+        self.assertIn('`B`', self.built(point, act, shown)['warnings'][0])
+
     def test_new_work_in_front_of_a_released_point_is_not_taken_by_it(self):
         [said] = self.built(task('New'), task('A', '[release:: one]', done=True),
                             released=['A'])['warnings']
