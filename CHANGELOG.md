@@ -7,6 +7,18 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **A testbench package gives every acceptance criterion a verdict**, `shown`, `fails` or `gap`, in the manifest's `criteria`, and `check` refuses a package where one is missing, is another word or disagrees with `gaps` (#233).
+- **`evidence.py result --ticket <id> [--commit <sha>]` prints the packages attached to a ticket as JSON**: the flow, the commit, each criterion's verdict and the gaps, for a script that decides on a merge (#233).
+- **The testbench records on a ticket's own branch before its merge**, when the flow's other tickets are already in it (#233).
+
+### Changed
+
+- **A criterion the screen shows while the app logged an error at its step counts as `fails`**, unless it is the failure the criterion asks for, where the report called it shown with a remark (#233).
+
 ## [4.19.0] — 2026-12-29
 
 ### Added

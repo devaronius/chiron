@@ -6,6 +6,7 @@ Entry script for `aios.testbench.evidence`, which documents it.
 Usage:
   python3 aiOS/tools/testbench/evidence.py check  --package <scratchpad>/tb-evidence-<flow>
   python3 aiOS/tools/testbench/evidence.py attach --package <scratchpad>/tb-evidence-<flow>
+  python3 aiOS/tools/testbench/evidence.py result --ticket <id> [--commit <full sha>]
 """
 import pathlib
 import sys
