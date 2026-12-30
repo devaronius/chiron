@@ -121,6 +121,23 @@ class TheOrder(unittest.TestCase):
         self.assertEqual(out['warnings'][0], 'these wait on each other: A, B')
         self.assertEqual(out['next'], ref('C'))
 
+    def test_a_ticket_that_only_waits_on_a_circle_is_not_named_in_it(self):
+        out = plan(task('D', f"[after:: {ref('A')}]"), task('A', f"[after:: {ref('B')}]"),
+                   task('B', f"[after:: {ref('A')}]"))
+        self.assertEqual(out['warnings'][0], 'these wait on each other: A, B')
+
+    def test_a_ticket_in_another_note_is_named_when_the_effort_has_a_branch(self):
+        # Only the effort's own note is read from its branch: closed there, this one stays open.
+        items = scan_notes([(REL, task('A')), ('efforts/works/other.md',
+                                               task('B', f'[owner:: {EFFORT}]', '[release:: x]'))])
+        items[1].home = items[1].status
+        said = build.plan(items, EFFORT, {}, TODAY, self_handle='alex')['warnings']
+        self.assertEqual(said, [])
+        items[0].branch = f'effort/{EFFORT}'
+        said = build.plan(items, EFFORT, {}, TODAY, self_handle='alex')['warnings']
+        self.assertEqual(said, ['`B` is in efforts/works/other.md, which is not read from the '
+                                f"effort's branch: move it to {EFFORT}"])
+
 
 class TheNextTicket(unittest.TestCase):
     def test_it_is_the_first_the_agent_can_take(self):
@@ -197,6 +214,12 @@ class TheFlow(unittest.TestCase):
         said = build.plan(items, EFFORT, {}, TODAY, self_handle='alex')['warnings']
         self.assertEqual(said, ['flow Sign in is also on `other` (`B`): one map must hold all of it'])
 
+    def test_a_flow_item_without_a_ticket_is_named(self):
+        # Its criteria are on no ticket, so a recording could leave them out unseen.
+        [said] = plan(task('A', '[flow:: Sign in]', ticket='5001'),
+                      task('B', '[flow:: Sign in]', '[release:: x]'))['warnings']
+        self.assertEqual(said, '`B` is in a flow but names no ticket, so its criteria cannot be recorded')
+
     def test_a_flow_lists_its_tickets_for_the_recording(self):
         out = plan(task('A', '[flow:: Sign in]', ticket='5001'),
                    task('B', '[flow:: Sign in]', ticket='5002'), task('C', ticket='5003'))
@@ -249,6 +272,16 @@ class TheReleasePoint(unittest.TestCase):
             self.assertIn(new, said)
         self.assertEqual(self.built(point, task('B', '[release:: two]'), released=['A'])['warnings'], [])
         self.assertEqual(self.built(point, released=['A'])['warnings'], [])
+
+    def test_a_flow_whose_last_ticket_was_scoped_out_is_named(self):
+        # No ticket is left to complete it, so nothing asks for its recording.
+        a = task('A', '[flow:: Sign in]', '[release:: x]', done=True, ticket='5001')
+        gone = task('B', '[flow:: sign in]', done=True) + '  → 2026-12-29 scoped out: later\n'
+        self.assertEqual(self.built(a, gone)['warnings'],
+                         ['`B` of flow Sign in was scoped out and no ticket is left to complete it: '
+                          'check that it was recorded'])
+        self.assertEqual(self.built(a.replace('done', 'open').replace('[x]', '[ ]'), gone)['warnings'], [])
+        self.assertEqual(self.built(a, gone, released=['A. Tracked as [#5001](u)'])['warnings'], [])
 
     def test_new_work_in_front_of_a_released_point_is_not_taken_by_it(self):
         [said] = self.built(task('New'), task('A', '[release:: one]', done=True),
