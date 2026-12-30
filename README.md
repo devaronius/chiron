@@ -278,7 +278,7 @@ wiring as well as the hooks.
 ### The inspector's pull-request client
 
 Reviewing a PR (the inspector's mode 2) goes through `aiOS/tools/inspector/pr.py`: the verbs
-`show`, `story`, `diff`, `tree`, `body`, `policy`, `threads`, `shard`, `merge` and `sync`, on a tracker-neutral core with
+`show`, `story`, `diff`, `tree`, `body`, `policy`, `threads`, `shard`, `merge`, `verdict` and `sync`, on a tracker-neutral core with
 one adapter per tracker. **GitHub** goes through `gh`, so it posts as whoever `gh` is logged
 in as. **Azure DevOps** goes through its REST API, with a token from `SYSTEM_ACCESSTOKEN`
 (a pipeline), `AZURE_DEVOPS_EXT_PAT`, or the macOS Keychain (service `ado-pat`, account

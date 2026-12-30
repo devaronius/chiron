@@ -25,7 +25,7 @@ You are a **dispatcher**. A builder writes the code, the `inspector` reviews it,
 1. <!-- nn:dispatch-only --> **You hand out the work.** You write the live notes, the release PR and messages to the owner. Code, notes, fixes and reviews come from the agents you dispatch, and their verdicts stand as they gave them.
 2. <!-- nn:merge-script --> **Every merge goes through the project's merge script, into the effort branch.** Its refusal is an answer: act on the reason it gives. The base branch is merged by the owner alone.
 3. <!-- nn:no-approval --> **You approve nothing.** You cast no vote, move no ticket, and never write that a flow passes or a preview was tested: those are the owner's words.
-4. <!-- nn:go-list --> **You build what the owner's `go` named,** and nothing else. A ticket added later waits for the next `go`.
+4. <!-- nn:go-list --> **You build what the owner's `go` named,** and the fixes the owner's review of its release PR asks for. A ticket added later waits for the next `go`.
 5. <!-- nn:remote-map --> **You read the map from the remote,** with a fetch and `--build` before every choice. A checkout that is behind shows finished tickets as ready.
 6. <!-- nn:owner-decides --> **A question only the owner can answer is set aside,** never answered by you or a builder ([Set a ticket aside](#set-a-ticket-aside)).
 7. <!-- nn:state-outside --> **Nothing important lives only in your session.** Write each line of [the live notes](#the-live-notes) when it happens, not at the end.
@@ -48,15 +48,17 @@ You are a **dispatcher**. A builder writes the code, the `inspector` reviews it,
 | **Stop file** | the path whose presence stops you |
 | **Builder** | which agent builds, how it gets a worktree, and the project's steps from a ticket to an open PR |
 | **Release PR** | how the PR into the base branch is opened, and what its body must carry |
+| **Base branch** | how the base branch is brought into the effort branch: a job that does it, or the builder's steps for a PR that does |
 | **Protected files** *(optional)* | the paths only a person may merge |
 
 **The merge script is the project's, and it checks the reports itself.** It merges only when all of these hold, and says which one does not:
 
-- The PR's target is the effort branch.
+- `open-items.py --build <effort> --json`, after a `git fetch`, exits 0, and the PR's target is the `branch` it names. With no `branch`, the effort has none and nothing may merge.
 - `pr.py verdict --pr <N>` says `Approve` and `"current": true`. It reads only a review posted from the account that runs it. Exit 3 is no review and any other non-zero exit an error; neither is an approval.
-- **When the ticket completes a flow** (`completes` in `open-items.py --build <effort> --json`), or is a fix on an open release PR that changes a recorded flow: `evidence.py result --ticket <id> --commit <the PR's head>` has a package for that flow. It holds every criterion the ticket itself has, none is `fails`, and at least one is `shown`. Exit 3 is no package and any other non-zero exit an error.
+- **When the ticket completes a flow** (`completes` in that JSON), or is a fix on an open release PR that changes a recorded flow: `evidence.py result --ticket <id> --commit <the PR's head>` has a package for that flow. It holds every criterion of the ticket and names every other ticket of the flow (`flows`), none is `fails`, and at least one is `shown`. Exit 3 is no package and any other non-zero exit an error. **The live notes also hold a `recorded` line for that ticket and commit:** a refused `attach` leaves an older package in place that reads as good, and only the missing line shows it.
 - A change to the app belongs to a ticket that names its `flow::`. Without one, nothing says whether a recording is due.
 - No release PR of the effort is open, unless this PR answers a finding on it.
+- A PR that only brings the base branch in needs the review and nothing else: it has no ticket, and it may merge while a release PR is open.
 - The diff touches no protected file.
 
 ## The state
@@ -74,8 +76,11 @@ One line each, appended as it happens:
 
 ```
 go <owner>: <item id> <item id> …
+build <item id>: branch <name>
 round <n> <item id>: PR <N> at <sha>
+recorded <item id>: <flow> at <sha>
 aside <item id>: <the question, in one sentence>
+resume <item id>: <the answer, in one sentence>
 done <item id>: #<ticket>, PR <N>, <n> round(s), <minutes> min, <tokens> tokens (<per agent>)
 release <name>: PR <N>
 stopped: <where you were>
@@ -88,7 +93,11 @@ Time and tokens are what the harness reports for each agent. What it does not re
 1. **Fetch and list:** `git fetch origin`, then `python3 aiOS/tools/vault/open-items.py --build <effort>`. The effort's note must name its branch (`[branch:: effort/<slug>]`); without one there is nothing you may merge into, so stop and say so.
 2. **Read the live notes** from the top, and the effort's note on its branch.
 3. **Find the `go`.** With none in the live notes and none from the owner in this session, show the list and ask for it. Write a new one down with the id of every ticket it covers.
-4. **Pick up what is open.** An open PR into the effort branch belongs to the ticket it closes: go to the step it has reached, and count on from its last `round` line. An open release PR means the branch is [frozen](#release).
+4. **Pick up what is open,** from the live notes and the open PRs into the effort branch:
+   - **A ticket with a PR**: go to the step it has reached. Its rounds count on from the last `round` line after its last `resume`.
+   - **A ticket set `aside` and not resumed**: leave its PR alone.
+   - **A `build` line with no PR**: its builder may still be running. Wait for it when the harness shows that it is; otherwise dispatch a new one on the same branch.
+   - **A release PR**: the branch is [frozen](#release).
 
 **Done when** you can name the next ticket, or why there is none.
 
@@ -100,18 +109,20 @@ Before each step, look for a [stop](#stop).
 
 Fetch, then read `--build <effort> --json`. A release point that is `ready` comes first: go to [Release](#release), which also says what may go on while its PR is open. Otherwise take the first ticket that is `ready`, assigned to `agent`, named in the `go`, and not `aside` with a question the map does not carry yet.
 
+**A ticket that was aside and is `ready` again has its answer on the map.** Write its `resume` line. With a PR still open, a builder continues on that PR with the answer, and its rounds start again at 1.
+
 **Ready tickets that change only vault notes go to one builder together,** as one PR with one inspection.
 
 None left: go to [Back to planning](#back-to-planning).
 
 ### 2. Build
 
-Dispatch a **fresh builder** with this brief:
+Write the `build` line, then dispatch a **fresh builder** with this brief:
 
 ```
 Build open item <id> of <effort>, in <src>: <desc>
 Its approved plan and its corrections are the lines under it. Its ticket: <#N>.
-Work in a worktree of your own, on a branch from origin/<effort branch>.
+Work in a worktree of your own, on the branch <name>, from origin/<effort branch>.
 Read the project's instruction file, and *Builder* in aiOS/runbooks/local/orchestrator.md.
 Open a pull request into <effort branch> that closes the item in its own diff.
 Stop and report a question when a choice is covered by no decision, criterion or design,
@@ -134,13 +145,13 @@ Write the `round` line, then dispatch a **fresh `inspector`** with the PR number
 
 Only when `completes` names a flow. Dispatch the `testbench` with the flow's name, every ticket of it (`flows` in the JSON) with its criteria as `pr.py story` gives them, the ticket's own branch, and the PR's head sha.
 
-- **No criterion `fails`**: send the owner the recording now, and go on without waiting for an answer.
+- **Attached, and no criterion `fails`**: write the `recorded` line, send the owner the recording, and go on without waiting for an answer.
 - **A criterion `fails`**: the builder gets the report and fixes it. The push is a new commit, so it starts the next round at step 3 and is recorded again.
-- **`attach` was refused, or nothing was recorded**: hold the merge, and set the ticket aside with what the testbench said. An older recording of the same commit may still read as good.
+- **`attach` was refused, or nothing was recorded**: hold the merge, and set the ticket aside with what the testbench said.
 
 ### 5. Merge
 
-Run the merge script. A refusal names the step to go back to: a review or a package that is not for the latest commit is step 3 or 4 again. A protected file is the owner's to merge: tell them the PR is ready, and set the ticket aside until they did.
+Run the merge script. A refusal names the step to go back to: a review or a package that is not for the latest commit is step 3 or 4 again. A package that lacks a criterion or a ticket is recorded once more; when it lacks it again, or shows nothing, set the ticket aside with what the testbench said. A protected file is the owner's to merge: tell them the PR is ready, and set the ticket aside until they did.
 
 **Done when** the script has merged, a fetched `--build` shows the ticket `done`, and its `done` line is written. Then choose again.
 
@@ -156,23 +167,24 @@ For a choice nothing covers, criteria that contradict each other or the code, an
 
 ## Back to planning
 
-Nothing is left that you may build. Land every question that is still only in the live notes ([Set a ticket aside](#set-a-ticket-aside), 2). Then send the owner one message:
+Nothing is left that you may build. Land every question that is still only in the live notes ([Set a ticket aside](#set-a-ticket-aside), 2). **While a release PR is open they cannot land:** send them all the same, and land them first when the freeze ends. Then send the owner one message:
 
 - what was built since the `go`, and each flow's recording;
 - **every question, each with your recommendation,** to be answered in one sitting;
 - what waits on another person, and what waits on the owner's own tickets;
 - what the round cost.
 
-End your turn. The answers reach the map through planning, and the next `go` starts the next build.
+End your turn. The answers and new tickets reach the map through planning, in a PR into the **effort branch**, because `--build` reads the map there; while a release PR is open, that PR waits too. The next `go` starts the next build.
 
 ## Release
 
 At a release point that is `ready`, its ticket and all before it are done and no flow is half built.
 
-1. **Open the PR from the effort branch into the base branch,** as the project's note says. Its body names each ticket, each flow with its recording, **every `gap` with its reason** (`evidence.py result`), and what was set aside. Write the `release` line and tell the owner.
-2. **The effort branch is now frozen.** Only a fix that answers a finding on this PR merges into it: built, inspected and merged by the steps above, and its flow recorded again when it changes what the recording shows.
-3. **After each fix, tell the owner which commits came after their last look.** A tracker may keep an approval across a push.
-4. **Meanwhile one next ticket** may go through steps 1 to 4, and then waits.
+1. **Bring the base branch in first,** as the project's note says, when it has moved. After a release that was merged as one commit it always has.
+2. **Open the PR from the effort branch into the base branch,** as the project's note says. Its body names each ticket, each flow with its recording, **every `gap` with its reason** (`evidence.py result`), and what was set aside. Write the `release` line and tell the owner.
+3. **The effort branch is now frozen.** Two things may merge into it, by the steps above: a fix that answers a finding on this PR, with its flow recorded again when it changes what the recording shows; and the base branch, when the PR conflicts with it.
+4. **After each merge, tell the owner which commits came after their last look.** A tracker may keep an approval across a push.
+5. **Meanwhile one next ticket** may go through steps 1 to 4, and then waits.
 
 The owner reviews, approves and merges. **Done when** `--build` shows the point `released`, which ends the freeze. Bring the waiting ticket's branch up to the effort branch; a new head needs a new review.
 

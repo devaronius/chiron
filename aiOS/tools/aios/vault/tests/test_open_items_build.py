@@ -104,6 +104,9 @@ class TheOrder(unittest.TestCase):
             self.assertEqual(titles(out['tickets']), ['A', 'B', 'C'], fields)
             self.assertEqual(out['tickets'][0]['completes'], [])
 
+    def test_a_type_is_read_whatever_its_capitals(self):
+        self.assertEqual(titles(plan(line('A', '[needs:: Task]'))['tickets']), ['A'])
+
     def test_a_scoped_out_ticket_is_left_out(self):
         out = plan(task('A', '[flow:: Sign in]', done=True)
                    + '  → 2026-12-29 scoped out: the backend does it\n',
@@ -115,7 +118,7 @@ class TheOrder(unittest.TestCase):
         # Their ids are hashes of the descriptions, so both edges can be written.
         out = plan(task('A', f"[after:: {ref('B')}]"), task('B', f"[after:: {ref('A')}]"), task('C'))
         self.assertEqual(titles(out['tickets']), ['C', 'A', 'B'])
-        self.assertEqual(out['circle'], [ref('A'), ref('B')])
+        self.assertEqual(out['warnings'][0], 'these wait on each other: A, B')
         self.assertEqual(out['next'], ref('C'))
 
 
@@ -178,7 +181,8 @@ class TheFlow(unittest.TestCase):
 
     def test_a_flow_that_another_map_names_too_is_a_warning(self):
         items = scan_notes([(REL, task('A', '[flow:: Sign in]', '[release:: x]')),
-                            ('efforts/works/other.md', task('B', '[flow:: sign in]'))])
+                            ('efforts/works/other.md', task('B', '[flow:: sign in]')
+                             + task('C', '[flow:: Sign in]', done=True))])
         said = build.plan(items, EFFORT, {}, TODAY, self_handle='alex')['warnings']
         self.assertEqual(said, ['flow Sign in is also on `other` (`B`): one map must hold all of it'])
 
@@ -235,10 +239,16 @@ class TheReleasePoint(unittest.TestCase):
         self.assertEqual(self.built(point, task('B', '[release:: two]'), released=['A'])['warnings'], [])
         self.assertEqual(self.built(point, released=['A'])['warnings'], [])
 
+    def test_new_work_in_front_of_a_released_point_is_not_taken_by_it(self):
+        [said] = self.built(task('New'), task('A', '[release:: one]', done=True),
+                            released=['A'])['warnings']
+        self.assertIn('`New`', said)
+
     def test_a_point_on_a_scoped_out_ticket_is_named(self):
         gone = task('A', '[release:: one]', done=True) + '  → 2026-12-29 scoped out: not needed\n'
         said = self.built(gone, task('B', '[release:: two]'))['warnings']
         self.assertEqual(said, ['release point one is on `A`, which was scoped out: move it'])
+        self.assertEqual(self.built(gone, task('B', '[release:: One]'))['warnings'], [])
 
     def test_two_tickets_with_one_name_are_one_point_at_the_last(self):
         out = self.point(task('A', '[release:: sign-in]', done=True), task('B', '[release:: sign-in]'))
@@ -262,6 +272,12 @@ class TheText(unittest.TestCase):
                       text)
         self.assertIn('release point sign-in: waits on 1, 2', text)
         self.assertNotIn('⚠️', text)
+
+    def test_it_says_which_ref_it_was_read_from(self):
+        code, text = build.render(scanned(task('A')), EFFORT, {}, TODAY, False,
+                                  self_handle='alex', base='origin/main')
+        self.assertEqual((code, text.splitlines()[0]),
+                         (0, f'🏗️ {EFFORT}: 1 to build, 0 done, read from origin/main'))
 
     def test_a_ticket_without_a_flow_says_so(self):
         self.assertIn('· no flow', self.shown(task('A', '[release:: x]')))

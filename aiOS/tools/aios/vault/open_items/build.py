@@ -1,9 +1,11 @@
 """build — an effort's tickets in build order, for the owner's `go`, the orchestrator and a
 project's merge script (`orchestrator.runbook.md`).
 
-A ticket here is an item somebody builds: `needs:: task`, or an untyped item with a ticket.
-A question (`grill`, `research`, `review`, `prototype`, `plan`) is never listed, but it still
-orders the tickets around it and holds the ones that wait on it.
+A ticket here is an item somebody builds: `needs:: task`, an untyped item with a ticket, or
+any item with a flow or a release point, since leaving that one out would let the flow read as
+complete and the point as reached. Any other question (`grill`, `research`, `review`,
+`prototype`, `plan`) is not listed, but it still orders the tickets around it and holds the
+ones that wait on it.
 """
 from __future__ import annotations
 
@@ -34,8 +36,9 @@ def _ordered(items: list, every: list) -> tuple[list, list]:
     return out + left, left
 
 
-def _flow_key(name: str) -> str:
-    """`Sign  in` and `sign in` are one flow: read as two, each would look complete early."""
+def _key(name: str) -> str:
+    """`Sign  in` and `sign in` are one flow: read as two, each would look complete early. The
+    same goes for a release point."""
     return ' '.join(name.split()).casefold()
 
 
@@ -53,22 +56,23 @@ def _holds(it, items, claims: dict[str, str], today: dt.date) -> list[str]:
 
 def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_handle: str) -> dict:
     """The effort's build: `next` (the id of the first ticket the agent can take, or None),
-    `tickets` in build order, `flows`, `releases`, and the `circle` of ids that wait on
-    each other.
+    `tickets` in build order, `flows`, `releases`, and `warnings`, each a way the map does not
+    say what its author meant.
 
     A ticket `completes` a flow when every other ticket of it is done. A release point is
     `ready` when nothing is half done: its own ticket and all before it are done, and no
-    flow has some tickets done and others not. It is `released` once the base branch's copy
-    of the map has its ticket done, so [items] are scanned at the base branch (`Item.home`),
-    and as pushed.
+    flow has a finished ticket the base branch lacks while another is still open. It is
+    `released` once the base branch's copy of the map has its ticket done, so [items] are
+    scanned at the base branch (`Item.home`), and as pushed.
     """
     order, circle = _ordered([i for i in items if i.owner == effort], items)
     tickets = [i for i in order if not scoped_out(i)
-               and (i.needs == 'task' or not i.needs and ticket_of(i.desc))]
+               and (i.needs.strip().lower() == 'task' or not i.needs and ticket_of(i.desc)
+                    or i.flows or i.release)]
     flows: dict[str, tuple[str, list]] = {}
     for it in tickets:
         for name in it.flows:
-            flows.setdefault(_flow_key(name), (name, []))[1].append(it)
+            flows.setdefault(_key(name), (name, []))[1].append(it)
     takeable = {item_id(i.desc) for i in frontier(items, effort, claims, today,
                                                   self_handle=self_handle)}
     entries = []
@@ -79,23 +83,45 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
             'id': ref, 'ticket': ticket_of(it.desc), 'title': short_title(it), 'desc': it.desc,
             'assignee': it.assignee, 'src': it.src,
             'state': 'done' if done else 'ready' if ref in takeable and not holds else 'waits',
-            'waits_on': holds, 'flows': [flows[_flow_key(name)][0] for name in it.flows],
+            'waits_on': holds, 'flows': [flows[_key(name)][0] for name in it.flows],
             'completes': [name for name, members in flows.values()
                           if not done and it in members
                           and all(m.status == 'done' for m in members if m is not it)],
             'release': it.release})
-    # A flow with some tickets done and others not is work half done, wherever it stands.
+    # A flow half built on the effort branch is work half done, wherever it stands. What the
+    # base branch has already went out, so a new ticket on that flow leaves nothing half done.
     half = {item_id(m.desc) for _, members in flows.values()
-            if any(m.status == 'done' for m in members)
+            if any(m.status == 'done' and m.home != 'done' for m in members)
             for m in members if m.status != 'done'}
-    last = {it.release: n for n, it in enumerate(tickets) if it.release}
+    points: dict[str, tuple[str, int]] = {}
+    for n, it in enumerate(tickets):
+        if it.release:
+            points[_key(it.release)] = (points.get(_key(it.release), (it.release,))[0], n)
     releases = []
-    for name, at in last.items():
+    for name, at in points.values():
         waits = [e['id'] for n, e in enumerate(entries)
                  if e['state'] != 'done' and (n <= at or e['id'] in half)]
         state = 'released' if tickets[at].home == 'done' else 'waits' if waits else 'ready'
         releases.append({'name': name, 'after': entries[at]['id'], 'state': state,
                          'waits_on': [] if state == 'released' else waits})
+    warnings = []
+    if circle:
+        warnings.append('these wait on each other: ' + ', '.join(map(short_title, circle)))
+    for it in order:
+        if it.release and scoped_out(it) and _key(it.release) not in points:
+            warnings.append(f'release point {it.release} is on `{short_title(it)}`, which was '
+                            'scoped out: move it')
+    for other in items:
+        for name in other.flows:
+            if other.owner != effort and other.status != 'done' and _key(name) in flows:
+                warnings.append(f'flow {flows[_key(name)][0]} is also on `{other.owner}` '
+                                f'(`{short_title(other)}`): one map must hold all of it')
+    covered = max((at for (_, at), r in zip(points.values(), releases)
+                   if r['state'] != 'released'), default=-1)
+    late = next((it for it in tickets[covered + 1:] if it.home != 'done'), None)
+    if late:
+        warnings.append(f'no release point from `{short_title(late)}` on: nothing takes it to '
+                        'the base branch')
     return {
         'effort': effort,
         'next': next((e['id'] for e in entries if e['state'] == 'ready'
@@ -105,23 +131,30 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
                    'tickets': [t for m in members if (t := ticket_of(m.desc))]}
                   for name, members in flows.values()],
         'releases': releases,
-        'circle': [item_id(i.desc) for i in circle]}
+        'warnings': warnings}
 
 
 def render(items, effort: str, claims: dict[str, str] | None, today: dt.date, as_json: bool, *,
-           self_handle: str) -> tuple[int, str]:
+           self_handle: str, base: str = '') -> tuple[int, str]:
     """`--build`: (exit code, text). An effort that owns no item exits 1, as `--frontier`
-    does, so a typo is not read as nothing left to build."""
-    if not any(i.owner == effort for i in items):
+    does, so a typo is not read as nothing left to build. So does one whose branch this clone
+    lacks: [base]'s copy of its map is an old one, and would pass for the real one."""
+    one = next((i for i in items if i.owner == effort), None)
+    if one is None:
         return 1, f"no item is owned by `{effort}` — check the note's basename"
+    if base and one.branch and not one.read_from:
+        return 1, (f'{effort} runs on {one.branch}, which origin does not have here, or without '
+                   'the note: git fetch origin, then run this again')
     out = plan(items, effort, read_claims(today) if claims is None else claims, today,
                self_handle=self_handle)
+    out = {'effort': effort, 'branch': one.branch, 'read_from': one.read_from or base, **out}
     if as_json:
         return 0, json.dumps(out, ensure_ascii=False, indent=2)
     todo = [e for e in out['tickets'] if e['state'] != 'done']
     number = {e['id']: n for n, e in enumerate(todo, 1)}
     points = {r['after']: r for r in out['releases'] if r['state'] != 'released'}
-    lines = [f"🏗️ {effort}: {len(todo)} to build, {len(out['tickets']) - len(todo)} done"]
+    lines = [f"🏗️ {effort}: {len(todo)} to build, {len(out['tickets']) - len(todo)} done"
+             + (f", read from {out['read_from']}" if base else '')]
     for e in out['tickets']:
         state = 'waits on ' + '; '.join(e['waits_on']) if e['waits_on'] else e['state']
         flow = ', '.join(name + (' (completes it)' if name in e['completes'] else '')
@@ -135,10 +168,4 @@ def render(items, effort: str, claims: dict[str, str] | None, today: dt.date, as
             waits = ('waits on ' + ', '.join(str(number[w]) for w in r['waits_on'])
                      if r['waits_on'] else r['state'])
             lines.append(f"     ⬆ release point {r['name']}: {waits}")
-    titles = {item_id(i.desc): short_title(i) for i in items}
-    if out['circle']:
-        lines.append('  ⚠️  these wait on each other: ' + ', '.join(titles[c] for c in out['circle']))
-    if todo and not out['tickets'][-1]['release']:
-        lines.append(f"  ⚠️  the last ticket, `{out['tickets'][-1]['title']}`, has no release "
-                     'point: nothing takes it to the base branch')
-    return 0, '\n'.join(lines)
+    return 0, '\n'.join(lines + [f'  ⚠️  {said}' for said in out['warnings']])

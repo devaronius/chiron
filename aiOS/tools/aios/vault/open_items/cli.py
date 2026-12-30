@@ -181,8 +181,8 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
 
     if args.build:
         code, text = render_build(items, args.build, None, today, args.json,
-                                  self_handle=self_handle)
-        print(text)
+                                  self_handle=self_handle, base=vault.base_ref)
+        print(text, file=sys.stderr if code else sys.stdout)
         return code
 
     if args.frontier:
