@@ -49,7 +49,7 @@ You are a **dispatcher**. A builder writes the code, the `inspector` reviews it,
 | **Builder** | which agent builds, how it gets a worktree, and the project's steps from a ticket to an open PR |
 | **Release PR** | how the PR into the base branch is opened, and what its body must carry |
 | **Base branch** | how the base branch is brought into the effort branch: a job that does it, or the builder's steps for a PR that does, from a branch of its own |
-| **Work item** | the standing ticket for a PR that has none of its own (the base branch brought in, questions for the map). The `inspector` approves no PR without a work item |
+| **Work item** | the standing ticket for a PR that has none of its own (the base branch brought in, questions for the map), which that PR links. It has acceptance criteria that such a PR can meet, for example *the base branch is in, and nothing else changed* and *each question is an item on the map*: the `inspector` approves no PR without a work item, or whose work item has no criteria |
 | **Protected files** *(optional)* | the paths only a person may merge |
 
 **The merge script is the project's, and it checks the reports itself.** It merges only when all of these hold, and says which one does not:
@@ -63,7 +63,7 @@ You are a **dispatcher**. A builder writes the code, the `inspector` reviews it,
 - No release PR of the effort is open, unless this PR is such a fix.
 - **A PR that only brings the base branch in** needs the review, the target, a head that is not behind and no protected file, and nothing else. It is one when every commit of its own is a merge: `git rev-list --no-merges <head> ^<effort branch> ^<base branch>` prints nothing. So a finding on it is fixed in the merge commit itself, by making that merge again. It may merge while a release PR is open, and it is merged **with a merge commit**: squashed, git forgets that the base is in, and the same conflicts come back.
 - Any other PR without a ticket of its own changes only vault notes.
-- The diff touches no protected file.
+- The diff touches no protected file. On a PR that brings the base branch in, only one that differs from the base's own copy counts.
 
 ## The state
 
@@ -104,7 +104,7 @@ Time and tokens are what the harness reports for each agent. What it does not re
 3. **Find the `go`.** With none in the live notes and none from the owner in this session, show the list and ask for it. Write a new one down with the id of every ticket it covers.
 4. **Pick up what is open,** from the live notes and the open PRs into the effort branch:
    - **A ticket with a PR**: go to the step it has reached. Its rounds count on from the last `round` line after its last `resume`. When `pr.py verdict` has no review of that line's commit, its inspection was cut off: inspect again under the same number.
-   - **A `recording` line with no `recorded` or `refused` after it**: wait for a testbench that is still running. Otherwise read `evidence.py result` for that commit. A package there is the one it attached, when no earlier line names that flow and commit: write its `recorded` line. With none there, record again.
+   - **A `recording` line with no `recorded` or `refused` after it**: wait for a testbench that is still running. Otherwise read `evidence.py result` for that commit. A package there is the one it attached, when no earlier line names that flow and commit: write its `recorded` line. With an earlier line you cannot tell which recording it is, so treat it as refused. With no package there, record again.
    - **A ticket set `aside` and not resumed**: leave its PR alone.
    - **A `build` line with no PR**: its builder may still be running. Wait for it when the harness shows that it is; otherwise dispatch a new one on the same branch.
    - **A release PR**: the branch is [frozen](#release).
@@ -154,7 +154,7 @@ Write the `round` line, then dispatch a **fresh `inspector`** with the PR number
 
 ### 4. Record, when the ticket completes a flow
 
-Only when `completes` names a flow; with more than one, each is recorded. Write the `recording` line, then dispatch the `testbench` with the flow's name, every ticket of it (`flows` in the JSON) with its criteria as `pr.py story` gives them, the PR's branch, and the PR's head sha. Say whose branch it is: this ticket's own, not merged yet, into the effort branch, which holds the flow's other tickets.
+Only when `completes` names a flow; with more than one, each is recorded. **A fix to merged work** is recorded too, before it merges, for each of its ticket's `flows`; when it changes nothing a recording shows, write its `unchanged` line instead. Write the `recording` line, then dispatch the `testbench` with the flow's name, every ticket of it (`flows` in the JSON) with its criteria as `pr.py story` gives them, the PR's branch, and the PR's head sha. Say whose branch it is: this ticket's own, not merged yet, into the effort branch, which holds the flow's other tickets.
 
 - **Attached, and no criterion `fails`**: write the `recorded` line, send the owner the recording, and go on without waiting for an answer.
 - **Attached, and a criterion `fails`**: write the `recorded` line. The builder gets the report and fixes it. The push is a new commit, so it starts the next round at step 3 and is recorded again.
@@ -191,13 +191,12 @@ End your turn. The answers and new tickets reach the map through planning, in a 
 
 At a release point that is `ready`, its ticket and all before it are done and no flow is half built.
 
-**Every flow this release brings has a `recorded` line first.** One has none when its last ticket was scoped out, since nothing completed it (`--build` warns). Record it as in step 4, on the effort branch, under one of its tickets. A criterion that `fails` is a fix to that ticket, built and merged by the steps above, and then recorded again. A refused recording sets that ticket aside, and holds the release until the owner has acted.
-
 1. **Bring the base branch in first,** as the project's note says, when it has moved. After a release that was merged as one commit it always has.
-2. **Open the PR from the effort branch into the base branch,** as the project's note says. Its body names each ticket, each flow with its recording, **every `gap` with its reason** (`evidence.py result`), and what was set aside. Write the `release` line and tell the owner.
-3. **The effort branch is now frozen.** Two things may merge into it, by the steps above: a fix that answers a finding on this PR, with its flow recorded again unless it changes nothing a recording shows; and the base branch, when the PR conflicts with it.
-4. **After each merge, tell the owner which commits came after their last look.** A tracker may keep an approval across a push.
-5. **Meanwhile one next ticket** may go through steps 1 to 4, and then waits.
+2. **See that every flow this release brings has a `recorded` line.** One has none when its last ticket was scoped out, since nothing completed it (`--build` warns). Record it as in step 4, on the effort branch, under one of its tickets. A criterion that `fails` is a fix to that ticket, built, recorded and merged by the steps above. A refused recording sets that ticket aside, and holds the release until the owner has acted.
+3. **Open the PR from the effort branch into the base branch,** as the project's note says. Its body names each ticket, each flow with its recording, **every `gap` with its reason** (`evidence.py result`), and what was set aside. Write the `release` line and tell the owner.
+4. **The effort branch is now frozen.** Two things may merge into it, by the steps above: a fix that answers a finding on this PR, with its flow recorded again unless it changes nothing a recording shows; and the base branch, when the PR conflicts with it.
+5. **After each merge, tell the owner which commits came after their last look.** A tracker may keep an approval across a push.
+6. **Meanwhile one next ticket** may go through the build's steps 1 to 4, and then waits.
 
 The owner reviews, approves and merges. **Done when** `--build` shows the point `released`, which ends the freeze. Bring the waiting ticket's branch up to the effort branch. The new head needs a new review, so write its `resume` line first: its rounds start again at 1.
 

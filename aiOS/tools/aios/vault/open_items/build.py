@@ -144,9 +144,10 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
                                 f'(`{short_title(other)}`): one map must hold all of it')
     covered = max((at for (_, at), r in zip(points.values(), releases)
                    if r['state'] != 'released'), default=-1)
-    # A person's item with no flow is an act outside the code, such as a console setting.
+    # A person's item with no flow and no ticket is an act outside the code, such as a setting.
     late = next((it for it in tickets[covered + 1:] if (it.home, it.status) != ('done', 'done')
-                 and (it.flows or it.assignee.strip().lower() in ('', AGENT))), None)
+                 and (it.flows or ticket_of(it.desc)
+                      or it.assignee.strip().lower() in ('', AGENT))), None)
     if late:
         warnings.append(f'no release point from `{short_title(late)}` on: nothing takes it to '
                         'the base branch')
