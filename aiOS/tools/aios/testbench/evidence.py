@@ -58,7 +58,9 @@ Trackers (`agents.testbench.tracker`):
 
 Re-running `attach` for the same flow and commit adds nothing a ticket already carries:
 each comment ends in a key line (on ADO the attachment relation carries it too), and a
-ticket that holds it is skipped; a run cut off halfway is finished, not doubled.
+ticket that holds it is skipped; a run cut off halfway is finished, not doubled. It refuses
+when another recording of the same flow and commit is stored: `result` reads the stored one,
+so saying `attached` over it would hide what the new one shows.
 """
 from __future__ import annotations
 
@@ -77,6 +79,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
+from http.client import HTTPException
 
 from aios.core.config import Config
 
@@ -141,14 +145,25 @@ class EvidenceError(Exception):
 # ---------------------------------------------------------------- the package
 
 
+def _parse(text: str | bytes) -> dict:
+    """A manifest's JSON. A key written twice is refused: JSON keeps the last, and a verdict
+    must not depend on which that is."""
+    def once(pairs):
+        for name in (names := [k for k, _ in pairs]):
+            if names.count(name) > 1:
+                raise ValueError(f'it writes {name!r} twice')
+        return dict(pairs)
+    return json.loads(text, object_pairs_hook=once)
+
+
 def load(package: pathlib.Path) -> dict:
     path = package / 'manifest.json'
     try:
-        return json.loads(path.read_text(encoding='utf-8'))
+        return _parse(path.read_text(encoding='utf-8'))
     except OSError:
         raise EvidenceError(f'no manifest.json in {package}') from None
     except ValueError as error:
-        raise EvidenceError(f'{path} is not JSON: {error}') from None
+        raise EvidenceError(f'{path} is not usable JSON: {error}') from None
 
 
 def shot(ticket: str, ac: str) -> str:
@@ -442,7 +457,10 @@ def authorization() -> str:
 def http(method: str, url: str, data: bytes | None = None,
          content_type: str = 'application/json') -> dict:
     raw = _send(method, url, data, content_type, 'application/json')
-    return json.loads(raw.decode()) if raw else {}
+    try:
+        return json.loads(raw.decode()) if raw else {}
+    except ValueError as error:
+        raise EvidenceError(f'{method} {url} answered no JSON: {error}') from None
 
 
 def download(url: str) -> bytes:
@@ -466,6 +484,8 @@ def _send(method: str, url: str, data: bytes | None, content_type: str, accept: 
             return raw
     except urllib.error.HTTPError as e:
         raise EvidenceError(f'HTTP {e.code} on {method} {url}: {e.read().decode()[:300]}') from None
+    except HTTPException as e:
+        raise EvidenceError(f'{method} {url} broke off: {e!r}') from None
 
 
 class Ado:
@@ -581,6 +601,7 @@ class GitHub:
 
     def upload(self, zip_path: pathlib.Path, manifest: dict) -> str:
         tag = f'testbench/{slug(manifest)}'
+        stored = True
         try:
             data = json.loads(self.run(['release', 'view', tag, '--json', 'assets']))
         except EvidenceError:
@@ -592,8 +613,11 @@ class GitHub:
                       '--notes', f'Evidence for flow {manifest["flow"]} at {manifest["commit"]}. '
                                  f'Recorded by the testbench, which never approves.'])
             data = json.loads(self.run(['release', 'view', tag, '--json', 'assets']))
+            stored = False
         for asset in data.get('assets') or []:
             if asset.get('name') == zip_path.name:
+                if stored:   # by an earlier run, perhaps one that never got to its comments
+                    _refuse_other(manifest, self.download(tag), f'release {tag}')
                 return asset['url']
         raise EvidenceError(f'release {tag} exists without {zip_path.name}; '
                             f'remove the draft and attach again')
@@ -741,6 +765,10 @@ def attach(package: pathlib.Path, client) -> list[str]:
                             + '; '.join(found))
     needle = key(manifest)
     tickets = [str(t['id']) for t in manifest['tickets']]
+    for ticket in tickets:
+        for line, where in client.packages(ticket):
+            if line == needle:
+                _refuse_other(manifest, client.download(where), f'{ticket}, {where}')
     todo = [t for t in tickets if not client.carries(t, needle)]
     done = [f'{t}: already carries this flow at this commit' for t in tickets if t not in todo]
     if not todo:
@@ -754,15 +782,28 @@ def attach(package: pathlib.Path, client) -> list[str]:
     return done
 
 
-def _result(ticket: str, line: str, data: bytes) -> dict:
-    """What the package under key [line] says, held to the same rules as `check`."""
+def _stored(line: str, data: bytes, where: str) -> dict:
+    """The manifest in the uploaded package [data], stored at [where] under key [line]."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            manifest = json.loads(zf.read(f'{slug(KEY.fullmatch(line).groupdict())}/manifest.json'))
+            manifest = _parse(zf.read(f'{slug(KEY.fullmatch(line).groupdict())}/manifest.json'))
         if not isinstance(manifest, dict):
             raise ValueError('its manifest is not an object')
-    except (zipfile.BadZipFile, KeyError, ValueError) as error:
-        raise EvidenceError(f'the package `{line}` on {ticket} cannot be read: {error}') from None
+    except (zipfile.BadZipFile, zlib.error, EOFError, KeyError, ValueError, RuntimeError) as error:
+        raise EvidenceError(f'the package `{line}` on {where} cannot be read: {error}') from None
+    return manifest
+
+
+def _refuse_other(manifest: dict, data: bytes, where: str) -> None:
+    if _stored(key(manifest), data, where) != manifest:
+        raise EvidenceError(f'another recording of this flow at this commit is stored on {where}, '
+                            f'and `result` reads that one. A person removes it there first, or '
+                            f'the flow is recorded at a new commit')
+
+
+def _result(ticket: str, line: str, data: bytes) -> dict:
+    """What the package under key [line] says, held to the same rules as `check`."""
+    manifest = _stored(line, data, ticket)
     found, criteria = _claims(manifest)
     if not found and key(manifest) != line:
         found = ['its manifest names another flow or commit']

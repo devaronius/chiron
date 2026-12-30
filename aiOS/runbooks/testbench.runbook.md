@@ -132,7 +132,7 @@ Use the sha you were given, or the one `rev-parse` printed. Write the full sha d
 
 **Confirm the commit carries every ticket.** For each one, `git log --oneline <sha> --grep '(<ticket>)'` must find the commit that merged it. The project's note names another way when its merge commits do not carry the ticket number. A ticket the commit does not carry stops the run: report which, and record nothing. A flow recorded without one of its tickets answers a question nobody asked.
 
-**On a ticket's own branch**, that ticket is carried by its own commits, `git log --oneline origin/<the branch it merges into>..<sha>`, which must list at least one; the check above covers the flow's other tickets, unchanged. Record at the branch's tip: the merge is judged on the commit you name, so a push after your recording needs a new one.
+**On a ticket's own branch**, that ticket is carried by its own commits, `git log --oneline origin/<the branch it merges into>..<sha>`, which must list at least one; the check above covers the flow's other tickets, unchanged. The merge is judged on the commit you name, so a push after your recording needs a new one. When the sha you were given is no longer the branch's tip, record at it all the same and say so in your report.
 
 ### 2. Make a test bed
 
@@ -191,7 +191,7 @@ It names every criterion with neither screenshot, excerpt nor gap, each one whos
 python3 aiOS/tools/testbench/evidence.py attach --package <scratchpad>/tb-evidence-<flow>
 ```
 
-It refuses a package `check` refuses, uploads the zip **once** and puts it on **every ticket** in the flow, each with one comment: the flow, the commit, the link, how the timings were taken, how many gaps, and that the verdict is the owner's. It moves no ticket. Run again for the same flow and commit, it skips a ticket that already carries the package.
+It refuses a package `check` refuses, uploads the zip **once** and puts it on **every ticket** in the flow, each with one comment: the flow, the commit, the link, how the timings were taken, how many gaps, and that the verdict is the owner's. It moves no ticket. Run again for the same flow and commit, it skips a ticket that already carries the package. **It refuses when another recording of that flow and commit is stored**, whose verdicts or gaps differ from yours: report both, and leave the stored one to a person.
 
 On `ado` the zip is a work-item attachment on each ticket; on `github`, which cannot attach a file to an issue, it is the asset of a draft release tagged `testbench/<flow>-<sha7>`, visible to the repository's writers.
 
@@ -200,7 +200,7 @@ On `ado` the zip is a work-item attachment on each ticket; on `github`, which ca
 `report.md` in the package and your closing message carry the same **seven sections, in this order**, each present even when empty ("none"):
 
 1. **Flow and commit.** The flow, every ticket in it, the branch and the full sha, and how you confirmed the commit carries each ticket.
-2. **Criteria.** One line per criterion: `<ticket>-<ac>`, its verdict as in the manifest, and one line on what its screenshot or excerpt shows. A `fails` says which of the two it was: what the criterion asked and what the screen shows instead, or `shown on screen, but the log has an error`, with the excerpt named.
+2. **Criteria.** One line per criterion: `<ticket>-<ac>`, its verdict as in the manifest, and one line on what its screenshot or excerpt shows. A `fails` says which it was: what the criterion asked and what the screen shows instead; `shown on screen, but the log has an error`, with the excerpt named; or `blocked by the app`, and by what.
 3. **Log findings.** Each exception, framework error, crash, ANR and failed request, with its step and its excerpt under `logs/`. Or "none", and whether the log was read whole; "not taken" when the device CLI has no log.
 4. **Seen outside the criteria.** What the run showed that no criterion covers (a button that does nothing, a screen that does not leave): what, at which step, and its evidence (a frame's second, a screenshot or an excerpt), each marked *unverified*. It changes no criterion's line, and you file nothing: a person decides whether it becomes a bug.
 5. **Timings.** What you measured and on what (`profile build on a Pixel 8`, `debug build on a simulator`), the frame build and raster times and the jank count where you have them, and for a simulator that they are not the app's real performance. Or "none taken", and why.
