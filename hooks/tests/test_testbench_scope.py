@@ -868,6 +868,8 @@ class TestEvidenceClient(ScopeCase):
                         f'python3 {CLIENT} attach --pack {PACKAGE}',
                         f'python3 {CLIENT} attach --package {PACKAGE} --ticket 12',
                         f'python3 {CLIENT} attach --package {PACKAGE} --state Done',
+                        # The merge script reads it, not the testbench (chiron#233).
+                        f'python3 {CLIENT} result --ticket 12',
                         f'python3 {CLIENT} --package {PACKAGE} attach'):
             self.assertRefused(command)
 
