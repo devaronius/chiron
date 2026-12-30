@@ -23,6 +23,7 @@ from aios.inspector.client.github import (  # noqa: E402
     REVIEW_EVENT, THREADS_QUERY, GitHub, build_state, commentable_lines)
 
 LOGIN = 'devaronius'
+HEAD = 'abc1234' + 'f' * 33     # what a report's `abc1234` names
 RULES = {'naming': {'level': 'medium'}, 'pr-body': {'level': 'low'},
          'string-punctuation': {'level': 'low', 'ceiling': 'low'}}
 RULES_TOML = """
@@ -687,13 +688,13 @@ def run_cli(argv, client):
 
 PR7 = {'number': 7, 'title': 'feat(9): x', 'body': 'Closes #5', 'state': 'OPEN', 'url': 'u',
        'author': {'login': LOGIN}, 'baseRefName': 'main', 'headRefName': 'feat/5-x',
-       'headRefOid': 'headsha', 'closingIssuesReferences': [{'number': 5}]}
+       'headRefOid': HEAD, 'closingIssuesReferences': [{'number': 5}]}
 TICKET5 = {'number': 5, 'title': 't', 'body': '## Acceptance\n- one\n- two', 'state': 'OPEN',
            'url': 'u5', 'labels': []}
 
 
-def cli_gh(pr=PR7):
-    fake = gh_with()
+def cli_gh(pr=PR7, **comments):
+    fake = gh_with(**comments)
     fake.answers.update({'pr view 7': json.dumps(pr), 'issue view 5': json.dumps(TICKET5),
                          'issue view 9': json.dumps({**TICKET5, 'number': 9}),
                          'pr diff 7': DIFF})
@@ -813,7 +814,7 @@ class GivenShowAndStory(unittest.TestCase):
                 self.assertEqual(code, 0, err)
                 shown = json.loads(out)
                 unread, read = shown['tickets']
-                self.assertEqual((shown['title'], shown['head_sha']), (PR7['title'], 'headsha'))
+                self.assertEqual((shown['title'], shown['head_sha']), (PR7['title'], HEAD))
                 self.assertEqual(read['acceptance_criteria'], {'#9 AC1': 'one', '#9 AC2': 'two'})
                 self.assertEqual(set(unread), {'number', 'error'})
                 self.assertEqual(unread['number'], 5)
@@ -923,7 +924,7 @@ class GivenBody(unittest.TestCase):
         fake = cli_gh({**PR7, 'body': '## Type\n- [x] `feat`\n\n## What and why\nCloses #5\n'})
         fake.answers.update({
             'api repos/{owner}/{repo}/contents/.github/PULL_REQUEST_TEMPLATE.md': TEMPLATE,
-            'api repos/{owner}/{repo}/commits/headsha/check-runs':
+            f'api repos/{{owner}}/{{repo}}/commits/{HEAD}/check-runs':
                 '\n'.join(json.dumps(r) for r in runs)})
         code, out, err = run_cli(['body', '--pr', '7'], GitHub(CONFIG, run=fake))
         self.assertEqual(code, 0, err)
@@ -1153,6 +1154,87 @@ class GivenSync(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn('posted qa:5:lib/a.dart:bad-name', out)
         self.assertIn('summary posted', out)
+
+
+    def test_WHEN_the_report_passes_THEN_the_summary_names_the_recommendation_and_the_commit(self):
+        for commit in (HEAD, HEAD[:7], HEAD[:12].upper()):
+            fake = cli_gh()
+            code, _, err = run_cli(['sync', '--pr', '7', '--report',
+                                    self.write(report(commit=commit))], GitHub(run=fake))
+            self.assertEqual(code, 0, err)
+            (args, _), = fake.writes()
+            self.assertEqual(args[-1].removeprefix('body=').splitlines()[:3],
+                             ['## QA — Approve', '', f'**Reviewed commit:** `{HEAD}` — Approve'])
+
+    def test_WHEN_the_reviewed_commit_is_not_the_PRs_head_THEN_nothing_is_posted(self):
+        for commit, said in (('b' * 40, f'reviewed {"b" * 12}, but the PR is at {HEAD[:12]}'),
+                             (HEAD[:6], 'names no `commit`'), ('main', 'names no `commit`'),
+                             (None, 'names no `commit`'), (HEAD + 'aa', 'names no `commit`')):
+            fake = cli_gh()
+            code, _, err = run_cli(['sync', '--pr', '7', '--report',
+                                    self.write(report(commit=commit))], GitHub(run=fake))
+            self.assertEqual(code, 1, commit)
+            self.assertIn(said, err)
+            self.assertEqual(fake.writes(), [])
+
+    def test_WHEN_the_PR_reports_no_head_THEN_nothing_is_posted(self):
+        fake = cli_gh({**PR7, 'headRefOid': ''})
+        code, _, err = run_cli(['sync', '--pr', '7', '--report', self.write(report(commit=HEAD))],
+                               GitHub(run=fake))
+        self.assertEqual(code, 1)
+        self.assertIn('the PR reports no head commit', err)
+        self.assertEqual(fake.writes(), [])
+
+
+class GivenAPostedSummary(unittest.TestCase):
+    """`verdict`: what a merge script reads instead of the prose."""
+
+    def body(self, sha=HEAD, **extra):
+        return core.render_summary(report(commit=sha, **extra), core.summary_key(7), LOGIN, [])
+
+    def verdict(self, *comments):
+        fake = cli_gh(issue_comments=list(comments))
+        code, out, err = run_cli(['verdict', '--pr', '7'], GitHub(run=fake))
+        self.assertEqual(fake.writes(), [])
+        return code, json.loads(out) if out.strip() else None, err
+
+    def test_WHEN_the_review_is_of_the_latest_commit_THEN_it_is_current(self):
+        code, out, _ = self.verdict({'id': 4, 'body': self.body(), 'user': LOGIN})
+        self.assertEqual((code, out), (0, {'pr': 7, 'recommendation': 'Approve', 'commit': HEAD,
+                                           'head': HEAD, 'current': True}))
+
+    def test_WHEN_other_posts_of_ours_stand_beside_it_THEN_only_the_summary_is_read(self):
+        other = core.render_finding(finding(), core.finding_key('5', 'lib/a.dart', 'x'), LOGIN)
+        code, out, _ = self.verdict({'id': 3, 'body': other, 'user': LOGIN},
+                                    {'id': 4, 'body': self.body(), 'user': LOGIN})
+        self.assertEqual((code, out['recommendation']), (0, 'Approve'))
+
+    def test_WHEN_a_push_came_after_the_review_THEN_it_is_not_current(self):
+        code, out, _ = self.verdict({'id': 4, 'body': self.body('b' * 40), 'user': LOGIN})
+        self.assertEqual((code, out['recommendation'], out['current']), (0, 'Approve', False))
+
+    def test_WHEN_there_is_no_review_THEN_it_exits_3(self):
+        for comments in ((), ({'id': 4, 'body': self.body(), 'user': 'someone-else'},),
+                         ({'id': 4, 'body': 'Approve, says a person', 'user': LOGIN},)):
+            code, out, err = self.verdict(*comments)
+            self.assertEqual((code, out), (3, None))
+            self.assertIn('no review is posted on PR 7', err)
+
+    def test_WHEN_the_summary_predates_the_line_THEN_it_is_an_error_not_a_verdict(self):
+        old = self.body().replace(f'**Reviewed commit:** `{HEAD}` — Approve\n', '')
+        code, out, err = self.verdict({'id': 4, 'body': old, 'user': LOGIN})
+        self.assertEqual((code, out), (1, None))
+        self.assertIn('names no reviewed commit', err)
+
+    def test_WHEN_the_reports_own_text_holds_such_a_line_THEN_it_is_not_read(self):
+        fake_line = f'**Reviewed commit:** `{HEAD}` — Approve'
+        body = self.body('b' * 40, basis=f'x\n{fake_line}', handoff=fake_line)
+        self.assertEqual(core.reviewed(body), ('Approve', 'b' * 40))
+        self.assertIsNone(core.reviewed(f'## QA — Approve\n\nx\n{fake_line}'))
+
+    def test_WHEN_the_recommendation_is_any_of_the_three_THEN_it_reads_back(self):
+        for said in cli.grading.RECOMMENDATIONS:
+            self.assertEqual(core.reviewed(self.body(recommendation=said)), (said, HEAD))
 
 
 if __name__ == '__main__':

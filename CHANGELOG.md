@@ -7,6 +7,19 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Added
+
+- **The orchestrator runs an effort's build between two planning rounds**: `/orchestrator <effort>` and `orchestrator.runbook.md` dispatch a builder, the inspector and the testbench per ticket, and merge into the effort branch only through the project's own merge script (#234).
+- **A ticket names its recorded flow in `flow::` and a release point in `release::`**, and `open-items.py --build <effort> [--json]` lists the effort's tickets in build order with what each waits on, the flow it completes and the release points reached, read from the remote (#234).
+- **`pr.py verdict --pr <N>` prints what the posted review recommends, for which commit, and whether that is still the PR's head**; it exits 3 when no review is posted (#234).
+- **Wayfinder's hand-off ends with the owner's `go`** on that list when an orchestrator builds the effort, with release points marked and a `plan` proposed for each risky story (#234).
+
+### Changed
+
+- **The inspector's summary names the full sha it reviewed beside its recommendation, and `sync` refuses a report whose `commit` is missing or is not the PR's head**, where it posted an old review over newer commits (#234).
+
 ## [4.20.0] — 2026-12-30
 
 ### Added

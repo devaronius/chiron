@@ -3,7 +3,7 @@ up: []
 tags: ["runbook", "inspector", "orchestrator", "qa"]
 related: ["[[inspector.runbook]]", "[[skill-map]]"]
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-30
 sources: ["https://github.com/devaronius/chiron/issues/122", "https://github.com/devaronius/chiron/issues/173"]
 aliases: ["Review Orchestrator Runbook", "review orchestrator", "sharded review"]
 ---
@@ -88,7 +88,7 @@ python3 aiOS/tools/inspector/grading.py <scratchpad>/findings-<N>.json --pr <N>
 python3 aiOS/tools/inspector/pr.py sync --pr <N> --report <scratchpad>/findings-<N>.json
 ```
 
-Pass every report that exists. **When `merge` refuses one report by name** for a malformed finding, dispatch that shard again, once, as in Step 2, and merge again. **When it refuses a shard that reviewed another head**, the PR moved mid-review: start again from Step 1, once, since the plan itself is stale. Any other refusal, and a second one, **is the review's outcome, not an obstacle**: report it verbatim and stop. Never edit a report or the merged file to get past one.
+Pass every report that exists. **When `merge` refuses one report by name** for a malformed finding, dispatch that shard again, once, as in Step 2, and merge again. **When it refuses a shard that reviewed another head, or `sync` says the PR has moved on**, the PR moved mid-review: start again from Step 1, once, since the plan itself is stale. Any other refusal, and a second one, **is the review's outcome, not an obstacle**: report it verbatim and stop. Never edit a report or the merged file to get past one.
 
 **Done when** `sync` has posted, or a refusal is in your report.
 

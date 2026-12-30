@@ -13,6 +13,7 @@ import sys
 # aiOS/ going to the repo root is a one-file change rather than a hunt.
 from aios.core.config import REPO_ROOT
 from aios.core.git import Git, GitError
+from aios.vault.open_items.build import render as render_build
 from aios.vault.open_items.claims import claim, read_claims, release, release_claims
 from aios.vault.open_items.dispatch import render as render_dispatch
 from aios.vault.open_items.flow import (
@@ -66,6 +67,11 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
                          "research to a researcher, a person's item to a thread, the "
                          f"queue's to the queue. Reads {vault.base_ref} unless --ref "
                          "says otherwise. With --json, as JSON.")
+    ap.add_argument("--build", metavar="EFFORT",
+                    help="List one effort's tickets in build order: what each waits on, its "
+                         "flow and whether it completes it, and which release points are "
+                         f"reached. Reads {vault.base_ref}, and the effort's own branch from "
+                         "there. With --json, as JSON.")
     ap.add_argument("--coverage", metavar="EFFORT",
                     help="Check an effort note's ## Backbone: every step has a story "
                          "link or a waiver, no slug repeats. Exit 1 otherwise.")
@@ -100,13 +106,14 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
     self_handle = str(vault.config["assignees"].get("self", "")).strip().lower()
     today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
     ref = args.ref
-    if args.dispatch and not ref:
+    if args.build or args.dispatch and not ref:
         # Read as committed on the base branch: that is where a researcher reads its item
         # and where a new thread's worktree starts, so an item still uncommitted here
-        # would be dispatched to an agent that cannot find it.
+        # would be dispatched to an agent that cannot find it. A build is read there always:
+        # an old checkout shows a finished ticket as ready, and what the base has is released.
         ref = vault.base_ref
     try:
-        items = scan(today, vault.source, ref=ref, base=vault.base_ref)
+        items = scan(today, vault.source, ref=ref, base=vault.base_ref, pushed=bool(args.build))
     except GitError as exc:
         # Loud, but a message rather than a traceback: an empty vault would read as
         # nothing being due, and a missing ref is a setup slip the user fixes.
@@ -170,6 +177,12 @@ def main(argv: list[str] | None = None, vault: Vault | None = None) -> int:
                                      self_handle=self_handle, me=_me(vault),
                                      source_rel=vault.rel("vault"))
         print(text)
+        return code
+
+    if args.build:
+        code, text = render_build(items, args.build, None, today, args.json,
+                                  self_handle=self_handle, base=vault.base_ref)
+        print(text, file=sys.stderr if code else sys.stdout)
         return code
 
     if args.frontier:

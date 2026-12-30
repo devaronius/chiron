@@ -105,13 +105,15 @@ so you keep asking for outcomes rather than naming tools.
 | "grill me on this plan" | `grilling` |
 | "grill me, and write down what we settle" | `grill-with-docs` — type it, see below |
 | "chart what we still have to decide before building this" / "refine this Feature into stories" | `wayfinder` |
+| "build this effort, now that it is planned" | `orchestrator` — type it, see below |
 | "write a skill / runbook / map for this" | `writing-for-agents` |
 | "draw the architecture of this as C4" | `c4-diagrams` |
 
-Two wrappers are yours to invoke by name rather than the model's to pick: **`grill-me`** for a
+Three skills are yours to invoke by name rather than the model's to pick: **`grill-me`** for a
 plain grilling session, **`grill-with-docs`** to also capture what the interview settles as
-vault notes. From the plugin they are `/chiron-productivity:grill-me`; installed into a
-repo by the vault installer, plain `/grill-me`. For the whole diagnose-and-fix sweep, delegate
+vault notes, and **`orchestrator`** to run an effort's build (§ *The orchestrator*). From the
+plugin the first is `/chiron-productivity:grill-me`; installed into a repo by the vault
+installer, plain `/grill-me`. For the whole diagnose-and-fix sweep, delegate
 to the **librarian** subagent instead — it reshapes what exists and never authors knowledge.
 
 Prefer to drive it yourself, no agent involved?
@@ -164,7 +166,7 @@ is a compiled layer: short, single-purpose, source-traceable notes with a
 | `note-review.py` | Is *this one note* good? |
 | `wiki-sync.py` | Is the compiled wiki stale? (lives in `tools/wiki/`, with `wiki-find.py`, which searches the catalog) |
 | `research-capture.py` | Does this new note pass, and where does it belong? |
-| `open-items.py` | Writes the gitignored ledger `open-items.local.md`, prints one lane (`--lane`) for a human or a hook, and claims, charts and dispatches an effort's items (`--claim`, `--frontier`, `--flow`, `--dispatch`) |
+| `open-items.py` | Writes the gitignored ledger `open-items.local.md`, prints one lane (`--lane`) for a human or a hook, and claims, charts and dispatches an effort's items (`--claim`, `--frontier`, `--flow`, `--dispatch`), and lists its tickets in build order (`--build`) |
 | `research.py`, `finish-research.py` | Publish a researcher's findings note, and finish its branch for the librarian |
 | `verify-claims.py` | Re-measures what a note claims, and fails when a number has moved |
 | `vault-report.py` | Rolls the above into one report for the librarian's sweep |
@@ -205,6 +207,26 @@ author*). The inspector runs it on its own report in either mode, and your clien
 before posting. The rule file is seeded: the floors are your team's call. An upgrade adds
 a rule new to your vault (MERGE) and never changes one already there; a rule chiron changed
 that you never edited comes up as REVIEW, and a rule you deleted stays deleted.
+
+### The orchestrator
+
+`/orchestrator <effort>` runs the build of one effort between two planning rounds, from a
+top-level session: a fresh builder per ticket, the `inspector` on each pull request, the
+`testbench` when a ticket completes a flow, and a merge into the effort branch. The owner says
+`go` to the ticket list (`open-items.py --build <effort>`), answers what was set aside in one
+sitting, and alone merges into the base branch. The procedure is
+`aiOS/runbooks/orchestrator.runbook.md`.
+
+It stops and says so until the project brings two things:
+
+- **a merge script** that checks the reports itself. `pr.py verdict --pr <N>` gives the review
+  and whether it is for the latest commit, `evidence.py result --ticket <id> --commit <sha>`
+  each criterion's verdict, and `open-items.py --build <effort> --json` which ticket completes
+  a flow;
+- **its facts**, in `aiOS/runbooks/local/orchestrator.md`: that script, the live notes, the stop
+  file, the builder and the release pull request.
+
+The runbook's *What the project brings* lists both in full.
 
 ### Wiring the hooks
 
@@ -256,7 +278,7 @@ wiring as well as the hooks.
 ### The inspector's pull-request client
 
 Reviewing a PR (the inspector's mode 2) goes through `aiOS/tools/inspector/pr.py`: the verbs
-`show`, `story`, `diff`, `tree`, `body`, `policy`, `threads`, `shard`, `merge` and `sync`, on a tracker-neutral core with
+`show`, `story`, `diff`, `tree`, `body`, `policy`, `threads`, `shard`, `merge`, `verdict` and `sync`, on a tracker-neutral core with
 one adapter per tracker. **GitHub** goes through `gh`, so it posts as whoever `gh` is logged
 in as. **Azure DevOps** goes through its REST API, with a token from `SYSTEM_ACCESSTOKEN`
 (a pipeline), `AZURE_DEVOPS_EXT_PAT`, or the macOS Keychain (service `ado-pat`, account

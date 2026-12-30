@@ -28,6 +28,9 @@ FOLLOW_UP = 'qa:followup:'
 # what tells a key from text that quotes one.
 KEY_RE = re.compile(r'<!--\s*(qa:[^\s<>:]+:(?:.+?:)?[a-z0-9-]*)\s*-->')
 SLUG_RE = re.compile(r'[^a-z0-9]+')
+# The summary's second line of text, always there: what was recommended, for which commit.
+REVIEWED = '**Reviewed commit:** `{commit}` — {recommendation}'
+REVIEWED_RE = re.compile(r'\*\*Reviewed commit:\*\* `([0-9a-f]{40})` — (.+)')
 
 SEVERITIES = ('critical', 'high', 'medium', 'low', 'note')
 POSTED = ('critical', 'high', 'medium', 'low')  # notes fold into the summary
@@ -146,6 +149,7 @@ def render_summary(report: dict, key: str, login: str, unanchored: list[dict],
     counts = {s: sum(f['severity'] == s for f in report['findings']) for s in SEVERITIES}
     lines = [
         f'## QA — {report["recommendation"]}', '',
+        REVIEWED.format(**report),
         f'**Verified against:** {report["basis"]}',
         f'**Tests:** {report["tests"]}',
     ]
@@ -190,6 +194,17 @@ def render_summary(report: dict, key: str, login: str, unanchored: list[dict],
     lines += ['', 'The vote is not mine to cast — a human decides this PR.', '',
               signature(login), '', f'<!-- {key} -->']
     return '\n'.join(lines)
+
+
+def reviewed(body: str) -> tuple[str, str] | None:
+    """(recommendation, full sha) of a posted summary, or None when it names no commit.
+
+    Read off its one place, directly under the heading: the rest of the summary is the
+    report's own text, which may quote such a line.
+    """
+    lines = [line.strip() for line in (body or '').splitlines() if line.strip()]
+    found = REVIEWED_RE.fullmatch(lines[1]) if len(lines) > 1 else None
+    return (found.group(2), found.group(1)) if found else None
 
 
 # ---------------------------------------------------------------- the sync plan
@@ -280,7 +295,7 @@ def plan_sync(report: dict, pr: int | str, login: str, mine: list[Posted],
         or min(group, key=lambda p: (p.resolved or last_action(p, login) == 'closed'))
         for ident, group in groups.items()}
     live, unanchored = set(), []
-    commit = report.get('commit') or 'the latest push'
+    commit = report['commit'][:12]
     back = f'{BACK} `{commit}`.\n\n{signature(login)}'
     noted = f'{NOTED} `{commit}` — nothing to change.\n\n{signature(login)}'
     still = f'{STILL} `{commit}`.\n\n{signature(login)}'

@@ -37,6 +37,7 @@ An open item in the effort note's `## Open items`, carrying more fields than an 
 - **`blocked-by::`** names a ticket (`#NNNNN`), or a whole effort on another map as `[[effort]]` when its work has no ticket yet. Never leave a blocker on another map as a `→` prose line: the task flow and the queue read only the field. The effort is done once its note says `status: shipped`, and both maps draw the edge.
 - **`title::`**: 3 to 6 words, the label the task flow draws. Write it when you type the question.
 - **`step::`**: the backbone step the question holds up, when surveying.
+- **`flow::`** and **`release::`**: on a story, never on a question. See [Hand off to the build](#hand-off-to-the-build).
 
 **An id is a hash of the description, so rewording an item breaks every `after::` that names it.** Put a correction on a `→ <date> <who>: …` line under the item instead; it leaves the id alone. When the question itself has changed, reword it and repoint every `after::` naming the old id in the same edit. A dangling `after::` holds its item off the frontier, and the ledger run (`python3 aiOS/tools/vault/open-items.py`) prints it as a `⚠️` line.
 
@@ -75,13 +76,19 @@ Run this when the user names an effort (its note's basename). Given none, ask wh
 ### Hand off to the build
 
 1. **Slice and confirm.** Propose the stories, each with its size and the stories it waits on, and wait for the human's yes. Then create them in the project's tracker, one confirmation for the batch.
-2. **One open item per story**, in the effort note: the deliverable, with the paths it touches; `Tracked as [#NNNNN]`; `[title:: …]`; `[needs:: task]`; the assignee the human chose (`agent` where the project lets an agent build it); an `[after:: <id>]` for **every fog question that decided it**; and `[blocked-by:: #NNNNN]` for each story it waits on, on this map or another, or `[blocked-by:: [[effort]]]` for an effort whose story does not exist yet. A ticket blocker counts as done once the vault items carrying it are done, an effort once its note says `status: shipped`.
+2. **One open item per story**, in the effort note: the deliverable, with the paths it touches; `Tracked as [#NNNNN]`; `[title:: …]`; `[needs:: task]`; the assignee the human chose (`agent` where the project lets an agent build it); an `[after:: <id>]` for **every fog question that decided it**; and `[blocked-by:: #NNNNN]` for each story it waits on, on this map or another, or `[blocked-by:: [[effort]]]` for an effort whose story does not exist yet. A story that changes the app also names the recorded flow it belongs to, `[flow:: <name>]`: the same name on every story of that flow, and the field repeated on a story that serves two. A ticket blocker counts as done once the vault items carrying it are done, an effort once its note says `status: shipped`.
    ```markdown
    - [ ] Add the terms reader page to the legal package, exported from its index. Tracked as [#5092](…). [title:: Terms reader page] [needs:: task] [after:: f044de30] [assignee:: agent] [blocked-by:: #5090] [status:: open] [raised:: 2026-11-25]
    ```
    The `after::` edges are what hang the story off its decisions. Without one the task flow draws it as a root, as if no grill came before it. Redraw (`open-items.py --flow <effort> --write`) and run the ledger: it prints a `⚠️` line for a ticketed story with neither `after::` nor `blocked-by::`.
 3. **Split every human act into its own item**, assigned to that human and blocked by the story it follows: a console setting, a check on a device or a build, anything the project keeps out of agent work. Route the work to its builder and the human part to the person. Never route a whole story to a person for one step of it.
-4. **Commit the items in the handoff PR.** They reach the agent lane and the digests when it merges into the base branch.
+4. **Mark the release points**, when an orchestrator builds the effort on its own branch ([orchestrator](/aiOS/runbooks/orchestrator.runbook.md)). A PR from the effort branch carries everything on it, so the effort can only go to the base branch at a moment when nothing is half done. Order the stories (`after::`, `blocked-by::`) so that such a moment comes, and put `[release:: <name>]` on the story that completes it. The last story always has one.
+5. **Commit the items in the handoff PR.** They reach the agent lane and the digests when it merges into the base branch. For an orchestrator the branch matters, because it reads the map from the effort branch once there is one:
+   - **The first handoff** goes into the base branch and marks the note `[branch:: effort/<slug>]`. Once it has merged, start that branch from it with a commit of its own and push it ([[open_item]], *An effort on its own branch*).
+   - **Every later one** goes into the effort branch.
+6. **Get the owner's `go`**, when an orchestrator builds the effort. Once the handoff PR has merged and the effort branch exists: `git fetch origin`, then `python3 aiOS/tools/vault/open-items.py --build <effort>`. It prints every story in build order, with what it waits on, its flow and the release points. Beside it, name each story you find **risky** (hard to undo, or touching stored data, sign-in or several packages) and propose a `plan` item it waits on, which the owner approves first. One `go` covers the list, and the orchestrator builds only what the list named.
+
+   Done when every `⚠️` line the list prints is put right or accepted by the owner, every story that changes the app shows its flow, and the owner has said `go` or what to change.
 
 ### How many items a session resolves
 

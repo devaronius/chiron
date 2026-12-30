@@ -16,7 +16,7 @@ CALLOUT_RE = re.compile(r"^\s*(?:>\s?)+")            # strip callout '>' prefixe
 FENCE_RE = re.compile(r"^\s*(?:>\s?)*```")           # code-fence toggle
 TASK_RE = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*(.*)$")
 FIELD_RE = re.compile(
-    r"\[(status|due|raised|owner|assignee|completed|needs|after|blocked-by|step|title)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]")
+    r"\[(status|due|raised|owner|assignee|completed|needs|after|blocked-by|step|title|flow|release)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]")
 # A template's `[assignee:: <who>]` nobody filled in: it names no one, so it reads as absent.
 UNFILLED_RE = re.compile(r"^<.*>\??$")
 # A value may hold a wikilink: `[blocked-by:: [[effort]]]` names an effort.
@@ -46,12 +46,12 @@ NO_DUE = "9999-12-31"
 class Item:
     __slots__ = ("desc", "status", "due", "raised", "owner", "assignee", "src",
                  "needs", "after", "step", "title", "blocked_by", "completed", "efforts",
-                 "branch", "read_from", "away", "home", "approved", "trail")
+                 "branch", "read_from", "away", "home", "approved", "trail", "flows", "release")
 
     def __init__(self, desc, status, due, raised, owner, src, assignee="",
                  needs="", after=(), step="", title="", blocked_by=(), completed="",
                  efforts=(), branch="", read_from="", away=False, home=None, approved="",
-                 trail=()):
+                 trail=(), flows=(), release=""):
         self.desc, self.status, self.due = desc, status, due
         self.raised, self.owner, self.src = raised, owner, src
         self.assignee = assignee
@@ -82,6 +82,9 @@ class Item:
         self.approved = approved
         # The dated `→` lines under the item, in order, as written.
         self.trail = list(trail)
+        # The recorded flows a ticket belongs to (`flow::`, repeatable), and the release point
+        # that follows it (`release::`), as `build.plan` reads them.
+        self.flows, self.release = list(flows), release
 
     def age(self, today: dt.date):
         if not self.raised:
@@ -538,17 +541,19 @@ def _is_ancestor(git: Git, older: str, newer: str) -> bool:
     return True
 
 
-def branch_tip(git: Git, branch: str) -> str:
+def branch_tip(git: Git, branch: str, pushed: bool = False) -> str:
     """The ref to read [branch] at: the remote one, unless the local one is ahead of it
-    (commits not pushed yet) or is all git knows; "" when git knows neither."""
-    known = [r for r in (f"origin/{branch}", branch)
+    (commits not pushed yet) or is all git knows; "" when git knows neither. [pushed]
+    reads only the remote one."""
+    known = [r for r in (f"origin/{branch}", *([] if pushed else [branch]))
              if git.try_run("rev-parse", "--verify", "--quiet", f"{r}^{{commit}}")]
     if len(known) == 2 and _is_ancestor(git, known[0], known[1]):
         return branch
     return known[0] if known else ""
 
 
-def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str | None
+def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str | None,
+                  pushed: bool = False
                   ) -> tuple[list[tuple[str, str]], dict[str, tuple[str, str, bool]]]:
     """[notes] with each marked note's text taken from its effort branch, unless [at]
     builds on that branch; and each marked note's (branch, ref read from, away).
@@ -562,7 +567,7 @@ def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str
     for rel, text in notes:
         branch = branch_of(rel, text)
         if branch:
-            tip = branch_tip(git, branch)
+            tip = branch_tip(git, branch, pushed)
             read, away = "", not (tip and builds_on(git, at, tip, base))
             if not tip:
                 print(f"open-items: {rel} is marked {branch}, which git does not know; "
@@ -590,11 +595,12 @@ def from_branches(notes: list[tuple[str, str]], source: Path, at: str, base: str
 
 
 def scan(today: dt.date, source: Path, ref: str | None = None,
-         base: str | None = None) -> list[Item]:
+         base: str | None = None, pushed: bool = False) -> list[Item]:
     """Every open item in the vault — the working tree, or as committed at `ref`.
 
     A note marked with its effort branch is read from that branch, unless the checkout
     or `ref` builds on it (`from_branches`); [base] is the branch efforts merge into.
+    [pushed] leaves out what a local effort branch has not pushed.
     """
     if ref:
         notes = notes_at(source, ref)
@@ -603,7 +609,7 @@ def scan(today: dt.date, source: Path, ref: str | None = None,
                  for f in sorted(source.rglob("*.md"))]
     if not any(branch_of(rel, text) for rel, text in notes):
         return scan_notes(notes)
-    read, marks = from_branches(notes, source, ref or "HEAD", base)
+    read, marks = from_branches(notes, source, ref or "HEAD", base, pushed)
     items = scan_notes(read, marks)
     home = {(i.src, i.desc.lower()): i.status
             for i in scan_notes([n for n in notes if marks.get(n[0], ("", ""))[1]])}
@@ -670,6 +676,8 @@ def scan_notes(notes: list[tuple[str, str]],
                 branch=branch,
                 read_from=read_from,
                 away=away,
+                flows=[" ".join(v.split()) for k, v in pairs if k == "flow" and v.strip()],
+                release=fields.get("release") or "",
             ))
             last = found[-1]
     return dedupe(found)
