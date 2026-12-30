@@ -6,6 +6,7 @@ ticket" is asserted on the requests themselves.
 """
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import pathlib
@@ -254,6 +255,9 @@ class FakeTracker:
     def carries(self, ticket, needle):
         return ticket in self.carried
 
+    def packages(self, ticket):
+        return []
+
     def upload(self, zip_path, data):
         with zipfile.ZipFile(zip_path) as zf:
             self.uploads.append((zip_path.name, sorted(zf.namelist())))
@@ -382,7 +386,8 @@ class GivenATokenInTheEnvironment(unittest.TestCase):
 
 class GivenTheAdoTracker(PackageCase):
     def attach(self, fake):
-        return evidence.attach(self.pkg, evidence.Ado(ADO_CONFIG, request=fake))
+        return evidence.attach(self.pkg, evidence.Ado(ADO_CONFIG, request=fake,
+                                                     download=fake.download))
 
     def test_when_attached_then_it_uploads_once_links_and_comments_on_each(self):
         fake = FakeAdo()
@@ -521,9 +526,12 @@ class GivenTheGitHubTracker(PackageCase):
         self.assertFalse(any(a[0] in ('release', 'issue') for a, _ in fake.calls))
 
     def test_when_the_release_exists_then_it_is_not_created_again(self):
-        fake = FakeGh(release=True)
+        fake = FakeGh()
+        evidence.attach(self.pkg, evidence.GitHub(run=fake))
+        fake.comments, fake.calls = [], []       # cut off after the upload
         evidence.attach(self.pkg, evidence.GitHub(run=fake))
         self.assertFalse(any(a[:2] == ['release', 'create'] for a, _ in fake.calls))
+        self.assertEqual(len([a for a, _ in fake.calls if a[:2] == ['issue', 'comment']]), 2)
 
     def test_when_attached_then_no_call_edits_an_issue_or_its_labels(self):
         fake = FakeGh()
@@ -531,9 +539,12 @@ class GivenTheGitHubTracker(PackageCase):
         self.assertFalse(any(a[:2] in (['issue', 'edit'], ['issue', 'close']) for a, _ in fake.calls))
 
     def test_when_every_issue_carries_the_key_then_nothing_is_sent(self):
-        fake = FakeGh(comments=[f'testbench-key: Sign in@{SHA}'])
+        fake = FakeGh()
         evidence.attach(self.pkg, evidence.GitHub(run=fake))
-        self.assertEqual([a[0] for a, _ in fake.calls], ['api'] * 4)
+        fake.calls = []
+        evidence.attach(self.pkg, evidence.GitHub(run=fake))
+        self.assertEqual({tuple(a[:2]) for a, _ in fake.calls if a[0] != 'api'},
+                         {('release', 'download')})
 
 
 class GivenTheResultOfATicket(PackageCase):
@@ -637,10 +648,65 @@ class GivenTheResultOfATicket(PackageCase):
                 self.fake.files[0] = data
                 self.assertIn('cannot be read', self.refused('--ticket', '11'))
 
+    def test_when_the_attachment_is_damaged_then_it_is_an_error(self):
+        self.attach()
+        whole = self.zipped(json.dumps(manifest()) + ' ' * 4000)
+        with zipfile.ZipFile(io.BytesIO(whole)) as zf:
+            start = zf.infolist()[0].header_offset + 30 + len(zf.infolist()[0].filename)
+        for data in (whole[:start] + b'\xff' * 20 + whole[start + 20:], whole[:-30]):
+            self.fake.files[0] = data
+            self.assertIn('cannot be read', self.refused('--ticket', '11'))
+
+    def test_when_a_criterion_is_written_twice_then_neither_verdict_is_taken(self):
+        twice = json.dumps(manifest()).replace('"12-AC1": "shown"',
+                                               '"12-AC1": "fails", "12-AC1": "shown"')
+        self.attach()
+        self.fake.files[0] = self.zipped(twice)
+        self.assertIn("'12-AC1' twice", self.refused('--ticket', '11'))
+        (self.pkg / 'manifest.json').write_text(twice, encoding='utf-8')
+        with self.assertRaisesRegex(EvidenceError, "'12-AC1' twice"):
+            self.found()
+
+    def test_when_the_board_answers_no_json_or_is_cut_off_then_it_is_an_error(self):
+        class Answer:
+            status = 200
+            def __init__(self, read): self.read = read
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+        def cut_off():
+            raise http.client.IncompleteRead(b'x')
+        for read in (lambda: b'oops', cut_off):
+            with mock.patch.object(evidence.urllib.request, 'urlopen', return_value=Answer(read)), \
+                    mock.patch.object(evidence, 'authorization', return_value='x'):
+                self.refused('--ticket', '11', client=evidence.Ado(ADO_CONFIG))
+
+    def test_when_another_recording_of_the_commit_is_stored_then_attach_refuses(self):
+        # The stored one is what `result` reads: saying `attached` over it hid a failure
+        # from a merge (QA on chiron PR 235).
+        failing = manifest(criteria=verdicts(**{'12-AC1': 'fails'}))
+        gh = FakeGh()
+        for name, client, lose, writes in (
+                ('ado', self.ado, self.fake.comments.clear,
+                 lambda: [c for c in self.fake.calls if c[0] != 'GET']),
+                ('github', evidence.GitHub(run=gh), gh.comments.clear,
+                 lambda: [a for a, _ in gh.calls if a[:2] in (['issue', 'comment'],
+                                                              ['release', 'create'])])):
+            for cut_off in (False, True):      # every ticket carries it, or no comment was posted
+                with self.subTest(tracker=name, cut_off=cut_off):
+                    self.write(manifest())
+                    evidence.attach(self.pkg, client)
+                    if cut_off:
+                        lose()
+                    before = len(writes())
+                    self.write(failing)
+                    with self.assertRaisesRegex(EvidenceError, 'another recording'):
+                        evidence.attach(self.pkg, client)
+                    self.assertEqual(len(writes()), before)
+
     def zipped(self, text, name=f'sign-in-{SHA[:7]}/manifest.json'):
         out = io.BytesIO()
         with zipfile.ZipFile(out, 'w') as zf:
-            zf.writestr(name, text)
+            zf.writestr(name, text, zipfile.ZIP_DEFLATED)
         return out.getvalue()
 
     def test_when_another_attachment_is_on_the_ticket_then_it_is_left_alone(self):
