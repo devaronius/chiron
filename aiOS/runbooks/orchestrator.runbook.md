@@ -53,7 +53,7 @@ You are a **dispatcher**. A builder writes the code, the `inspector` reviews it,
 **The merge script is the project's, and it checks the reports itself.** It merges only when all of these hold, and says which one does not:
 
 - The PR's target is the effort branch.
-- `pr.py verdict --pr <N>` says `Approve` and `"current": true`. Exit 3 is no review and any other non-zero exit an error; neither is an approval.
+- `pr.py verdict --pr <N>` says `Approve` and `"current": true`. It reads only a review posted from the account that runs it. Exit 3 is no review and any other non-zero exit an error; neither is an approval.
 - **When the ticket completes a flow** (`completes` in `open-items.py --build <effort> --json`), or is a fix on an open release PR that changes a recorded flow: `evidence.py result --ticket <id> --commit <the PR's head>` has a package for that flow. It holds every criterion the ticket itself has, none is `fails`, and at least one is `shown`. Exit 3 is no package and any other non-zero exit an error.
 - A change to the app belongs to a ticket that names its `flow::`. Without one, nothing says whether a recording is due.
 - No release PR of the effort is open, unless this PR answers a finding on it.
@@ -98,7 +98,7 @@ Before each step, look for a [stop](#stop).
 
 ### 1. Choose
 
-Fetch, then read `--build <effort> --json`. A release point that is `ready` comes first: go to [Release](#release). Otherwise take the first ticket that is `ready`, assigned to `agent`, named in the `go`, and not `aside` with a question the map does not carry yet.
+Fetch, then read `--build <effort> --json`. A release point that is `ready` comes first: go to [Release](#release), which also says what may go on while its PR is open. Otherwise take the first ticket that is `ready`, assigned to `agent`, named in the `go`, and not `aside` with a question the map does not carry yet.
 
 **Ready tickets that change only vault notes go to one builder together,** as one PR with one inspection.
 

@@ -157,6 +157,10 @@ class TheFlow(unittest.TestCase):
         self.assertEqual(self.completes(task(*self.A), task(*self.B, done=True)),
                          {'A': ['Sign in'], 'B': []})
 
+    def test_a_flow_that_is_done_is_completed_by_nobody(self):
+        self.assertEqual(self.completes(task(*self.A, done=True), task(*self.B, done=True)),
+                         {'A': [], 'B': []})
+
     def test_one_flow_written_in_two_ways_is_one_flow(self):
         out = plan(task('A', '[flow:: Sign  in]'), task('B', '[flow:: sign in]'))
         self.assertEqual([(f['flow'], len(f['items'])) for f in out['flows']], [('Sign in', 2)])

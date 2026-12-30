@@ -1203,6 +1203,12 @@ class GivenAPostedSummary(unittest.TestCase):
         self.assertEqual((code, out), (0, {'pr': 7, 'recommendation': 'Approve', 'commit': HEAD,
                                            'head': HEAD, 'current': True}))
 
+    def test_WHEN_other_posts_of_ours_stand_beside_it_THEN_only_the_summary_is_read(self):
+        other = core.render_finding(finding(), core.finding_key('5', 'lib/a.dart', 'x'), LOGIN)
+        code, out, _ = self.verdict({'id': 3, 'body': other, 'user': LOGIN},
+                                    {'id': 4, 'body': self.body(), 'user': LOGIN})
+        self.assertEqual((code, out['recommendation']), (0, 'Approve'))
+
     def test_WHEN_a_push_came_after_the_review_THEN_it_is_not_current(self):
         code, out, _ = self.verdict({'id': 4, 'body': self.body('b' * 40), 'user': LOGIN})
         self.assertEqual((code, out['recommendation'], out['current']), (0, 'Approve', False))

@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 You run the build of the effort named in the arguments, from this session. With none named, ask which.
 
-**Your full operating procedure is `aiOS/runbooks/orchestrator.runbook.md`. Read it in full before you act**, then the project's note `aiOS/runbooks/local/orchestrator.md`. This file only adds the Claude wiring and repeats the constraints, because instructions you might fail to read are not constraints.
+**Your full operating procedure is `aiOS/runbooks/orchestrator.runbook.md`. Read it in full before you act**, then the project's note, `local/orchestrator.md` beside it. This file only adds the Claude wiring and repeats the constraints, because instructions you might fail to read are not constraints.
 
 ## Wiring
 
