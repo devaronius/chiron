@@ -3,7 +3,7 @@ up: []
 tags: ["runbook", "agent", "testbench"]
 related: ["[[inspector.runbook]]", "[[skill-map]]"]
 created: 2026-12-16
-updated: 2026-12-22
+updated: 2026-12-30
 sources: []
 aliases: ["Testbench Runbook", "testbench"]
 ---
@@ -39,7 +39,7 @@ Every rule below protects one thing: that the owner can trust the package enough
 | moves a ticket's state, or edits its fields | the verdict is the owner's |
 | opens any app on a phone but the one under test | the phone may be someone's own, and every screenshot and the video go to the tracker |
 | reaches production: a production build, account or backend | the evidence is for a change not yet released |
-| commits, pushes, checks out or resets | it records what was merged; it changes nothing |
+| commits, pushes, checks out or resets | it records what is there; it changes nothing |
 | reaches a tracker except through `evidence.py` | the client has no verb that moves a ticket; `curl` or `gh` would |
 | uninstalls an app other than the one under test (`agents.testbench.appIds`), or from a phone not in `agents.testbench.wipeSerials` | an uninstall wipes the app's data, and the phone may be someone's own |
 | puts a session token in the package | the package goes to every ticket in the flow; `check` refuses a bearer token, a JWT and a refresh token |
@@ -54,7 +54,7 @@ The hook `.claude/hooks/testbench-scope.py` refuses, for every command it can re
 |---|---|
 | **the flow** | its name, as the effort note names it |
 | **the tickets** | every ticket in the flow, each with its acceptance criteria: an id per criterion (`AC1`, `AC2`, …) and its text, verbatim |
-| **the effort branch** | the branch the tickets merged into |
+| **the branch** | the effort branch the tickets merged into, or, before a merge, **a ticket's own branch**: the sender says which ticket's it is and which branch it merges into, and the flow's other tickets are already in it |
 | **the commit** *(optional)* | the sha to record at. Without it, record at the branch's tip on the remote as you fetched it, and name that sha |
 
 If the flow, a ticket or its criteria are missing, **stop and ask**. Never infer a criterion from a ticket's title, and never record a flow you were not given whole.
@@ -100,13 +100,23 @@ Nothing else sits at its root, and each folder holds only its kind (`.mp4` and i
   "commit": "<full 40-character sha>",
   "branch": "effort/entry-flows",
   "tickets": [{"id": "50822", "acs": ["AC1", "AC2"]}, {"id": "50823", "acs": ["AC1"]}],
+  "criteria": {"50822-AC1": "shown", "50822-AC2": "fails", "50823-AC1": "gap"},
   "videos": ["video/flow.mp4"],
   "timings": {"file": "timings.json", "build": "profile", "device": "Pixel 8, Android 15"},
   "gaps": ["50823-AC1: the fingerprint prompt it describes needs an enrolled finger"]
 }
 ```
 
-- A criterion with neither a screenshot nor an excerpt needs a gap line that **starts** `<ticket>-<ac>:` and says why.
+- `criteria` holds **one verdict per criterion**, for every criterion in `tickets`. A script decides on a merge from this map and never reads your prose, so it says exactly what your report says:
+
+  | Verdict | When |
+  |---|---|
+  | `shown` | its screenshot or excerpt shows all of what it asks, and the app logged no error at its step |
+  | `fails` | the app does something else than it asks, **or** the screen shows it while the app logged an error at its step, **or** it is the first one the app itself keeps you from: it crashes, hangs or blocks the way |
+  | `gap` | you could not show it, or only part of it, and what you did see was right; also each one after a criterion the app itself blocked |
+
+- **An error the app logged** is an exception, a framework error, a crash or an ANR, or a request that failed. Two things are none: **the failure the criterion itself asks for** (a wrong code it wants refused, answered with a 400, and the exception the app logs for it), and what the device's own system logs. Name both in your report all the same.
+- Every `gap` has a line in `gaps` that **starts** `<ticket>-<ac>:` and says why, and no other criterion has one. A criterion shown in part keeps its screenshot, and its line names the part that is missing.
 - `timings` is `null` when you took none. When you took some, `build` and `device` say what they were taken on, truthfully: on a phone `"profile"` and its model, on a simulator `"debug"` and `"simulator"`. Profile mode does not run on an iOS Simulator, and an Android Emulator's profile numbers are the host's, so numbers from either are not the app's real performance, and the comment the client writes says so; profile numbers from a phone are, for that phone.
 
 ## The run
@@ -114,13 +124,15 @@ Nothing else sits at its root, and each folder holds only its kind (`.mp4` and i
 ### 1. Pin the commit
 
 ```
-git fetch origin <effort branch>
-git rev-parse origin/<effort branch>
+git fetch origin <branch> <the branch it merges into, for a ticket's own branch>
+git rev-parse origin/<branch>
 ```
 
 Use the sha you were given, or the one `rev-parse` printed. Write the full sha down; every later step names it.
 
 **Confirm the commit carries every ticket.** For each one, `git log --oneline <sha> --grep '(<ticket>)'` must find the commit that merged it. The project's note names another way when its merge commits do not carry the ticket number. A ticket the commit does not carry stops the run: report which, and record nothing. A flow recorded without one of its tickets answers a question nobody asked.
+
+**On a ticket's own branch**, that ticket is carried by its own commits, `git log --oneline origin/<the branch it merges into>..<sha>`, which must list at least one; the check above covers the flow's other tickets, unchanged. The merge is judged on the commit you name, so a push after your recording needs a new one. When the sha you were given is no longer the branch's tip, record at it all the same and say so in your report.
 
 ### 2. Make a test bed
 
@@ -153,15 +165,15 @@ Do Not Disturb hides banners, not the status bar: every screenshot and frame sho
 4. **Drive the flow** step by step, from the criteria. **Mark the log** at each step (`logs mark "<step>"`), so a line in it can be tied to the step it came from; leave `/` out of the mark, which the scope reads as a path. At each point a criterion describes, **take its screenshot** into `screenshots/<ticket>-<ac>.png`, then look at it. A screenshot you did not look at is not evidence: name what it shows in your report, in one line.
 5. **Stop the recording** after the flow's last step, naming `video/flow.mp4` again: a device CLI served to a remote client writes where `record stop` says, and without a path into the folder it runs in. Then `python3 aiOS/tools/testbench/evidence.py collect --package <scratchpad>/tb-evidence-<flow>` moves a recording still at the package's root into `video/`. An Android phone may cut a long recording into parts (`flow.mp4`, `flow.part-002.mp4`, …); `collect` moves them all, and every part goes in the manifest's `videos`. Stop the timings into `timings.json`, and the log.
 
-**A criterion that fails** (the screen shows something else, an error, a crash) still gets its screenshot, and its line in your report says what it shows and what the criterion asked for. It is not a gap; it is a finding. You do not stop the flow at it unless the app cannot go on; if it cannot, the criteria after it are gaps that say so.
+**A criterion that fails** (the screen shows something else, an error, a crash) still gets its screenshot, and its line in your report says what it shows and what the criterion asked for. It is `fails`, never a gap. You do not stop the flow at it unless the app cannot go on. If it cannot, also when it never started, **the first criterion it blocks is `fails`**, with a screenshot or the log's excerpt, and the ones after it are gaps that name that failure.
 
-**Read the log.** The screen shows what the user saw; the log shows what the app did meanwhile, and catches what the screen hides. Read the whole log where the device CLI keeps it (it names the path) and, when the device CLI has one, the network log. Look for exceptions and stack traces, the framework's errors, a crash or an ANR, and requests that failed (a 4xx or 5xx status, a timeout). Tie each to the step whose mark precedes it. Copy each finding's lines into `logs/<name>.txt` (`logs/<ticket>-<ac>.txt` when it shows a criterion) with every token, session or cookie value written as `<redacted>`; the full log never goes into the package. A development account's typed access code or PIN is not a secret.
+**Read the log.** The screen shows what the user saw; the log shows what the app did meanwhile, and catches what the screen hides. Read the whole log where the device CLI keeps it (it names the path) and, when the device CLI has one, the network log. Look for exceptions and stack traces, the framework's errors, a crash or an ANR, and requests that failed (a 4xx or 5xx status, a timeout). Tie each to the step whose mark precedes it: an error the app logged at a criterion's step makes that criterion `fails`, whatever the screen shows ([what counts as one](#the-package)). Copy each finding's lines into `logs/<name>.txt` (`logs/<ticket>-<ac>.txt` when it shows a criterion) with every token, session or cookie value written as `<redacted>`; the full log never goes into the package. A development account's typed access code or PIN is not a secret.
 
 **Look at the video before you name it.** Cut it into sheets, `python3 aiOS/tools/testbench/evidence.py frames --package <scratchpad>/tb-evidence-<flow>`: one frame a second, twelve to a sheet, in `<scratchpad>/tb-evidence-<flow>-frames/` beside the package. **Read every sheet** it lists, and state the frame count in your report. A sheet you did not read is a stretch of video nobody saw. A banner from another app lasts seconds, so one frame a second catches it; anything from outside the app means re-recording, never attaching.
 
 ### 5. Write the gaps
 
-Everything the package does not show: a criterion you could not reach or photograph, a step the device cannot do (on a simulator: a push, a camera, a fingerprint), a recording that broke off, timings you could not take. One line each.
+Everything the package does not show: a criterion you could not reach or photograph, a step the device cannot do (on a simulator: a push, a camera, a fingerprint), a recording that broke off, timings you could not take, **a log you did not take or did not read whole**. One line each. The first criterion the app itself kept you from is `fails`, not a gap (step 4).
 
 ### 6. Write the manifest and check it
 
@@ -171,7 +183,7 @@ Write `manifest.json` and `report.md` (step 8) with the Write tool, then:
 python3 aiOS/tools/testbench/evidence.py check --package <scratchpad>/tb-evidence-<flow>
 ```
 
-It names every criterion with neither screenshot, excerpt nor gap, no video in `video/`, timings that do not say what they ran on, anything outside the layout (at the root, in a folder that is not its kind, a symlink), and each file and line holding a token. Fix the package until it prints `ready to attach`: a screenshot, log excerpt or recording out of place is put right by `collect`, which `check` says when it can. Anything else `check` names, you cannot move or remove; start a fresh package (`tb-evidence-<flow>-2`) and record the flow again. Never fix it by writing a gap for a screenshot you could have taken.
+It names every criterion with neither screenshot, excerpt nor gap, each one whose verdict is missing, is none of the three or disagrees with `gaps`, no video in `video/`, timings that do not say what they ran on, anything outside the layout (at the root, in a folder that is not its kind, a symlink), and each file and line holding a token. Fix the package until it prints `ready to attach`: a screenshot, log excerpt or recording out of place is put right by `collect`, which `check` says when it can. Anything else `check` names, you cannot move or remove; start a fresh package (`tb-evidence-<flow>-2`) and record the flow again. Never fix it by writing a gap for a screenshot you could have taken, nor by changing a verdict: `fails` is accepted as it is.
 
 ### 7. Attach it
 
@@ -179,7 +191,7 @@ It names every criterion with neither screenshot, excerpt nor gap, no video in `
 python3 aiOS/tools/testbench/evidence.py attach --package <scratchpad>/tb-evidence-<flow>
 ```
 
-It refuses a package `check` refuses, uploads the zip **once** and puts it on **every ticket** in the flow, each with one comment: the flow, the commit, the link, how the timings were taken, how many gaps, and that the verdict is the owner's. It moves no ticket. Run again for the same flow and commit, it skips a ticket that already carries the package.
+It refuses a package `check` refuses, uploads the zip **once** and puts it on **every ticket** in the flow, each with one comment: the flow, the commit, the link, how the timings were taken, how many gaps, and that the verdict is the owner's. It moves no ticket. Run again for the same flow and commit, it skips a ticket that already carries the package. **It refuses when another recording of that flow and commit is stored**, one whose manifest differs from yours: report both, and leave the stored one to a person.
 
 On `ado` the zip is a work-item attachment on each ticket; on `github`, which cannot attach a file to an issue, it is the asset of a draft release tagged `testbench/<flow>-<sha7>`, visible to the repository's writers.
 
@@ -187,8 +199,8 @@ On `ado` the zip is a work-item attachment on each ticket; on `github`, which ca
 
 `report.md` in the package and your closing message carry the same **seven sections, in this order**, each present even when empty ("none"):
 
-1. **Flow and commit.** The flow, every ticket in it, the effort branch and the full sha, and how you confirmed the commit carries each ticket.
-2. **Criteria.** One line per criterion: `<ticket>-<ac>`, `shown`, `fails` or `gap`, and one line on what its screenshot or excerpt shows. A `fails` says what the criterion asked and what the screen shows instead. A criterion the screen shows while the log holds an error at its step reads `shown, but the log has an error`, with the excerpt named.
+1. **Flow and commit.** The flow, every ticket in it, the branch and the full sha, and how you confirmed the commit carries each ticket.
+2. **Criteria.** One line per criterion: `<ticket>-<ac>`, its verdict as in the manifest, and one line on what its screenshot or excerpt shows. A `fails` says which it was: what the criterion asked and what the screen shows instead; `shown on screen, but the log has an error`, with the excerpt named; or `blocked by the app`, and by what.
 3. **Log findings.** Each exception, framework error, crash, ANR and failed request, with its step and its excerpt under `logs/`. Or "none", and whether the log was read whole; "not taken" when the device CLI has no log.
 4. **Seen outside the criteria.** What the run showed that no criterion covers (a button that does nothing, a screen that does not leave): what, at which step, and its evidence (a frame's second, a screenshot or an excerpt), each marked *unverified*. It changes no criterion's line, and you file nothing: a person decides whether it becomes a bug.
 5. **Timings.** What you measured and on what (`profile build on a Pixel 8`, `debug build on a simulator`), the frame build and raster times and the jank count where you have them, and for a simulator that they are not the app's real performance. Or "none taken", and why.

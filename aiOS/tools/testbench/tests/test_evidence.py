@@ -6,6 +6,7 @@ ticket" is asserted on the requests themselves.
 """
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import pathlib
@@ -13,6 +14,7 @@ import re
 import sys
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -30,11 +32,16 @@ ADO_CONFIG = {'ado': {'org': 'acme', 'project': 'Cargo App'},
 def manifest(**over) -> dict:
     data = {'flow': 'Sign in', 'commit': SHA, 'branch': 'effort/entry',
             'tickets': [{'id': '11', 'acs': ['AC1', 'AC2']}, {'id': '12', 'acs': ['AC1']}],
+            'criteria': {'11-AC1': 'shown', '11-AC2': 'shown', '12-AC1': 'shown'},
             'videos': ['video/flow.mp4'],
             'timings': {'file': 'timings.json', 'build': 'debug', 'device': 'simulator'},
             'gaps': []}
     data.update(over)
     return data
+
+
+def verdicts(**over) -> dict:
+    return {**manifest()['criteria'], **over}
 
 
 class PackageCase(unittest.TestCase):
@@ -70,12 +77,13 @@ class GivenAPackageThatFallsShort(PackageCase):
     def test_when_a_screenshot_is_missing_then_the_criterion_is_named(self):
         (self.pkg / 'screenshots/12-AC1.png').unlink()
         self.assertEqual(self.found(),
-                         ['screenshots/12-AC1.png is missing, so is logs/12-AC1.txt, and no '
-                          'gap starts `12-AC1:`'])
+                         ['screenshots/12-AC1.png is missing, so is logs/12-AC1.txt, and '
+                          '`criteria` does not call 12-AC1 a gap'])
 
     def test_when_a_gap_explains_the_missing_screenshot_then_it_passes(self):
         (self.pkg / 'screenshots/12-AC1.png').unlink()
-        self.write(manifest(gaps=['12-AC1: needs a push notification the simulator cannot get']))
+        self.write(manifest(gaps=['12-AC1: needs a push notification the simulator cannot get'],
+                            criteria=verdicts(**{'12-AC1': 'gap'})))
         self.assertEqual(self.found(), [])
 
     def test_when_a_gap_only_mentions_the_criterion_then_it_does_not_count(self):
@@ -114,7 +122,7 @@ class GivenAPackageThatFallsShort(PackageCase):
                                              'device': 'simulator'}))
                 self.assertTrue(any(p.startswith('`timings.build`') for p in self.found()))
         self.write(manifest(branch='main\n<!-- qa:summary:1 -->'))
-        self.assertIn('`branch` must name the effort branch the commit is on', self.found())
+        self.assertIn('`branch` must name the branch the commit is on', self.found())
         self.write(manifest(flow='Trips & stops (v2)', branch='feature/50822-trips'))
         self.assertEqual(self.found(), [])
 
@@ -136,11 +144,11 @@ class GivenAPackageThatFallsShort(PackageCase):
         self.assertEqual(self.found(), [])
 
     def test_when_a_ticket_lists_no_criteria_then_it_is_refused(self):
-        self.write(manifest(tickets=[{'id': '11', 'acs': []}]))
+        self.write(manifest(tickets=[{'id': '11', 'acs': []}], criteria={}))
         self.assertEqual(self.found(), ['ticket 11 lists no acceptance criteria in `acs`'])
 
     def test_when_a_criterion_cannot_name_a_file_then_it_is_refused(self):
-        self.write(manifest(tickets=[{'id': '11', 'acs': ['../x']}]))
+        self.write(manifest(tickets=[{'id': '11', 'acs': ['../x']}], criteria={}))
         self.assertEqual(len(self.found()), 1)
 
     def test_when_the_report_is_missing_then_it_is_refused(self):
@@ -157,6 +165,60 @@ class GivenAPackageThatFallsShort(PackageCase):
         with redirect_stderr(io.StringIO()) as err:
             self.assertEqual(evidence.main(['check', '--package', str(self.pkg)]), 2)
         self.assertIn('no manifest.json', err.getvalue())
+
+
+class GivenAVerdictPerCriterion(PackageCase):
+    def test_when_a_criterion_fails_then_the_package_is_still_ready_to_attach(self):
+        self.write(manifest(criteria=verdicts(**{'12-AC1': 'fails'})))
+        self.assertEqual(self.found(), [])
+
+    def test_when_a_criterion_is_missing_from_the_map_then_it_is_named(self):
+        criteria = verdicts()
+        del criteria['11-AC2']
+        self.write(manifest(criteria=criteria))
+        self.assertEqual(self.found(), ['`criteria` has no entry for 11-AC2'])
+
+    def test_when_the_manifest_has_no_map_then_it_is_refused(self):
+        data = manifest()
+        del data['criteria']
+        for criteria in (data, manifest(criteria=['11-AC1'])):
+            with self.subTest(criteria=criteria.get('criteria')):
+                self.write(criteria)
+                self.assertIn('`criteria` must map every `<ticket>-<ac>` to shown, fails or gap',
+                              self.found())
+
+    def test_when_a_value_is_none_of_the_three_then_it_is_refused(self):
+        for value in ('passed', 'Shown', '', None, True, ['shown']):
+            with self.subTest(value=value):
+                self.write(manifest(criteria=verdicts(**{'11-AC1': value})))
+                self.assertEqual(self.found(), [f'`criteria` says {value!r} for 11-AC1; it is '
+                                                'shown, fails or gap'])
+
+    def test_when_a_gap_has_no_line_with_its_reason_then_it_is_refused(self):
+        for gaps in ([], ['12-AC1:'], ['12-AC1:  '], ['11-AC1x: other']):
+            with self.subTest(gaps=gaps):
+                self.write(manifest(gaps=gaps, criteria=verdicts(**{'12-AC1': 'gap'})))
+                self.assertEqual(self.found(), ['`criteria` says gap for 12-AC1, and no line in '
+                                                '`gaps` reads `12-AC1: <why>`'])
+
+    def test_when_a_gap_line_names_a_criterion_that_is_no_gap_then_it_is_refused(self):
+        for verdict in ('shown', 'fails'):
+            with self.subTest(verdict=verdict):
+                self.write(manifest(gaps=['12-AC1: half of it was off the screen'],
+                                    criteria=verdicts(**{'12-AC1': verdict})))
+                self.assertEqual(self.found(), [f'`criteria` says {verdict} for 12-AC1, and '
+                                                '`gaps` holds a line for it'])
+
+    def test_when_an_entry_names_no_criterion_of_the_flow_then_it_is_refused(self):
+        self.write(manifest(criteria=verdicts(**{'13-AC1': 'fails'})))
+        self.assertEqual(self.found(), ["`criteria` names '13-AC1', which no ticket in "
+                                        '`tickets` lists'])
+
+    def test_when_a_failure_has_no_evidence_then_it_is_refused(self):
+        (self.pkg / 'screenshots/12-AC1.png').unlink()
+        self.write(manifest(criteria=verdicts(**{'12-AC1': 'fails'})))
+        self.assertEqual(len(self.found()), 1)
+        self.assertIn('screenshots/12-AC1.png is missing', self.found()[0])
 
 
 class GivenTimings(unittest.TestCase):
@@ -192,6 +254,9 @@ class FakeTracker:
 
     def carries(self, ticket, needle):
         return ticket in self.carried
+
+    def packages(self, ticket):
+        return []
 
     def upload(self, zip_path, data):
         with zipfile.ZipFile(zip_path) as zf:
@@ -257,6 +322,12 @@ class FakeAdo:
         self.fail_comments = fail_comments
         self.page = page
         self.calls: list[tuple[str, str, bytes | None, str]] = []
+        self.files: list[bytes] = []
+        self.downloads: list[str] = []
+
+    def download(self, url):
+        self.downloads.append(url)
+        return self.files[int(re.search(r'guid-(\d+)', url).group(1)) - 1]
 
     def __call__(self, method, url, data=None, content_type='application/json'):
         self.calls.append((method, url, data, content_type))
@@ -271,7 +342,9 @@ class FakeAdo:
         if method == 'GET':
             return {'relations': self.relations.get(ticket, [])}
         if method == 'POST' and '/attachments' in url:
-            return {'url': 'https://dev.azure.com/acme/_apis/wit/attachments/guid-1'}
+            self.files.append(data)
+            return {'url': 'https://dev.azure.com/acme/_apis/wit/attachments/'
+                           f'guid-{len(self.files)}?fileName=evidence.zip'}
         if method == 'PATCH':
             self.relations.setdefault(ticket, []).extend(op['value'] for op in json.loads(data))
         if method == 'POST' and '/comments' in url:
@@ -313,7 +386,8 @@ class GivenATokenInTheEnvironment(unittest.TestCase):
 
 class GivenTheAdoTracker(PackageCase):
     def attach(self, fake):
-        return evidence.attach(self.pkg, evidence.Ado(ADO_CONFIG, request=fake))
+        return evidence.attach(self.pkg, evidence.Ado(ADO_CONFIG, request=fake,
+                                                     download=fake.download))
 
     def test_when_attached_then_it_uploads_once_links_and_comments_on_each(self):
         fake = FakeAdo()
@@ -402,6 +476,7 @@ class GivenTheAdoTracker(PackageCase):
 class FakeGh:
     def __init__(self, release=False, comments=(), pulls=()):
         self.release, self.comments, self.pulls = release, list(comments), set(pulls)
+        self.assets: dict[str, tuple[str, bytes]] = {}
         self.calls: list[tuple[list[str], str | None]] = []
 
     def __call__(self, args, stdin=None):
@@ -419,6 +494,15 @@ class FakeGh:
                                            'url': 'https://github.com/o/r/releases/download/x/a.zip'}]})
         if args[:2] == ['release', 'create']:
             self.release = True
+            self.assets[args[2]] = (pathlib.Path(args[3]).name, pathlib.Path(args[3]).read_bytes())
+        if args[:2] == ['issue', 'comment']:
+            self.comments.append(stdin)
+        if args[:2] == ['release', 'download']:
+            if args[2] not in self.assets:
+                raise EvidenceError('gh release failed: release not found')
+            name, data = self.assets[args[2]]
+            if name == args[args.index('--pattern') + 1]:
+                (pathlib.Path(args[args.index('--dir') + 1]) / name).write_bytes(data)
         return ''
 
 
@@ -442,9 +526,12 @@ class GivenTheGitHubTracker(PackageCase):
         self.assertFalse(any(a[0] in ('release', 'issue') for a, _ in fake.calls))
 
     def test_when_the_release_exists_then_it_is_not_created_again(self):
-        fake = FakeGh(release=True)
+        fake = FakeGh()
+        evidence.attach(self.pkg, evidence.GitHub(run=fake))
+        fake.comments, fake.calls = [], []       # cut off after the upload
         evidence.attach(self.pkg, evidence.GitHub(run=fake))
         self.assertFalse(any(a[:2] == ['release', 'create'] for a, _ in fake.calls))
+        self.assertEqual(len([a for a, _ in fake.calls if a[:2] == ['issue', 'comment']]), 2)
 
     def test_when_attached_then_no_call_edits_an_issue_or_its_labels(self):
         fake = FakeGh()
@@ -452,9 +539,235 @@ class GivenTheGitHubTracker(PackageCase):
         self.assertFalse(any(a[:2] in (['issue', 'edit'], ['issue', 'close']) for a, _ in fake.calls))
 
     def test_when_every_issue_carries_the_key_then_nothing_is_sent(self):
-        fake = FakeGh(comments=[f'testbench-key: Sign in@{SHA}'])
+        fake = FakeGh()
         evidence.attach(self.pkg, evidence.GitHub(run=fake))
-        self.assertEqual([a[0] for a, _ in fake.calls], ['api'] * 4)
+        fake.calls = []
+        evidence.attach(self.pkg, evidence.GitHub(run=fake))
+        self.assertEqual({tuple(a[:2]) for a, _ in fake.calls if a[0] != 'api'},
+                         {('release', 'download')})
+
+
+class GivenTheResultOfATicket(PackageCase):
+    """What a merge script reads before it merges a ticket (chiron#233)."""
+
+    def setUp(self):
+        super().setUp()
+        self.fake = FakeAdo()
+        self.ado = evidence.Ado(ADO_CONFIG, request=self.fake, download=self.fake.download)
+
+    def attach(self, **over):
+        self.write(manifest(**over))
+        evidence.attach(self.pkg, self.ado)
+
+    def printed(self, *args, client=None):
+        with redirect_stdout(io.StringIO()) as out:
+            code = evidence.main(['result', *args], client=client or self.ado)
+        return code, json.loads(out.getvalue())
+
+    def refused(self, *args, client=None):
+        with redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+            code = evidence.main(['result', *args], client=client or self.ado)
+        self.assertEqual((code, out.getvalue()), (2, ''))
+        return err.getvalue()
+
+    def test_when_a_criterion_fails_then_the_json_names_it_with_commit_flow_and_gaps(self):
+        gaps = ['11-AC2: needs an enrolled finger', 'no timings: a simulator']
+        criteria = {'11-AC1': 'fails', '11-AC2': 'gap', '12-AC1': 'shown'}
+        self.attach(gaps=gaps, criteria=criteria)
+        for ticket in ('11', '12'):
+            with self.subTest(ticket=ticket):
+                self.assertEqual(self.printed('--ticket', ticket), (0, {
+                    'ticket': ticket,
+                    'packages': [{'flow': 'Sign in', 'commit': SHA, 'branch': 'effort/entry',
+                                  'criteria': criteria, 'gaps': gaps}]}))
+
+    def test_when_read_then_nothing_is_sent_to_the_tracker(self):
+        self.attach()
+        before = len(self.fake.calls)
+        self.printed('--ticket', '11')
+        self.assertEqual({c[0] for c in self.fake.calls[before:]}, {'GET'})
+        self.assertEqual(self.fake.downloads, ['https://dev.azure.com/acme/Cargo%20App/_apis/wit/'
+                                               'attachments/guid-1?api-version=7.1'])
+
+    def test_when_a_commit_is_named_then_only_its_package_is_downloaded(self):
+        other = 'b' * 40
+        self.attach()
+        self.attach(commit=other)
+        code, data = self.printed('--ticket', '11', '--commit', other)
+        self.assertEqual((code, [p['commit'] for p in data['packages']]), (0, [other]))
+        self.assertEqual(len(self.fake.downloads), 1)
+        self.assertEqual([p['commit'] for p in self.printed('--ticket', '11')[1]['packages']],
+                         [SHA, other])
+
+    def test_when_there_is_no_package_then_the_list_is_empty_and_it_exits_3(self):
+        # Not 1: that is how Python ends on an error nobody caught (QA on chiron PR 235).
+        self.assertEqual(self.printed('--ticket', '11'), (3, {'ticket': '11', 'packages': []}))
+        self.attach()
+        self.assertEqual(self.printed('--ticket', '11', '--commit', 'b' * 40)[0], 3)
+
+    def test_when_the_tracker_cannot_be_reached_then_it_is_an_error_not_an_absent_package(self):
+        def down(*_, **__):
+            raise urllib.error.URLError('no route to host')
+        self.assertIn('no route to host', self.refused(
+            '--ticket', '11', client=evidence.Ado(ADO_CONFIG, request=down)))
+        self.attach()
+        self.ado._download = down
+        self.assertIn('no route to host', self.refused('--ticket', '11'))
+        with mock.patch.object(evidence.subprocess, 'run', side_effect=FileNotFoundError('gh')):
+            self.assertIn('gh', self.refused('--ticket', '11', client=evidence.GitHub()))
+
+    def test_when_the_commit_is_abbreviated_then_it_is_refused(self):
+        self.attach()
+        self.assertIn('full 40-character sha', self.refused('--ticket', '11', '--commit', SHA[:12]))
+
+    def test_when_the_ticket_is_no_id_then_nothing_is_asked(self):
+        self.assertIn('no ticket id', self.refused('--ticket', '11?x=1'))
+        self.assertEqual(self.fake.calls, [])
+
+    def test_when_a_package_has_no_map_then_it_is_an_error_and_never_an_empty_result(self):
+        self.attach()
+        for change, said in ((lambda m: m.pop('criteria'), '`criteria` must map'),
+                             (lambda m: m['criteria'].pop('11-AC1'), 'no entry for 11-AC1'),
+                             (lambda m: m.update(commit='b' * 40), 'another flow or commit'),
+                             (lambda m: m.update(tickets=[{'id': '12', 'acs': ['AC1']}],
+                                                 criteria={'12-AC1': 'shown'}),
+                              'does not list ticket 11')):
+            with self.subTest(said=said):
+                data = manifest()
+                change(data)
+                self.fake.files[0] = self.zipped(json.dumps(data))
+                error = self.refused('--ticket', '11')
+                self.assertIn(said, error)
+                self.assertIn(f'Sign in@{SHA}', error)
+
+    def test_when_the_attachment_is_no_readable_package_then_it_is_an_error(self):
+        self.attach()
+        for data in (b'not a zip', self.zipped('{'), self.zipped('[]'),
+                     self.zipped('{}', name='other/manifest.json')):
+            with self.subTest(data=data[:12]):
+                self.fake.files[0] = data
+                self.assertIn('cannot be read', self.refused('--ticket', '11'))
+
+    def test_when_the_attachment_is_damaged_then_it_is_an_error(self):
+        self.attach()
+        whole = self.zipped(json.dumps(manifest()) + ' ' * 4000)
+        with zipfile.ZipFile(io.BytesIO(whole)) as zf:
+            start = zf.infolist()[0].header_offset + 30 + len(zf.infolist()[0].filename)
+        for data in (whole[:start] + b'\xff' * 20 + whole[start + 20:], whole[:-30]):
+            self.fake.files[0] = data
+            self.assertIn('cannot be read', self.refused('--ticket', '11'))
+
+    def test_when_a_criterion_is_written_twice_then_neither_verdict_is_taken(self):
+        twice = json.dumps(manifest()).replace('"12-AC1": "shown"',
+                                               '"12-AC1": "fails", "12-AC1": "shown"')
+        self.attach()
+        self.fake.files[0] = self.zipped(twice)
+        self.assertIn("'12-AC1' twice", self.refused('--ticket', '11'))
+        (self.pkg / 'manifest.json').write_text(twice, encoding='utf-8')
+        with self.assertRaisesRegex(EvidenceError, "'12-AC1' twice"):
+            self.found()
+
+    def test_when_the_board_answers_no_json_or_is_cut_off_then_it_is_an_error(self):
+        class Answer:
+            status = 200
+            def __init__(self, read): self.read = read
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+        def cut_off():
+            raise http.client.IncompleteRead(b'x')
+        for read in (lambda: b'oops', cut_off):
+            with mock.patch.object(evidence.urllib.request, 'urlopen', return_value=Answer(read)), \
+                    mock.patch.object(evidence, 'authorization', return_value='x'):
+                self.refused('--ticket', '11', client=evidence.Ado(ADO_CONFIG))
+
+    def test_when_another_recording_of_the_commit_is_stored_then_attach_refuses(self):
+        # The stored one is what `result` reads: saying `attached` over it hid a failure
+        # from a merge (QA on chiron PR 235).
+        failing = manifest(criteria=verdicts(**{'12-AC1': 'fails'}))
+        gh = FakeGh()
+        for name, client, lose, writes in (
+                ('ado', self.ado, self.fake.comments.clear,
+                 lambda: [c for c in self.fake.calls if c[0] != 'GET']),
+                ('github', evidence.GitHub(run=gh), gh.comments.clear,
+                 lambda: [a for a, _ in gh.calls if a[:2] in (['issue', 'comment'],
+                                                              ['release', 'create'])])):
+            for cut_off in (False, True):      # every ticket carries it, or no comment was posted
+                with self.subTest(tracker=name, cut_off=cut_off):
+                    self.write(manifest())
+                    evidence.attach(self.pkg, client)
+                    if cut_off:
+                        lose()
+                    before = len(writes())
+                    self.write(failing)
+                    with self.assertRaisesRegex(EvidenceError, 'another recording'):
+                        evidence.attach(self.pkg, client)
+                    self.assertEqual(len(writes()), before)
+
+    def test_when_only_the_second_ticket_carries_another_recording_then_attach_refuses(self):
+        self.attach()
+        del self.fake.relations['11']
+        before = len([c for c in self.fake.calls if c[0] != 'GET'])
+        with self.assertRaisesRegex(EvidenceError, 'on every ticket'):
+            self.attach(criteria=verdicts(**{'12-AC1': 'fails'}))
+        self.assertEqual(len([c for c in self.fake.calls if c[0] != 'GET']), before)
+
+    def test_when_only_a_gap_line_differs_then_it_is_another_recording(self):
+        self.attach()
+        with self.assertRaisesRegex(EvidenceError, 'another recording'):
+            self.attach(gaps=['the log was not read whole'])
+
+    def test_when_a_github_comment_only_quotes_the_key_then_attach_still_attaches(self):
+        fake = FakeGh(comments=[f'> testbench-key: Sign in@{SHA}'])
+        lines = evidence.attach(self.pkg, evidence.GitHub(run=fake))
+        self.assertTrue(all('attached' in line for line in lines), lines)
+
+    def test_when_gh_answers_no_json_or_the_board_an_unreadable_error_then_it_is_an_error(self):
+        self.refused('--ticket', '11', client=evidence.GitHub(run=lambda *_: 'oops'))
+        error = urllib.error.HTTPError('u', 502, 'bad', {}, io.BytesIO(b'\xff\xfe'))
+        with mock.patch.object(evidence.urllib.request, 'urlopen', side_effect=error), \
+                mock.patch.object(evidence, 'authorization', return_value='x'):
+            self.assertIn('HTTP 502', self.refused('--ticket', '11',
+                                                   client=evidence.Ado(ADO_CONFIG)))
+
+    def zipped(self, text, name=f'sign-in-{SHA[:7]}/manifest.json'):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w') as zf:
+            zf.writestr(name, text, zipfile.ZIP_DEFLATED)
+        return out.getvalue()
+
+    def test_when_another_attachment_is_on_the_ticket_then_it_is_left_alone(self):
+        self.attach()
+        self.fake.relations['11'][:0] = [
+            {'rel': 'AttachedFile', 'url': 'https://x/guid-9', 'attributes': {}},
+            {'rel': 'AttachedFile', 'url': 'https://x/guid-9'},
+            {'rel': 'Hyperlink', 'url': 'https://x/guid-9',
+             'attributes': {'comment': f'testbench-key: Sign in@{SHA}'}}]
+        self.assertEqual(len(self.printed('--ticket', '11')[1]['packages']), 1)
+
+    def test_when_the_tracker_is_github_then_it_reads_the_draft_release_once(self):
+        fake = FakeGh()
+        client = evidence.GitHub(run=fake)
+        self.write(manifest(criteria=verdicts(**{'12-AC1': 'fails'})))
+        evidence.attach(self.pkg, client)          # the fake puts both comments on each issue
+        code, data = self.printed('--ticket', '12', client=client)
+        self.assertEqual((code, len(data['packages'])), (0, 1))
+        self.assertEqual(data['packages'][0]['criteria']['12-AC1'], 'fails')
+
+    def test_when_a_github_comment_names_a_release_that_is_not_there_then_it_is_an_error(self):
+        client = evidence.GitHub(run=FakeGh(comments=[f'hi\n\ntestbench-key: Sign in@{SHA}\n']))
+        self.assertIn('release not found', self.refused('--ticket', '12', client=client))
+
+    def test_when_a_github_comment_only_quotes_the_key_then_it_is_no_package(self):
+        client = evidence.GitHub(run=FakeGh(comments=[f'> testbench-key: Sign in@{SHA}\n\nok?']))
+        self.assertEqual(self.printed('--ticket', '12', client=client)[0], 3)
+
+    def test_when_a_line_was_added_under_the_key_on_github_then_the_package_still_counts(self):
+        # `attach` finds the key anywhere in the comment, so `result` must not lose it.
+        fake = FakeGh()
+        client = evidence.GitHub(run=fake)
+        evidence.attach(self.pkg, client)
+        fake.comments = [body + '\n\nEdited: see the video.' for body in fake.comments]
+        self.assertEqual(self.printed('--ticket', '12', client=client)[0], 0)
 
 
 class GivenWhatTheDryRunLeft(PackageCase):

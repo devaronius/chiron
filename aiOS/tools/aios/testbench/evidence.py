@@ -4,6 +4,7 @@
     python3 aiOS/tools/testbench/evidence.py frames  --package <scratchpad>/tb-evidence-<flow>
     python3 aiOS/tools/testbench/evidence.py check   --package <scratchpad>/tb-evidence-<flow>
     python3 aiOS/tools/testbench/evidence.py attach  --package <scratchpad>/tb-evidence-<flow>
+    python3 aiOS/tools/testbench/evidence.py result  --ticket <id> [--commit <full sha>]
 
 A package is a folder the testbench fills while it records one flow:
 
@@ -23,12 +24,23 @@ remote `record stop` writes where its own request names, else into the folder it
 `<package>-frames/` beside the package and never in it, for the testbench to read.
 
 `check` names everything the package fails to show: a ticket's criterion with neither a
-screenshot, a log excerpt nor a stated gap, no `video/*.mp4`, timings without the build and
+screenshot, a log excerpt nor a stated gap, or without its verdict in `criteria` (`shown`,
+`fails` or `gap`; a failing criterion is a finding, never a reason to refuse), no `video/*.mp4`, timings without the build and
 device they were taken on, anything outside the package's layout (at its root, a folder
 holding another kind than its own, a symlink), and a token: a bearer
 token, a JWT or a refresh token with a value (redact it as `<redacted>`). `attach` runs the
 same check, refuses on any problem, then zips the folder once and puts it on every ticket
 in the flow with one comment each.
+
+`result` is for a script that decides on a merge, not for the testbench. It downloads the
+packages attached to a ticket, only those of `--commit` when given, and prints JSON:
+
+    {"ticket": "50822", "packages": [{"flow": …, "commit": …, "branch": …,
+      "criteria": {"50822-AC1": "shown", "50823-AC1": "fails"}, "gaps": ["<one per line>"]}]}
+
+It exits 0 with at least one package and 3 with none. Any other code is an error and prints
+no JSON: 2 when the tracker cannot be reached, or when a package cannot be read or was made
+without `criteria`. None of these is the same as nothing failing.
 
 **No code path moves a ticket.** The testbench records; the effort's owner gives the
 verdict. Nothing here changes a work item's state or an issue's labels: on Azure DevOps it
@@ -46,13 +58,16 @@ Trackers (`agents.testbench.tracker`):
 
 Re-running `attach` for the same flow and commit adds nothing a ticket already carries:
 each comment ends in a key line (on ADO the attachment relation carries it too), and a
-ticket that holds it is skipped; a run cut off halfway is finished, not doubled.
+ticket that holds it is skipped; a run cut off halfway is finished, not doubled. It refuses
+when another recording of the same flow and commit is stored: `result` reads the stored one,
+so saying `attached` over it would hide what the new one shows.
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import html
+import io
 import json
 import os
 import pathlib
@@ -64,6 +79,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+import zlib
+from http.client import HTTPException
 
 from aios.core.config import Config
 
@@ -78,6 +95,10 @@ NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 # PR 153). The timings' `build` and `device` go in too, and are held to the same.
 FLOW = re.compile(r'(?!.*<!--)(?!.*-->)[^\x00-\x1f\x7f-\x9f\u2028\u2029`]+')
 BRANCH = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]*')
+#: What the manifest's `criteria` may say of a criterion.
+VERDICTS = ('shown', 'fails', 'gap')
+#: The line `key()` writes on a ticket for each package it carries.
+KEY = re.compile(r'testbench-key: (?P<flow>.+)@(?P<commit>[0-9a-f]{40})')
 #: What may sit at a package's root: the manifest, the report, the timings, and the three
 #: folders. Anything else is something the device CLI or the agent left there, and it would
 #: be uploaded with the rest (a recording's gesture telemetry, a working note).
@@ -124,14 +145,25 @@ class EvidenceError(Exception):
 # ---------------------------------------------------------------- the package
 
 
+def _parse(text: str | bytes) -> dict:
+    """A manifest's JSON. A key written twice is refused: JSON keeps the last, and a verdict
+    must not depend on which that is."""
+    def once(pairs):
+        for name in (names := [k for k, _ in pairs]):
+            if names.count(name) > 1:
+                raise ValueError(f'it writes {name!r} twice')
+        return dict(pairs)
+    return json.loads(text, object_pairs_hook=once)
+
+
 def load(package: pathlib.Path) -> dict:
     path = package / 'manifest.json'
     try:
-        return json.loads(path.read_text(encoding='utf-8'))
+        return _parse(path.read_text(encoding='utf-8'))
     except OSError:
         raise EvidenceError(f'no manifest.json in {package}') from None
     except ValueError as error:
-        raise EvidenceError(f'{path} is not JSON: {error}') from None
+        raise EvidenceError(f'{path} is not usable JSON: {error}') from None
 
 
 def shot(ticket: str, ac: str) -> str:
@@ -142,32 +174,23 @@ def excerpt(ticket: str, ac: str) -> str:
     return f'logs/{ticket}-{ac}.txt'
 
 
-def _gap_for(gaps: list, ticket: str, ac: str) -> bool:
-    return any(isinstance(g, str) and g.startswith(f'{ticket}-{ac}:') for g in gaps)
+def _gap_reasons(gaps: list, name: str) -> list[str]:
+    """What each gap line for the criterion [name] gives as its reason, `''` when it gives none."""
+    return [g[len(name) + 1:].strip() for g in gaps
+            if isinstance(g, str) and g.startswith(f'{name}:')]
 
 
-def problems(package: pathlib.Path, manifest: dict) -> list[str]:
-    """Everything the package claims and does not show. Empty means it may be attached.
-
-    manifest.json:
-      flow     — the flow's name, as the effort note names it
-      commit   — the full 40-character sha every ticket was recorded at
-      branch   — the effort branch that commit is on
-      tickets  — [{"id": "50822", "acs": ["AC1", "AC2"]}, …]; at least one
-      videos   — package-relative paths; at least one, each a file in the package
-      timings  — null when none were taken, else {"file": …, "build": …, "device": …}
-      gaps     — what could not be shown, one line each; a criterion with neither a
-                 screenshot nor a log excerpt `logs/<ticket>-<ac>.txt` needs a line
-                 starting `<ticket>-<ac>:` that says why
-    """
-    found = []
+def _claims(manifest: dict) -> tuple[list[str], list[tuple[str, str]]]:
+    """What is wrong with the manifest on its own, without the package's files, and every
+    criterion it lists as (ticket, criterion). `check` and `result` both hold it to this."""
+    found, criteria = [], []
     flow = manifest.get('flow')
     if not isinstance(flow, str) or not flow.strip() or not FLOW.fullmatch(flow):
         found.append('`flow` must name the flow on one line, without backticks or `<!--`')
     if not SHA.fullmatch(str(manifest.get('commit', ''))):
         found.append('`commit` must be the full 40-character sha the flow was recorded at')
     if not isinstance(manifest.get('branch'), str) or not BRANCH.fullmatch(manifest['branch']):
-        found.append('`branch` must name the effort branch the commit is on')
+        found.append('`branch` must name the branch the commit is on')
     gaps = manifest.get('gaps')
     if not isinstance(gaps, list) or not all(isinstance(g, str) for g in gaps):
         found.append('`gaps` must be a list of lines, `[]` when the package shows everything')
@@ -188,11 +211,59 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
         for ac in acs:
             if not isinstance(ac, str) or not NAME.fullmatch(ac):
                 found.append(f'ticket {tid} has a criterion id that cannot name a file: {ac!r}')
-            elif (not (package / shot(tid, ac)).is_file()
-                  and not (package / excerpt(tid, ac)).is_file()
-                  and not _gap_for(gaps, tid, ac)):
-                found.append(f'{shot(tid, ac)} is missing, so is {excerpt(tid, ac)}, and no '
-                             f'gap starts `{tid}-{ac}:`')
+            else:
+                criteria.append((tid, ac))
+    return found + _verdict_problems(manifest, criteria, gaps), criteria
+
+
+def _verdict_problems(manifest: dict, criteria: list[tuple[str, str]], gaps: list) -> list[str]:
+    verdicts = manifest.get('criteria')
+    if not isinstance(verdicts, dict):
+        return ['`criteria` must map every `<ticket>-<ac>` to shown, fails or gap']
+    found = []
+    names = [f'{tid}-{ac}' for tid, ac in criteria]
+    for name in names:
+        reasons = _gap_reasons(gaps, name)
+        if name not in verdicts:
+            found.append(f'`criteria` has no entry for {name}')
+        elif verdicts[name] not in VERDICTS:
+            found.append(f'`criteria` says {verdicts[name]!r} for {name}; it is shown, fails or gap')
+        elif verdicts[name] == 'gap' and not any(reasons):
+            found.append(f'`criteria` says gap for {name}, and no line in `gaps` reads '
+                         f'`{name}: <why>`')
+        elif verdicts[name] != 'gap' and reasons:
+            found.append(f'`criteria` says {verdicts[name]} for {name}, and `gaps` holds a '
+                         f'line for it')
+    return found + [f'`criteria` names {name!r}, which no ticket in `tickets` lists'
+                    for name in verdicts if name not in names]
+
+
+def problems(package: pathlib.Path, manifest: dict) -> list[str]:
+    """Everything the package claims and does not show. Empty means it may be attached.
+
+    manifest.json:
+      flow     — the flow's name, as the effort note names it
+      commit   — the full 40-character sha every ticket was recorded at
+      branch   — the branch that commit is on: the effort's, or a ticket's own
+      tickets  — [{"id": "50822", "acs": ["AC1", "AC2"]}, …]; at least one
+      criteria — {"50822-AC1": "shown" | "fails" | "gap", …}, one entry per criterion in
+                 `tickets` and no other
+      videos   — package-relative paths; at least one, each a file in the package
+      timings  — null when none were taken, else {"file": …, "build": …, "device": …}
+      gaps     — what could not be shown, one line each; a criterion with neither a
+                 screenshot nor a log excerpt `logs/<ticket>-<ac>.txt` needs a line
+                 starting `<ticket>-<ac>:` that says why; exactly the criteria that
+                 `criteria` calls a gap have one
+    """
+    found, criteria = _claims(manifest)
+    verdicts = manifest['criteria'] if isinstance(manifest.get('criteria'), dict) else {}
+    for tid, ac in criteria:
+        name = f'{tid}-{ac}'
+        if (not (package / shot(tid, ac)).is_file()
+                and not (package / excerpt(tid, ac)).is_file()
+                and verdicts.get(name) != 'gap'):
+            found.append(f'{shot(tid, ac)} is missing, so is {excerpt(tid, ac)}, and '
+                         f'`criteria` does not call {name} a gap')
     videos = manifest.get('videos')
     if not isinstance(videos, list) or not videos:
         found.append('`videos` must name at least one recording of the flow')
@@ -385,26 +456,40 @@ def authorization() -> str:
 
 def http(method: str, url: str, data: bytes | None = None,
          content_type: str = 'application/json') -> dict:
+    raw = _send(method, url, data, content_type, 'application/json')
+    try:
+        return json.loads(raw.decode()) if raw else {}
+    except ValueError as error:
+        raise EvidenceError(f'{method} {url} answered no JSON: {error}') from None
+
+
+def download(url: str) -> bytes:
+    return _send('GET', url, None, '', 'application/octet-stream')
+
+
+def _send(method: str, url: str, data: bytes | None, content_type: str, accept: str) -> bytes:
     req = urllib.request.Request(url, data=data, method=method)
     req.add_header('Authorization', authorization())
-    req.add_header('Accept', 'application/json')
+    req.add_header('Accept', accept)
     if data is not None:
         req.add_header('Content-Type', content_type)
     try:
         with urllib.request.urlopen(req) as resp:
-            raw = resp.read().decode()
+            raw = resp.read()
             # A bad or under-scoped PAT is answered with 203 and a sign-in page, never 401.
-            if resp.status == 203 or raw.lstrip().startswith('<'):
+            if resp.status == 203 or raw.lstrip().startswith(b'<'):
                 raise EvidenceError(
-                    'Azure DevOps answered with a sign-in page, not JSON: the token is '
+                    'Azure DevOps answered with a sign-in page, not the data: the token is '
                     'expired, revoked, or lacks the Work Items (read & write) scope.')
-            return json.loads(raw) if raw else {}
+            return raw
     except urllib.error.HTTPError as e:
-        raise EvidenceError(f'HTTP {e.code} on {method} {url}: {e.read().decode()[:300]}') from None
+        raise EvidenceError(f'HTTP {e.code} on {method} {url}: {e.read().decode(errors="replace")[:300]}') from None
+    except HTTPException as e:
+        raise EvidenceError(f'{method} {url} broke off: {e!r}') from None
 
 
 class Ado:
-    def __init__(self, config: dict, request=http):
+    def __init__(self, config: dict, request=http, download=download):
         section = config.get('ado') or {}
         missing = [k for k in ('org', 'project') if not section.get(k)]
         if missing:
@@ -413,6 +498,7 @@ class Ado:
         self.base = (f'https://dev.azure.com/{section["org"]}/'
                      f'{urllib.parse.quote(section["project"])}/_apis/wit')
         self.request = request
+        self._download = download
 
     def _commented(self, ticket: str, needle: str) -> bool:
         """A comment holds the key. Comments are stored as HTML, so each is unescaped
@@ -425,13 +511,22 @@ class Ado:
             url = data.get('nextPage')
         return False
 
-    def _related(self, ticket: str, needle: str) -> bool:
-        """An attachment relation carries the key as its comment."""
+    def packages(self, ticket: str) -> list[tuple[str, str]]:
+        """Each package on the ticket, oldest first: its key line and where `download` gets
+        it. An attachment relation carries the key as its comment."""
         data = self.request('GET', f'{self.base}/workitems/{ticket}?$expand=relations'
                                    f'&api-version={API}')
-        return any(r.get('rel') == 'AttachedFile'
-                   and (r.get('attributes') or {}).get('comment') == needle
-                   for r in data.get('relations') or [])
+        files = [((r.get('attributes') or {}).get('comment') or '', r['url'])
+                 for r in data.get('relations') or [] if r.get('rel') == 'AttachedFile']
+        return [(line, url) for line, url in files if KEY.fullmatch(line)]
+
+    def download(self, where: str) -> bytes:
+        # By the attachment's id on this board, so the token goes nowhere a relation points.
+        name = where.split('?')[0].rsplit('/', 1)[-1]
+        return self._download(f'{self.base}/attachments/{name}?api-version={API}')
+
+    def _related(self, ticket: str, needle: str) -> bool:
+        return any(line == needle for line, _ in self.packages(ticket))
 
     def carries(self, ticket: str, needle: str) -> bool:
         return self._related(ticket, needle) and self._commented(ticket, needle)
@@ -474,18 +569,45 @@ class GitHub:
     def __init__(self, config: dict | None = None, run=_gh):
         self.run = run
 
-    def carries(self, ticket: str, needle: str) -> bool:
+    def _json(self, args: list[str]):
+        try:
+            return json.loads(self.run(args))
+        except ValueError as error:
+            raise EvidenceError(f'gh {args[0]} answered no JSON: {error}') from None
+
+    def _comments(self, ticket: str) -> list[str]:
         # gh takes a pull request's number as an issue's: evidence goes on issues only, never
         # into a PR's conversation, where agents read comments as reviews (QA on chiron PR 153).
-        issue = json.loads(self.run(['api', f'repos/{{owner}}/{{repo}}/issues/{ticket}']) or '{}')
+        issue = self._json(['api', f'repos/{{owner}}/{{repo}}/issues/{ticket}'])
         if 'pull_request' in issue:
             raise EvidenceError(f'#{ticket} is a pull request, not an issue; name the issue')
-        bodies = json.loads(self.run(['api', '--paginate', '--slurp',
-                                      f'repos/{{owner}}/{{repo}}/issues/{ticket}/comments']) or '[]')
-        return any(needle in (c.get('body') or '') for page in bodies for c in page)
+        bodies = self._json(['api', '--paginate', '--slurp',
+                             f'repos/{{owner}}/{{repo}}/issues/{ticket}/comments'])
+        return [c.get('body') or '' for page in bodies for c in page]
+
+    def carries(self, ticket: str, needle: str) -> bool:
+        return any(line == needle for line, _ in self.packages(ticket))
+
+    def packages(self, ticket: str) -> list[tuple[str, str]]:
+        """Each package a comment names on a line of its own, as `attach` writes it: the key
+        and its draft release's tag. The release is what counts, since only the repository's
+        writers can make one and anyone may comment on a public issue."""
+        lines = [line.strip() for body in self._comments(ticket) for line in body.splitlines()]
+        named = [(line, KEY.fullmatch(line)) for line in dict.fromkeys(lines)]
+        return [(line, f'testbench/{slug(key.groupdict())}') for line, key in named if key]
+
+    def download(self, where: str) -> bytes:
+        name = f'{where.removeprefix("testbench/")}.zip'
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run(['release', 'download', where, '--pattern', name, '--dir', tmp])
+            try:
+                return (pathlib.Path(tmp) / name).read_bytes()
+            except OSError:
+                raise EvidenceError(f'release {where} holds no {name}') from None
 
     def upload(self, zip_path: pathlib.Path, manifest: dict) -> str:
         tag = f'testbench/{slug(manifest)}'
+        stored = True
         try:
             data = json.loads(self.run(['release', 'view', tag, '--json', 'assets']))
         except EvidenceError:
@@ -497,8 +619,11 @@ class GitHub:
                       '--notes', f'Evidence for flow {manifest["flow"]} at {manifest["commit"]}. '
                                  f'Recorded by the testbench, which never approves.'])
             data = json.loads(self.run(['release', 'view', tag, '--json', 'assets']))
+            stored = False
         for asset in data.get('assets') or []:
             if asset.get('name') == zip_path.name:
+                if stored:   # by an earlier run, perhaps one that never got to its comments
+                    _refuse_other(manifest, self.download(tag), f'release {tag}')
                 return asset['url']
         raise EvidenceError(f'release {tag} exists without {zip_path.name}; '
                             f'remove the draft and attach again')
@@ -646,6 +771,10 @@ def attach(package: pathlib.Path, client) -> list[str]:
                             + '; '.join(found))
     needle = key(manifest)
     tickets = [str(t['id']) for t in manifest['tickets']]
+    for ticket in tickets:
+        for line, where in client.packages(ticket):
+            if line == needle:
+                _refuse_other(manifest, client.download(where), f'{ticket}, {where}')
     todo = [t for t in tickets if not client.carries(t, needle)]
     done = [f'{t}: already carries this flow at this commit' for t in tickets if t not in todo]
     if not todo:
@@ -659,11 +788,61 @@ def attach(package: pathlib.Path, client) -> list[str]:
     return done
 
 
+def _stored(line: str, data: bytes, where: str) -> dict:
+    """The manifest in the uploaded package [data], stored at [where] under key [line]."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            manifest = _parse(zf.read(f'{slug(KEY.fullmatch(line).groupdict())}/manifest.json'))
+        if not isinstance(manifest, dict):
+            raise ValueError('its manifest is not an object')
+    except (zipfile.BadZipFile, zlib.error, EOFError, KeyError, ValueError, RuntimeError) as error:
+        raise EvidenceError(f'the package `{line}` on {where} cannot be read: {error}') from None
+    return manifest
+
+
+def _refuse_other(manifest: dict, data: bytes, where: str) -> None:
+    if _stored(key(manifest), data, where) != manifest:
+        raise EvidenceError(f'another recording of this flow at this commit is stored on {where}, '
+                            f'and `result` reads that one. A person first removes it and its '
+                            f'testbench comment on every ticket, or the flow is recorded at a '
+                            f'new commit')
+
+
+def _result(ticket: str, line: str, data: bytes) -> dict:
+    """What the package under key [line] says, held to the same rules as `check`."""
+    manifest = _stored(line, data, ticket)
+    found, criteria = _claims(manifest)
+    if not found and key(manifest) != line:
+        found = ['its manifest names another flow or commit']
+    if not found and ticket not in {tid for tid, _ in criteria}:
+        found = [f'its manifest does not list ticket {ticket}']
+    if found:
+        raise EvidenceError(f'the package `{line}` on {ticket} gives no result: '
+                            + '; '.join(found))
+    return {field: manifest[field] for field in ('flow', 'commit', 'branch', 'criteria', 'gaps')}
+
+
+def result(ticket: str, client, commit: str | None = None) -> dict:
+    """The verdicts of every package on [ticket], or of those recorded at [commit]. Raises
+    when one of them gives none, so a caller never takes that for nothing failing."""
+    if not NAME.fullmatch(ticket):
+        raise EvidenceError(f'{ticket!r} is no ticket id')
+    if commit is not None and not SHA.fullmatch(commit):
+        raise EvidenceError('`--commit` takes the full 40-character sha')
+    return {'ticket': ticket,
+            'packages': [_result(ticket, line, client.download(where))
+                         for line, where in client.packages(ticket)
+                         if commit in (None, KEY.fullmatch(line)['commit'])]}
+
+
 def main(argv: list[str] | None = None, client=None, config: dict | None = None) -> int:
     parser = argparse.ArgumentParser(prog='evidence.py', description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='verb', required=True)
     for verb in ('collect', 'frames', 'check', 'attach'):
         sub.add_parser(verb).add_argument('--package', required=True, type=pathlib.Path)
+    reader = sub.add_parser('result')
+    reader.add_argument('--ticket', required=True)
+    reader.add_argument('--commit')
     args = parser.parse_args(argv)
     try:
         if args.verb in ('collect', 'frames'):
@@ -678,9 +857,13 @@ def main(argv: list[str] | None = None, client=None, config: dict | None = None)
             return 1 if found else 0
         if client is None:
             client = adapter_from_config(dict(Config.load()) if config is None else config)
+        if args.verb == 'result':
+            data = result(args.ticket, client, args.commit)
+            print(json.dumps(data, indent=2, ensure_ascii=False))
+            return 0 if data['packages'] else 3   # not 1, an uncaught error's code
         for line in attach(args.package, client):
             print(line)
         return 0
-    except EvidenceError as error:
+    except (EvidenceError, OSError) as error:   # OSError: no network, no `gh`
         print(f'evidence: {error}', file=sys.stderr)
         return 2
