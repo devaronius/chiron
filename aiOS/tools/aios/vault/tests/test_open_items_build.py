@@ -289,8 +289,10 @@ class TheReleasePoint(unittest.TestCase):
         self.assertEqual(self.built(point, act)['warnings'], [])
         for late in (task('B'), task('B', assignee='')):
             self.assertIn('`B`', self.built(point, act, late)['warnings'][0])
-        shown = task('B', '[flow:: Sign in]', assignee='alex', ticket='5001')
-        self.assertIn('`B`', self.built(point, act, shown)['warnings'][0])
+        for story in (task('B', '[title:: B]', assignee='alex', ticket='5001'),
+                      task('B', '[flow:: Sign in]', assignee='alex')):
+            self.assertTrue(any('no release point from `B`' in said
+                                for said in self.built(point, act, story)['warnings']))
 
     def test_new_work_in_front_of_a_released_point_is_not_taken_by_it(self):
         [said] = self.built(task('New'), task('A', '[release:: one]', done=True),
