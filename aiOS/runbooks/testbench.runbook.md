@@ -115,7 +115,7 @@ Nothing else sits at its root, and each folder holds only its kind (`.mp4` and i
   | `fails` | the app does something else than it asks, **or** the screen shows it while the app logged an error at its step |
   | `gap` | you could not show it, or only part of it, and what you did see was right |
 
-- **An error the app logged** is an exception, a framework error, a crash or an ANR, or a request that failed. Two things are none: **the failure the criterion itself asks for** (a wrong code it wants refused, answered with a 400), and what the device's own system logs. Name both in your report all the same.
+- **An error the app logged** is an exception, a framework error, a crash or an ANR, or a request that failed. Two things are none: **the failure the criterion itself asks for** (a wrong code it wants refused, answered with a 400, and the exception the app logs for it), and what the device's own system logs. Name both in your report all the same.
 - Every `gap` has a line in `gaps` that **starts** `<ticket>-<ac>:` and says why, and no other criterion has one. A criterion shown in part keeps its screenshot, and its line names the part that is missing.
 - `timings` is `null` when you took none. When you took some, `build` and `device` say what they were taken on, truthfully: on a phone `"profile"` and its model, on a simulator `"debug"` and `"simulator"`. Profile mode does not run on an iOS Simulator, and an Android Emulator's profile numbers are the host's, so numbers from either are not the app's real performance, and the comment the client writes says so; profile numbers from a phone are, for that phone.
 
