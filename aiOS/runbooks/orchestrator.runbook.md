@@ -49,7 +49,7 @@ You are a **dispatcher**. A builder writes the code, the `inspector` reviews it,
 | **Builder** | which agent builds, how it gets a worktree, and the project's steps from a ticket to an open PR |
 | **Release PR** | how the PR into the base branch is opened, and what its body must carry |
 | **Base branch** | how the base branch is brought into the effort branch: a job that does it, or the builder's steps for a PR that does, from a branch of its own |
-| **Work item** | the standing ticket for a PR that has none of its own (the base branch brought in, questions for the map), which that PR links. It has acceptance criteria that such a PR can meet, for example *the base branch is in, and nothing else changed* and *each question is an item on the map*: the `inspector` approves no PR without a work item, or whose work item has no criteria |
+| **Work item** | the standing ticket for a PR that has none of its own (the base branch brought in, questions for the map), which that PR links. It has an acceptance criterion per kind of PR, worded so that the other kinds meet it too, for example *a PR that brings the base branch in changes nothing else* and *a PR for questions adds each as an item on the map*: the `inspector` approves no PR without a work item, or whose work item has no criteria |
 | **Protected files** *(optional)* | the paths only a person may merge |
 
 **The merge script is the project's, and it checks the reports itself.** It merges only when all of these hold, and says which one does not:
@@ -157,7 +157,7 @@ Write the `round` line, then dispatch a **fresh `inspector`** with the PR number
 Only when `completes` names a flow; with more than one, each is recorded. **A fix to merged work** is recorded too, before it merges, for each of its ticket's `flows`; when it changes nothing a recording shows, write its `unchanged` line instead. Write the `recording` line, then dispatch the `testbench` with the flow's name, every ticket of it (`flows` in the JSON) with its criteria as `pr.py story` gives them, the PR's branch, and the PR's head sha. Say whose branch it is: this ticket's own, not merged yet, into the effort branch, which holds the flow's other tickets.
 
 - **Attached, and no criterion `fails`**: write the `recorded` line, send the owner the recording, and go on without waiting for an answer.
-- **Attached, and a criterion `fails`**: write the `recorded` line. The builder gets the report and fixes it. The push is a new commit, so it starts the next round at step 3 and is recorded again.
+- **Attached, and a criterion `fails`**: write the `recorded` line. The builder gets the report and fixes it. The push is a new commit, so it starts the next round at step 3 and is recorded again. When this was the third round, set the ticket aside with the report instead.
 - **`attach` was refused, or nothing was recorded**: write the `refused` line, hold the merge, and set the ticket aside with what the testbench said. A stored package stays until a person removes it, and until then `attach` refuses every other recording of that flow at that commit.
 
 ### 5. Merge
@@ -192,7 +192,7 @@ End your turn. The answers and new tickets reach the map through planning, in a 
 At a release point that is `ready`, its ticket and all before it are done and no flow is half built.
 
 1. **Bring the base branch in first,** as the project's note says, when it has moved. After a release that was merged as one commit it always has.
-2. **See that every flow this release brings has a `recorded` line.** One has none when its last ticket was scoped out, since nothing completed it (`--build` warns). Record it as in step 4, on the effort branch, under one of its tickets. A criterion that `fails` is a fix to that ticket, built, recorded and merged by the steps above. A refused recording sets that ticket aside, and holds the release until the owner has acted.
+2. **See that every flow this release brings was recorded as it now is:** its `recorded` line is of a ticket that has a `done` line, and no ticket or fix of that flow merged after it, except one with an `unchanged` line. A flow whose last ticket was scoped out usually fails this, since nothing completed it (`--build` warns). Record it as in step 4, on the effort branch, under one of its tickets. A criterion that `fails` is a fix to that ticket, built, recorded and merged by the steps above. A refused recording sets that ticket aside, and holds the release until the owner has acted.
 3. **Open the PR from the effort branch into the base branch,** as the project's note says. Its body names each ticket, each flow with its recording, **every `gap` with its reason** (`evidence.py result`), and what was set aside. Write the `release` line and tell the owner.
 4. **The effort branch is now frozen.** Two things may merge into it, by the steps above: a fix that answers a finding on this PR, with its flow recorded again unless it changes nothing a recording shows; and the base branch, when the PR conflicts with it.
 5. **After each merge, tell the owner which commits came after their last look.** A tracker may keep an approval across a push.

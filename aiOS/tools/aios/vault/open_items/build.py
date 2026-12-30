@@ -2,10 +2,10 @@
 project's merge script (`orchestrator.runbook.md`).
 
 A ticket here is an item somebody builds: `needs:: task`, an untyped item with a ticket, or
-any item with a flow or a release point, since leaving that one out would let the flow read as
-complete and the point as reached. Any other question (`grill`, `research`, `review`,
-`prototype`, `plan`) is not listed, but it still orders the tickets around it and holds the
-ones that wait on it.
+any item with a flow, a release point or a type nobody knows, since leaving one of those out
+would let the flow read as complete and the point as reached. A question (`QUESTIONS`) with
+none of these is not listed, but it still orders the tickets around it and holds the ones that
+wait on it.
 """
 from __future__ import annotations
 
@@ -16,6 +16,13 @@ import pathlib
 from aios.vault.open_items.claims import read_claims
 from aios.vault.open_items.flow import carriers, frontier, short_title, waits_on
 from aios.vault.open_items.items import AGENT, is_plan, item_id, scoped_out, ticket_of
+
+# The types of `needs::` that are answered, not built (`open_item.md`).
+QUESTIONS = ('grill', 'research', 'review', 'prototype', 'plan')
+
+
+def _type(it) -> str:
+    return it.needs.strip().lower()
 
 
 def _ordered(items: list, every: list) -> tuple[list, list]:
@@ -78,8 +85,8 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
     """
     order, circle = _ordered([i for i in items if i.owner == effort], items)
     tickets = [i for i in order if not scoped_out(i)
-               and (i.needs.strip().lower() == 'task' or not i.needs and ticket_of(i.desc)
-                    or i.flows or i.release)]
+               and (i.flows or i.release or _type(i) not in QUESTIONS
+                    and (_type(i) or ticket_of(i.desc)))]
     flows: dict[str, tuple[str, list]] = {}
     for it in tickets:
         for name in it.flows:
@@ -120,6 +127,9 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
     warnings = []
     if circle:
         warnings.append('these wait on each other: ' + ', '.join(map(short_title, circle)))
+    warnings += [f'`{short_title(it)}` has an unknown type, `needs:: {it.needs}`, and is read as '
+                 'work to build: correct it' for it in tickets
+                 if it.status != 'done' and _type(it) not in ('', 'task', *QUESTIONS)]
     for it in order:
         if it.release and scoped_out(it) and _key(it.release) not in points:
             warnings.append(f'release point {it.release} is on `{short_title(it)}`, which was '

@@ -92,7 +92,7 @@ class TheOrder(unittest.TestCase):
 
     def test_only_work_is_listed_never_a_question(self):
         out = plan(task('A'), line('Which one', '[needs:: grill]'),
-                   line('Write the plan', '[needs:: plan]'),
+                   line('Write the plan', '[needs:: plan]'), line('A reminder'),
                    line('Untyped story', '[title:: Untyped]', ticket='5001'))
         self.assertEqual(titles(out['tickets']), ['A', 'Untyped'])
 
@@ -110,8 +110,10 @@ class TheOrder(unittest.TestCase):
     def test_a_mistyped_type_is_listed_and_named(self):
         # Left out, it is missing from the list the owner says `go` to, and a release passes it.
         for ticket in ('', '5001'):
-            out = plan(line('A', '[needs:: taks]', '[title:: A]', ticket=ticket),
-                       task('B', '[release:: x]', done=True))
+            items = scanned(line('A', '[needs:: taks]', '[title:: A]', ticket=ticket),
+                            task('B', '[release:: x]', done=True))
+            items[1].home = 'open'      # done on the effort branch, not released yet
+            out = build.plan(items, EFFORT, {}, TODAY, self_handle='alex')
             self.assertEqual(titles(out['tickets']), ['A', 'B'])
             self.assertEqual(out['releases'][0]['state'], 'waits')
             self.assertEqual(out['warnings'], ['`A` has an unknown type, `needs:: taks`, and is '
@@ -123,6 +125,8 @@ class TheOrder(unittest.TestCase):
         out = plan(*lines, line('Old', '[needs:: taks]', done=True), task('Z', '[release:: x]'))
         self.assertEqual(titles(out['tickets']), ['Item 0', 'Old', 'Z'])
         self.assertEqual(out['warnings'], [])
+        listed = line('Q', '[needs:: grill]', '[flow:: Sign in]', '[release:: x]', ticket='5001')
+        self.assertEqual(plan(listed)['warnings'], [])
 
     def test_a_scoped_out_ticket_is_left_out(self):
         out = plan(task('A', '[flow:: Sign in]', done=True)
