@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import pathlib
 
 from aios.vault.open_items.claims import read_claims
 from aios.vault.open_items.flow import carriers, frontier, short_title, waits_on
@@ -87,7 +88,9 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
             'completes': [name for name, members in flows.values()
                           if not done and it in members
                           and all(m.status == 'done' for m in members if m is not it)],
-            'release': it.release})
+            'release': it.release,
+            'plans': [{'desc': p.desc, 'src': p.src} for p in items
+                      if p.needs.strip().lower() == 'plan' and item_id(p.desc) in it.after]})
     # A flow half built on the effort branch is work half done, wherever it stands. What the
     # base branch has already went out, so a new ticket on that flow leaves nothing half done.
     half = {item_id(m.desc) for _, members in flows.values()
@@ -118,7 +121,7 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
                                 f'(`{short_title(other)}`): one map must hold all of it')
     covered = max((at for (_, at), r in zip(points.values(), releases)
                    if r['state'] != 'released'), default=-1)
-    late = next((it for it in tickets[covered + 1:] if it.home != 'done'), None)
+    late = next((it for it in tickets[covered + 1:] if (it.home, it.status) != ('done', 'done')), None)
     if late:
         warnings.append(f'no release point from `{short_title(late)}` on: nothing takes it to '
                         'the base branch')
@@ -139,7 +142,9 @@ def render(items, effort: str, claims: dict[str, str] | None, today: dt.date, as
     """`--build`: (exit code, text). An effort that owns no item exits 1, as `--frontier`
     does, so a typo is not read as nothing left to build. So does one whose branch this clone
     lacks: [base]'s copy of its map is an old one, and would pass for the real one."""
-    one = next((i for i in items if i.owner == effort), None)
+    # A note of another name can lend the effort an item (`owner::`), but not its branch.
+    one = next(iter(sorted((i for i in items if i.owner == effort),
+                           key=lambda i: pathlib.PurePath(i.src).stem != effort)), None)
     if one is None:
         return 1, f"no item is owned by `{effort}` — check the note's basename"
     if base and one.branch and not one.read_from:
