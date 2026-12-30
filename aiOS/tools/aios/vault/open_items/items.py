@@ -16,7 +16,7 @@ CALLOUT_RE = re.compile(r"^\s*(?:>\s?)+")            # strip callout '>' prefixe
 FENCE_RE = re.compile(r"^\s*(?:>\s?)*```")           # code-fence toggle
 TASK_RE = re.compile(r"^\s*[-*]\s*\[( |x|X)\]\s*(.*)$")
 FIELD_RE = re.compile(
-    r"\[(status|due|raised|owner|assignee|completed|needs|after|blocked-by|step|title)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]")
+    r"\[(status|due|raised|owner|assignee|completed|needs|after|blocked-by|step|title|flow|release)::\s*((?:\[\[[^\]]*\]\]|[^\]])*)\]")
 # A template's `[assignee:: <who>]` nobody filled in: it names no one, so it reads as absent.
 UNFILLED_RE = re.compile(r"^<.*>\??$")
 # A value may hold a wikilink: `[blocked-by:: [[effort]]]` names an effort.
@@ -46,12 +46,12 @@ NO_DUE = "9999-12-31"
 class Item:
     __slots__ = ("desc", "status", "due", "raised", "owner", "assignee", "src",
                  "needs", "after", "step", "title", "blocked_by", "completed", "efforts",
-                 "branch", "read_from", "away", "home", "approved", "trail")
+                 "branch", "read_from", "away", "home", "approved", "trail", "flows", "release")
 
     def __init__(self, desc, status, due, raised, owner, src, assignee="",
                  needs="", after=(), step="", title="", blocked_by=(), completed="",
                  efforts=(), branch="", read_from="", away=False, home=None, approved="",
-                 trail=()):
+                 trail=(), flows=(), release=""):
         self.desc, self.status, self.due = desc, status, due
         self.raised, self.owner, self.src = raised, owner, src
         self.assignee = assignee
@@ -82,6 +82,9 @@ class Item:
         self.approved = approved
         # The dated `→` lines under the item, in order, as written.
         self.trail = list(trail)
+        # The recorded flows a ticket belongs to (`flow::`, repeatable), and the release point
+        # that follows it (`release::`), as `build.plan` reads them.
+        self.flows, self.release = list(flows), release
 
     def age(self, today: dt.date):
         if not self.raised:
@@ -670,6 +673,8 @@ def scan_notes(notes: list[tuple[str, str]],
                 branch=branch,
                 read_from=read_from,
                 away=away,
+                flows=[" ".join(v.split()) for k, v in pairs if k == "flow" and v.strip()],
+                release=fields.get("release") or "",
             ))
             last = found[-1]
     return dedupe(found)

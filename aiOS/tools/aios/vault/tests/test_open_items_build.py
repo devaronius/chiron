@@ -169,8 +169,14 @@ class TheFlow(unittest.TestCase):
 
 
 class TheReleasePoint(unittest.TestCase):
+    def releases(self, *lines) -> list[dict]:
+        items = scanned(*lines)
+        for it in items:
+            it.home = 'open'         # done on the effort branch, not in the base's copy yet
+        return build.plan(items, EFFORT, {}, TODAY, self_handle='alex')['releases']
+
     def point(self, *lines) -> dict:
-        [found] = plan(*lines)['releases']
+        [found] = self.releases(*lines)
         return found
 
     def test_it_waits_for_its_ticket_and_every_one_before_it(self):
@@ -183,8 +189,8 @@ class TheReleasePoint(unittest.TestCase):
         self.assertEqual(self.point(*half)['waits_on'], [ref('C')])
 
     def test_a_flow_nobody_started_does_not_hold_it(self):
-        out = plan(task('A', '[release:: sign-in]', done=True), task('B', '[flow:: Trips]'))
-        self.assertEqual(out['releases'][0]['waits_on'], [])
+        out = self.point(task('A', '[release:: sign-in]', done=True), task('B', '[flow:: Trips]'))
+        self.assertEqual((out['state'], out['waits_on']), ('ready', []))
 
     def test_two_tickets_with_one_name_are_one_point_at_the_last(self):
         out = self.point(task('A', '[release:: sign-in]', done=True), task('B', '[release:: sign-in]'))
@@ -213,9 +219,24 @@ class TheText(unittest.TestCase):
         self.assertIn('· no flow', self.shown(task('A', '[release:: x]')))
 
     def test_work_past_the_last_release_point_is_named(self):
-        self.assertIn('⚠️  no release point after `B`',
+        self.assertIn('⚠️  the last ticket, `B`, has no release point',
                       self.shown(task('A', '[release:: x]'), task('B')))
         self.assertNotIn('no release point', self.shown(task('A'), task('B', '[release:: x]')))
+        self.assertNotIn('no release point', self.shown(task('A', done=True)))
+
+    def test_what_is_done_is_counted_not_listed(self):
+        text = self.shown(task('A', done=True), task('B', '[release:: x]'))
+        self.assertIn('1 to build, 1 done', text)
+        self.assertNotIn(ref('A'), text)
+        self.assertIn(f"  1. [{ref('B')}]", text)
+
+    def test_a_point_that_is_reached_is_shown_until_it_is_released(self):
+        items = scanned(task('A', '[release:: x]', done=True), task('B', '[release:: y]'))
+        self.assertNotIn('release point x', build.render(
+            items, EFFORT, {}, TODAY, False, self_handle='alex')[1])
+        items[0].home = 'open'
+        self.assertIn('⬆ release point x: ready', build.render(
+            items, EFFORT, {}, TODAY, False, self_handle='alex')[1])
 
     def test_a_circle_is_named(self):
         text = self.shown(task('A', f"[after:: {ref('B')}]"),

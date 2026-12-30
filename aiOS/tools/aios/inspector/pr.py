@@ -20,6 +20,7 @@ Usage:
   python3 aiOS/tools/inspector/pr.py policy --pr 207
   python3 aiOS/tools/inspector/pr.py threads --pr 207 [--full]
   python3 aiOS/tools/inspector/pr.py sync   --pr 207 --report <scratchpad>/findings-207.json
+  python3 aiOS/tools/inspector/pr.py verdict --pr 207
   python3 aiOS/tools/inspector/pr.py shard  --pr 207
   python3 aiOS/tools/inspector/pr.py merge  --pr 207 --plan <scratchpad>/shards-207.json <report>…
 """
@@ -28,6 +29,7 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -40,6 +42,10 @@ from aios.inspector.client.github import GitHub
 ADAPTERS = {'github': GitHub, 'ado': Ado}
 # How a ticket the tracker will not hand over fails.
 UNREADABLE = (core.InspectorError, ValueError, OSError, subprocess.CalledProcessError)
+
+
+class NoReview(RuntimeError):
+    """The PR carries no review of ours; `verdict` exits 3, so a script can tell it from an error."""
 
 
 def load_config(path: pathlib.Path | None = None) -> dict:
@@ -335,6 +341,40 @@ def check_changed(client, pr: int, report: dict, config: dict | None = None) -> 
             + '. Re-run `shard` and the review at the current head.')
 
 
+def reviewed_commit(report: dict, head: str) -> str:
+    """The full sha the report was written for, which must be the PR's head: posted on a
+    later commit, an `Approve` would cover changes nobody read."""
+    commit = str(report.get('commit') or '').lower()
+    if not head:
+        raise core.InspectorError('the PR reports no head commit, so there is nothing to match '
+                                  'the review with')
+    if not re.fullmatch(r'[0-9a-f]{7,40}', commit):
+        raise core.InspectorError('the report names no `commit`: set it to the head you reviewed, '
+                                  'as `show` gives it (`head_sha`)')
+    if not head.startswith(commit):
+        raise core.InspectorError(
+            f'this report reviewed {commit[:12]}, but the PR is at {head[:12]}. Review what was '
+            f'pushed since (`git diff {commit[:12]} {head[:12]}`), then set `commit` and post.')
+    return head
+
+
+def cmd_verdict(client, config, args) -> dict:
+    """What the posted review recommends and for which commit, for a script that decides on
+    a merge: `current` is false once the PR has moved on. Raises NoReview when none of ours
+    is posted."""
+    head = client.pull_request(args.pr)['head_sha']
+    summary = next((p for p in client.mine(args.pr) if p.key == core.summary_key(args.pr)), None)
+    if summary is None:
+        raise NoReview(f'no review is posted on PR {args.pr}')
+    found = core.reviewed(summary.body)
+    if found is None:
+        raise core.InspectorError(f'the review on PR {args.pr} names no reviewed commit: it was '
+                                  'posted by an older client. Review the PR again.')
+    recommendation, commit = found
+    return {'pr': args.pr, 'recommendation': recommendation, 'commit': commit, 'head': head,
+            'current': commit == head}
+
+
 def cmd_sync(client, config, args) -> str:
     pr = client.pull_request(args.pr)
     gate = core.release_gate(pr['base'], pr['head'],
@@ -353,6 +393,7 @@ def cmd_sync(client, config, args) -> str:
         raise core.InspectorError(
             f'this is the report of shard {report["shard"]!r}, not a review. The orchestrator '
             'merges every shard report with `merge` and posts that one.')
+    report['commit'] = reviewed_commit(report, pr['head_sha'])
     check_changed(client, args.pr, report, config)
     if warning := basis_warning(client, report, ac_headings(config)):
         print(warning, file=sys.stderr)
@@ -365,7 +406,7 @@ def cmd_sync(client, config, args) -> str:
 def main(argv: list[str] | None = None, client=None, config: dict | None = None) -> int:
     ap = argparse.ArgumentParser(allow_abbrev=False, description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
-    for name in ('show', 'tree', 'body', 'policy'):
+    for name in ('show', 'tree', 'body', 'policy', 'verdict'):
         sub.add_parser(name).add_argument('--pr', type=int, required=True)
     sub.add_parser('story').add_argument('--ticket', type=int, required=True)
     diff = sub.add_parser('diff')
@@ -394,7 +435,11 @@ def main(argv: list[str] | None = None, client=None, config: dict | None = None)
         else:
             out = {'show': cmd_show, 'tree': cmd_tree, 'body': cmd_body,
                    'policy': cmd_policy, 'sync': cmd_sync, 'shard': cmd_shard,
-                   'merge': cmd_merge, 'threads': cmd_threads}[args.cmd](client, config, args)
+                   'merge': cmd_merge, 'threads': cmd_threads,
+                   'verdict': cmd_verdict}[args.cmd](client, config, args)
+    except NoReview as e:
+        print(f'✗ {e}', file=sys.stderr)
+        return 3
     except (core.InspectorError, grading.InspectorError, OSError, ValueError,
             subprocess.CalledProcessError) as e:
         print(f'✗ {e}', file=sys.stderr)
