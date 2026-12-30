@@ -1,11 +1,11 @@
 """build — an effort's tickets in build order, for the owner's `go`, the orchestrator and a
 project's merge script (`orchestrator.runbook.md`).
 
-A ticket here is an item somebody builds: `needs:: task`, an untyped item with a ticket, or
-any item with a flow, a release point or a type nobody knows, since leaving one of those out
-would let the flow read as complete and the point as reached. A question (`QUESTIONS`) with
-none of these is not listed, but it still orders the tickets around it and holds the ones that
-wait on it.
+A ticket here is an item somebody builds: `needs:: task`, an untyped item with a ticket or
+assigned to `agent`, or any item with a flow, a release point or a type nobody knows, since
+leaving one of those out would let the flow read as complete and the point as reached. A
+question (`QUESTIONS`) with none of these is not listed, but it still orders the tickets around
+it and holds the ones that wait on it.
 """
 from __future__ import annotations
 
@@ -86,7 +86,8 @@ def plan(items, effort: str, claims: dict[str, str], today: dt.date, *, self_han
     order, circle = _ordered([i for i in items if i.owner == effort], items)
     tickets = [i for i in order if not scoped_out(i)
                and (i.flows or i.release or _type(i) not in QUESTIONS
-                    and (_type(i) or ticket_of(i.desc)))]
+                    and (_type(i) or ticket_of(i.desc)
+                         or i.assignee.strip().lower() == AGENT))]
     flows: dict[str, tuple[str, list]] = {}
     for it in tickets:
         for name in it.flows:
