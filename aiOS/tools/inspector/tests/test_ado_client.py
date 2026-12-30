@@ -31,11 +31,12 @@ RULES_TOML = '[naming]\nlevel = "medium"\n[string-punctuation]\nlevel = "low"\nc
 RULES = {'naming': {'level': 'medium'}, 'string-punctuation': {'level': 'low', 'ceiling': 'low'}}
 REPO = '/Cargo%20App/_apis/git/repositories/mobile'
 SIGNED = core.signature(ME)
+HEAD = 'abc1234' + 'f' * 33     # what a report's `abc1234` names
 
 PR7 = {'pullRequestId': 7, 'title': 'feat(5): x', 'description': 'Does x.', 'status': 'active',
        'createdBy': {'uniqueName': ME}, 'sourceRefName': 'refs/heads/feat/5-x',
        'targetRefName': 'refs/heads/development',
-       'lastMergeSourceCommit': {'commitId': 'src1'}, 'lastMergeTargetCommit': {'commitId': 'tgt1'},
+       'lastMergeSourceCommit': {'commitId': HEAD}, 'lastMergeTargetCommit': {'commitId': 'tgt1'},
        'lastMergeCommit': {'commitId': 'mrg1'}, 'repository': {'project': {'id': 'proj-id'}}}
 
 
@@ -143,7 +144,7 @@ class GivenAPullRequest(unittest.TestCase):
     def test_THEN_it_is_normalised_with_only_its_linked_work_items(self):
         pr = ado().pull_request(7)
         self.assertEqual((pr['base'], pr['head'], pr['head_sha'], pr['tickets']),
-                         ('development', 'feat/5-x', 'src1', [5]))
+                         ('development', 'feat/5-x', HEAD, [5]))
         self.assertEqual(pr['url'], 'https://dev.azure.com/acme/Cargo%20App/_git/mobile/pullrequest/7')
 
     def test_WHEN_the_diff_is_asked_for_THEN_it_is_three_dot_from_namespaced_refs(self):
@@ -311,7 +312,7 @@ class GivenTheRequiredBuild(unittest.TestCase):
         client = ado(fake)
         return client.build(client.pull_request(7)), fake
 
-    CURRENT = {'lastMergeSourceCommitId': 'src1', 'lastMergeTargetCommitId': 'tgt1',
+    CURRENT = {'lastMergeSourceCommitId': HEAD, 'lastMergeTargetCommitId': 'tgt1',
                'lastMergeCommitId': 'mrg1'}
 
     def test_WHEN_it_validated_this_merge_THEN_approved_and_current(self):
@@ -629,6 +630,25 @@ class GivenTheCli(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn('posted qa:5:lib/a.dart:bad-name', out)
         self.assertEqual(len(fake.writes()), 2)
+        self.assertIn(f'**Reviewed commit:** `{HEAD}` — Waiting for author\n',
+                      fake.writes()[1][2]['comments'][0]['content'])
+
+    def test_WHEN_the_PR_moved_on_since_the_review_THEN_nothing_is_posted(self):
+        fake = FakeAdo({('GET', f'{REPO}/pullRequests/7'):
+                        {**PR7, 'lastMergeSourceCommit': {'commitId': 'b' * 40}}})
+        code, _, err = run_cli(['sync', '--pr', '7', '--report', self.write(report())], ado(fake))
+        self.assertEqual(code, 1)
+        self.assertIn('but the PR is at bbbbbbbbbbbb', err)
+        self.assertEqual(fake.writes(), [])
+
+    def test_WHEN_a_review_is_posted_THEN_verdict_reads_it_back(self):
+        summary = core.render_summary({**report(), 'commit': HEAD}, core.summary_key(7), ME, [])
+        fake = FakeAdo({('GET', f'{REPO}/pullRequests/7/threads'):
+                        {'value': [thread(5, summary, status='closed', path=None)]}})
+        code, out, err = run_cli(['verdict', '--pr', '7'], ado(fake))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out), {'pr': 7, 'recommendation': 'Approve', 'commit': HEAD,
+                                           'head': HEAD, 'current': True})
 
     def test_WHEN_the_report_has_no_line_to_anchor_to_THEN_sync_posts_threads_on_the_PR(self):
         fake = FakeAdo()
