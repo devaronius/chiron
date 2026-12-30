@@ -165,6 +165,8 @@ class TheFlow(unittest.TestCase):
         out = plan(task('A', '[flow:: Sign  in]'), task('B', '[flow:: sign in]'))
         self.assertEqual([(f['flow'], len(f['items'])) for f in out['flows']], [('Sign in', 2)])
         self.assertEqual([t['completes'] for t in out['tickets']], [[], []])
+        # Under one name everywhere, so `completes` can be compared with `flows`.
+        self.assertEqual([t['flows'] for t in out['tickets']], [['Sign in'], ['Sign in']])
 
     def test_a_flow_lists_its_tickets_for_the_recording(self):
         out = plan(task('A', '[flow:: Sign in]', ticket='5001'),
@@ -276,7 +278,7 @@ class TheMapOnTheRemote(unittest.TestCase):
         note.parent.mkdir(parents=True, exist_ok=True)
         note.write_text(f'# Sign in\n\n[branch:: effort/{EFFORT}]\n\n' + ''.join(lines))
         self.git(self.remote, 'add', '-A')
-        self.git(self.remote, 'commit', '-qm', message)
+        self.git(self.remote, 'commit', '--allow-empty', '-qm', message)
 
     def build(self) -> dict:
         self.git(self.repo, 'fetch', '-q', 'origin')
@@ -293,6 +295,16 @@ class TheMapOnTheRemote(unittest.TestCase):
         out = self.build()
         self.assertEqual(out['next'], ref('B'))
         self.assertEqual([r['state'] for r in out['releases']], ['ready', 'waits'])
+
+    def test_an_unpushed_commit_on_a_local_effort_branch_is_not_read(self):
+        self.commit([task('A', '[release:: first]'), task('B', '[release:: second]')], 'start\n')
+        self.git(self.repo, 'fetch', '-q', 'origin')
+        self.git(self.repo, 'branch', f'effort/{EFFORT}', f'origin/effort/{EFFORT}')
+        self.git(self.repo, 'worktree', 'add', '-q', str(self.root / 'wt'), f'effort/{EFFORT}')
+        note = self.root / 'wt/docs/vault' / REL
+        note.write_text(note.read_text().replace('- [ ] A', '- [x] A', 1))
+        self.git(self.root / 'wt', 'commit', '-qam', 'not pushed')
+        self.assertEqual(self.build()['next'], ref('A'))
 
     def test_a_point_is_released_once_the_base_branch_has_its_ticket_done(self):
         done = [task('A', '[release:: first]', done=True), task('B', '[release:: second]')]
