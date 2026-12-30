@@ -152,6 +152,17 @@ class TheNextTicket(unittest.TestCase):
         self.assertEqual(out['next'], ref('Free'))
 
 
+class ThePlan(unittest.TestCase):
+    def test_a_ticket_names_the_plan_its_builder_must_follow(self):
+        # The plan is written under an item of its own, and a done blocker is no longer listed.
+        out = plan(line('Plan the store', '[needs:: Plan]', done=True),
+                   line('Which store', '[needs:: grill]', done=True),
+                   task('A', f"[after:: {ref('Plan the store')}]", f"[after:: {ref('Which store')}]"),
+                   task('B'))
+        self.assertEqual([e['plans'] for e in out['tickets']],
+                         [[{'desc': 'Plan the store', 'src': REL}], []])
+
+
 class TheFlow(unittest.TestCase):
     A, B = ('A', '[flow:: Sign in]'), ('B', '[flow:: Sign in]')
 
@@ -244,6 +255,10 @@ class TheReleasePoint(unittest.TestCase):
                             released=['A'])['warnings']
         self.assertIn('`New`', said)
 
+    def test_a_released_ticket_that_was_reopened_is_not_taken_by_its_old_point(self):
+        [said] = self.built(task('A', '[release:: one]'), released=['A'])['warnings']
+        self.assertIn('`A`', said)
+
     def test_a_point_on_a_scoped_out_ticket_is_named(self):
         gone = task('A', '[release:: one]', done=True) + '  → 2026-12-29 scoped out: not needed\n'
         said = self.built(gone, task('B', '[release:: two]'))['warnings']
@@ -278,6 +293,16 @@ class TheText(unittest.TestCase):
                                   self_handle='alex', base='origin/main')
         self.assertEqual((code, text.splitlines()[0]),
                          (0, f'🏗️ {EFFORT}: 1 to build, 0 done, read from origin/main'))
+
+    def test_the_branch_is_the_efforts_own_notes_not_that_of_a_note_that_lends_it_an_item(self):
+        items = scan_notes([('efforts/works/a_first.md', task('B', f'[owner:: {EFFORT}]')),
+                            (REL, f'[branch:: effort/{EFFORT}]\n\n' + task('A'))])
+        for it in items:
+            it.branch = f'effort/{EFFORT}' if it.src == REL else ''
+        code, text = build.render(items, EFFORT, {}, TODAY, True, self_handle='alex',
+                                  base='origin/main')
+        self.assertEqual(code, 1)
+        self.assertIn(f'effort/{EFFORT}, which origin does not have here', text)
 
     def test_a_ticket_without_a_flow_says_so(self):
         self.assertIn('· no flow', self.shown(task('A', '[release:: x]')))
