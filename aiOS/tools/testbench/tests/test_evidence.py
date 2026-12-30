@@ -13,6 +13,7 @@ import re
 import sys
 import tempfile
 import unittest
+import urllib.error
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
@@ -75,8 +76,8 @@ class GivenAPackageThatFallsShort(PackageCase):
     def test_when_a_screenshot_is_missing_then_the_criterion_is_named(self):
         (self.pkg / 'screenshots/12-AC1.png').unlink()
         self.assertEqual(self.found(),
-                         ['screenshots/12-AC1.png is missing, so is logs/12-AC1.txt, and no '
-                          'gap starts `12-AC1:`'])
+                         ['screenshots/12-AC1.png is missing, so is logs/12-AC1.txt, and '
+                          '`criteria` does not call 12-AC1 a gap'])
 
     def test_when_a_gap_explains_the_missing_screenshot_then_it_passes(self):
         (self.pkg / 'screenshots/12-AC1.png').unlink()
@@ -587,10 +588,22 @@ class GivenTheResultOfATicket(PackageCase):
         self.assertEqual([p['commit'] for p in self.printed('--ticket', '11')[1]['packages']],
                          [SHA, other])
 
-    def test_when_there_is_no_package_then_the_list_is_empty_and_it_exits_1(self):
-        self.assertEqual(self.printed('--ticket', '11'), (1, {'ticket': '11', 'packages': []}))
+    def test_when_there_is_no_package_then_the_list_is_empty_and_it_exits_3(self):
+        # Not 1: that is how Python ends on an error nobody caught (QA on chiron PR 235).
+        self.assertEqual(self.printed('--ticket', '11'), (3, {'ticket': '11', 'packages': []}))
         self.attach()
-        self.assertEqual(self.printed('--ticket', '11', '--commit', 'b' * 40)[0], 1)
+        self.assertEqual(self.printed('--ticket', '11', '--commit', 'b' * 40)[0], 3)
+
+    def test_when_the_tracker_cannot_be_reached_then_it_is_an_error_not_an_absent_package(self):
+        def down(*_, **__):
+            raise urllib.error.URLError('no route to host')
+        self.assertIn('no route to host', self.refused(
+            '--ticket', '11', client=evidence.Ado(ADO_CONFIG, request=down)))
+        self.attach()
+        self.ado._download = down
+        self.assertIn('no route to host', self.refused('--ticket', '11'))
+        with mock.patch.object(evidence.subprocess, 'run', side_effect=FileNotFoundError('gh')):
+            self.assertIn('gh', self.refused('--ticket', '11', client=evidence.GitHub()))
 
     def test_when_the_commit_is_abbreviated_then_it_is_refused(self):
         self.attach()
@@ -654,7 +667,15 @@ class GivenTheResultOfATicket(PackageCase):
 
     def test_when_a_github_comment_only_quotes_the_key_then_it_is_no_package(self):
         client = evidence.GitHub(run=FakeGh(comments=[f'> testbench-key: Sign in@{SHA}\n\nok?']))
-        self.assertEqual(self.printed('--ticket', '12', client=client)[0], 1)
+        self.assertEqual(self.printed('--ticket', '12', client=client)[0], 3)
+
+    def test_when_a_line_was_added_under_the_key_on_github_then_the_package_still_counts(self):
+        # `attach` finds the key anywhere in the comment, so `result` must not lose it.
+        fake = FakeGh()
+        client = evidence.GitHub(run=fake)
+        evidence.attach(self.pkg, client)
+        fake.comments = [body + '\n\nEdited: see the video.' for body in fake.comments]
+        self.assertEqual(self.printed('--ticket', '12', client=client)[0], 0)
 
 
 class GivenWhatTheDryRunLeft(PackageCase):
