@@ -107,6 +107,11 @@ class TheOrder(unittest.TestCase):
     def test_a_type_is_read_whatever_its_capitals(self):
         self.assertEqual(titles(plan(line('A', '[needs:: Task]'))['tickets']), ['A'])
 
+    def test_an_agents_item_without_a_type_or_a_ticket_is_listed(self):
+        out = plan(line('A', '[assignee:: Agent]'), line('Remind Kim', '[assignee:: alex]'),
+                   task('B', '[release:: x]'))
+        self.assertEqual(titles(out['tickets']), ['A', 'B'])
+
     def test_a_mistyped_type_is_listed_and_named(self):
         # Left out, it is missing from the list the owner says `go` to, and a release passes it.
         for ticket in ('', '5001'):
