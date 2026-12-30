@@ -703,6 +703,32 @@ class GivenTheResultOfATicket(PackageCase):
                         evidence.attach(self.pkg, client)
                     self.assertEqual(len(writes()), before)
 
+    def test_when_only_the_second_ticket_carries_another_recording_then_attach_refuses(self):
+        self.attach()
+        del self.fake.relations['11']
+        before = len([c for c in self.fake.calls if c[0] != 'GET'])
+        with self.assertRaisesRegex(EvidenceError, 'on every ticket'):
+            self.attach(criteria=verdicts(**{'12-AC1': 'fails'}))
+        self.assertEqual(len([c for c in self.fake.calls if c[0] != 'GET']), before)
+
+    def test_when_only_a_gap_line_differs_then_it_is_another_recording(self):
+        self.attach()
+        with self.assertRaisesRegex(EvidenceError, 'another recording'):
+            self.attach(gaps=['the log was not read whole'])
+
+    def test_when_a_github_comment_only_quotes_the_key_then_attach_still_attaches(self):
+        fake = FakeGh(comments=[f'> testbench-key: Sign in@{SHA}'])
+        lines = evidence.attach(self.pkg, evidence.GitHub(run=fake))
+        self.assertTrue(all('attached' in line for line in lines), lines)
+
+    def test_when_gh_answers_no_json_or_the_board_an_unreadable_error_then_it_is_an_error(self):
+        self.refused('--ticket', '11', client=evidence.GitHub(run=lambda *_: 'oops'))
+        error = urllib.error.HTTPError('u', 502, 'bad', {}, io.BytesIO(b'\xff\xfe'))
+        with mock.patch.object(evidence.urllib.request, 'urlopen', side_effect=error), \
+                mock.patch.object(evidence, 'authorization', return_value='x'):
+            self.assertIn('HTTP 502', self.refused('--ticket', '11',
+                                                   client=evidence.Ado(ADO_CONFIG)))
+
     def zipped(self, text, name=f'sign-in-{SHA[:7]}/manifest.json'):
         out = io.BytesIO()
         with zipfile.ZipFile(out, 'w') as zf:
