@@ -96,6 +96,14 @@ class TheOrder(unittest.TestCase):
                    line('Untyped story', '[title:: Untyped]', ticket='5001'))
         self.assertEqual(titles(out['tickets']), ['A', 'Untyped'])
 
+    def test_an_item_with_a_flow_or_a_release_point_is_listed_whatever_its_type(self):
+        # Left out, it would let the flow read as complete and the point as reached.
+        for fields in (['[needs:: Task]'], [], ['[needs:: chore]']):
+            out = plan(task('A', '[flow:: Sign in]'), line('B', *fields, '[flow:: Sign in]'),
+                       line('C', *fields, '[release:: x]'))
+            self.assertEqual(titles(out['tickets']), ['A', 'B', 'C'], fields)
+            self.assertEqual(out['tickets'][0]['completes'], [])
+
     def test_a_scoped_out_ticket_is_left_out(self):
         out = plan(task('A', '[flow:: Sign in]', done=True)
                    + '  → 2026-12-29 scoped out: the backend does it\n',
@@ -168,6 +176,12 @@ class TheFlow(unittest.TestCase):
         # Under one name everywhere, so `completes` can be compared with `flows`.
         self.assertEqual([t['flows'] for t in out['tickets']], [['Sign in'], ['Sign in']])
 
+    def test_a_flow_that_another_map_names_too_is_a_warning(self):
+        items = scan_notes([(REL, task('A', '[flow:: Sign in]', '[release:: x]')),
+                            ('efforts/works/other.md', task('B', '[flow:: sign in]'))])
+        said = build.plan(items, EFFORT, {}, TODAY, self_handle='alex')['warnings']
+        self.assertEqual(said, ['flow Sign in is also on `other` (`B`): one map must hold all of it'])
+
     def test_a_flow_lists_its_tickets_for_the_recording(self):
         out = plan(task('A', '[flow:: Sign in]', ticket='5001'),
                    task('B', '[flow:: Sign in]', ticket='5002'), task('C', ticket='5003'))
@@ -175,11 +189,14 @@ class TheFlow(unittest.TestCase):
 
 
 class TheReleasePoint(unittest.TestCase):
-    def releases(self, *lines) -> list[dict]:
+    def built(self, *lines, released=()) -> dict:
         items = scanned(*lines)
-        for it in items:
-            it.home = 'open'         # done on the effort branch, not in the base's copy yet
-        return build.plan(items, EFFORT, {}, TODAY, self_handle='alex')['releases']
+        for it in items:             # done on the effort branch, not in the base's copy yet
+            it.home = 'done' if it.desc in released else 'open'
+        return build.plan(items, EFFORT, {}, TODAY, self_handle='alex')
+
+    def releases(self, *lines, **kw) -> list[dict]:
+        return self.built(*lines, **kw)['releases']
 
     def point(self, *lines) -> dict:
         [found] = self.releases(*lines)
@@ -197,6 +214,31 @@ class TheReleasePoint(unittest.TestCase):
     def test_a_flow_nobody_started_does_not_hold_it(self):
         out = self.point(task('A', '[release:: sign-in]', done=True), task('B', '[flow:: Trips]'))
         self.assertEqual((out['state'], out['waits_on']), ('ready', []))
+
+    def test_new_work_on_a_released_flow_holds_no_other_point(self):
+        lines = [task('A', '[flow:: Sign in]', '[release:: one]', done=True),
+                 task('B', '[release:: two]', done=True), task('C', '[flow:: Sign in]')]
+        self.assertEqual([r['state'] for r in self.releases(*lines, released=['A'])],
+                         ['released', 'ready'])
+        self.assertEqual([r['state'] for r in self.releases(*lines)], ['waits', 'waits'])
+
+    def test_one_name_written_in_two_ways_is_one_point(self):
+        out = self.point(task('A', '[release:: Sign-in]', done=True), task('B', '[release:: sign-in]'))
+        self.assertEqual((out['name'], out['after']), ('Sign-in', ref('B')))
+
+    def test_work_no_open_point_takes_to_the_base_is_named(self):
+        point, new = task('A', '[release:: one]', done=True), 'nothing takes it to the base branch'
+        for late in (task('B'), task('B', done=True)):
+            [said] = self.built(point, late, released=['A'])['warnings']
+            self.assertIn('`B`', said)
+            self.assertIn(new, said)
+        self.assertEqual(self.built(point, task('B', '[release:: two]'), released=['A'])['warnings'], [])
+        self.assertEqual(self.built(point, released=['A'])['warnings'], [])
+
+    def test_a_point_on_a_scoped_out_ticket_is_named(self):
+        gone = task('A', '[release:: one]', done=True) + '  → 2026-12-29 scoped out: not needed\n'
+        said = self.built(gone, task('B', '[release:: two]'))['warnings']
+        self.assertEqual(said, ['release point one is on `A`, which was scoped out: move it'])
 
     def test_two_tickets_with_one_name_are_one_point_at_the_last(self):
         out = self.point(task('A', '[release:: sign-in]', done=True), task('B', '[release:: sign-in]'))
@@ -225,7 +267,7 @@ class TheText(unittest.TestCase):
         self.assertIn('· no flow', self.shown(task('A', '[release:: x]')))
 
     def test_work_past_the_last_release_point_is_named(self):
-        self.assertIn('⚠️  the last ticket, `B`, has no release point',
+        self.assertIn('⚠️  no release point from `B` on: nothing takes it to the base branch',
                       self.shown(task('A', '[release:: x]'), task('B')))
         self.assertNotIn('no release point', self.shown(task('A'), task('B', '[release:: x]')))
         self.assertNotIn('no release point', self.shown(task('A', done=True)))
@@ -273,18 +315,27 @@ class TheMapOnTheRemote(unittest.TestCase):
         subprocess.run(['git', '-C', str(at), '-c', 'user.name=t', '-c', 'user.email=t@example.com',
                         '-c', 'commit.gpgsign=false', *args], check=True, capture_output=True)
 
-    def commit(self, lines, message):
+    def commit(self, lines, message, marked=True):
         note = self.remote / 'docs/vault' / REL
         note.parent.mkdir(parents=True, exist_ok=True)
-        note.write_text(f'# Sign in\n\n[branch:: effort/{EFFORT}]\n\n' + ''.join(lines))
+        note.write_text('# Sign in\n\n' + f'[branch:: effort/{EFFORT}]\n\n' * marked + ''.join(lines))
         self.git(self.remote, 'add', '-A')
         self.git(self.remote, 'commit', '--allow-empty', '-qm', message)
 
+    def refused(self) -> str:
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(['--build', EFFORT, '--json'], vault=self.vault())
+        self.assertEqual((code, out.getvalue()), (1, ''))
+        return err.getvalue()
+
+    def vault(self) -> Vault:
+        return Vault({**DEFAULT_CONFIG, 'baseBranch': 'main'}, repo_root=self.repo,
+                     aios_dir=self.repo / 'aiOS')
+
     def build(self) -> dict:
         self.git(self.repo, 'fetch', '-q', 'origin')
-        vault = Vault({**DEFAULT_CONFIG, 'baseBranch': 'main'}, repo_root=self.repo,
-                      aios_dir=self.repo / 'aiOS')
-        out = io.StringIO()
+        vault, out = self.vault(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = cli.main(['--build', EFFORT, '--json', '--today', '2026-12-30'], vault=vault)
         self.assertEqual(code, 0, out.getvalue())
@@ -295,6 +346,18 @@ class TheMapOnTheRemote(unittest.TestCase):
         out = self.build()
         self.assertEqual(out['next'], ref('B'))
         self.assertEqual([r['state'] for r in out['releases']], ['ready', 'waits'])
+        self.assertEqual((out['branch'], out['read_from']),
+                         (f'effort/{EFFORT}', f'origin/effort/{EFFORT}'))
+
+    def test_a_branch_this_clone_has_not_fetched_is_an_error_not_the_bases_copy(self):
+        # The base's copy shows the flow's other tickets as open, so nothing would complete it.
+        self.assertIn(f'effort/{EFFORT}, which origin does not have here', self.refused())
+
+    def test_an_effort_with_no_branch_of_its_own_says_so(self):
+        self.git(self.remote, 'checkout', '-q', 'main')
+        self.commit([task('A')], 'no marker', marked=False)
+        out = self.build()
+        self.assertEqual((out['branch'], out['read_from']), ('', 'origin/main'))
 
     def test_an_unpushed_commit_on_a_local_effort_branch_is_not_read(self):
         self.commit([task('A', '[release:: first]'), task('B', '[release:: second]')], 'start')
