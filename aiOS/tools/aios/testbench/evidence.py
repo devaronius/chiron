@@ -38,8 +38,9 @@ packages attached to a ticket, only those of `--commit` when given, and prints J
     {"ticket": "50822", "packages": [{"flow": …, "commit": …, "branch": …,
       "criteria": {"50822-AC1": "shown", "50823-AC1": "fails"}, "gaps": ["<one per line>"]}]}
 
-It exits 0 with at least one package, 1 with none, and 2, printing no JSON, when a package
-cannot be read or was made without `criteria`: that is never the same as nothing failing.
+It exits 0 with at least one package and 3 with none. Any other code is an error and prints
+no JSON: 2 when the tracker cannot be reached, or when a package cannot be read or was made
+without `criteria`. None of these is the same as nothing failing.
 
 **No code path moves a ticket.** The testbench records; the effort's owner gives the
 verdict. Nothing here changes a work item's state or an issue's labels: on Azure DevOps it
@@ -240,15 +241,14 @@ def problems(package: pathlib.Path, manifest: dict) -> list[str]:
                  `criteria` calls a gap have one
     """
     found, criteria = _claims(manifest)
-    gaps = manifest['gaps'] if isinstance(manifest.get('gaps'), list) else []
     verdicts = manifest['criteria'] if isinstance(manifest.get('criteria'), dict) else {}
     for tid, ac in criteria:
         name = f'{tid}-{ac}'
         if (not (package / shot(tid, ac)).is_file()
                 and not (package / excerpt(tid, ac)).is_file()
-                and not _gap_reasons(gaps, name) and verdicts.get(name) != 'gap'):
-            found.append(f'{shot(tid, ac)} is missing, so is {excerpt(tid, ac)}, and no '
-                         f'gap starts `{name}:`')
+                and verdicts.get(name) != 'gap'):
+            found.append(f'{shot(tid, ac)} is missing, so is {excerpt(tid, ac)}, and '
+                         f'`criteria` does not call {name} a gap')
     videos = manifest.get('videos')
     if not isinstance(videos, list) or not videos:
         found.append('`videos` must name at least one recording of the flow')
@@ -563,10 +563,10 @@ class GitHub:
         return any(needle in body for body in self._comments(ticket))
 
     def packages(self, ticket: str) -> list[tuple[str, str]]:
-        """Each package a comment names in its last line, as `attach` writes it: the key
+        """Each package a comment names on a line of its own, as `attach` writes it: the key
         and its draft release's tag. The release is what counts, since only the repository's
         writers can make one and anyone may comment on a public issue."""
-        lines = [(body.rstrip().splitlines() or [''])[-1] for body in self._comments(ticket)]
+        lines = [line.strip() for body in self._comments(ticket) for line in body.splitlines()]
         named = [(line, KEY.fullmatch(line)) for line in dict.fromkeys(lines)]
         return [(line, f'testbench/{slug(key.groupdict())}') for line, key in named if key]
 
@@ -812,10 +812,10 @@ def main(argv: list[str] | None = None, client=None, config: dict | None = None)
         if args.verb == 'result':
             data = result(args.ticket, client, args.commit)
             print(json.dumps(data, indent=2, ensure_ascii=False))
-            return 0 if data['packages'] else 1
+            return 0 if data['packages'] else 3   # not 1, an uncaught error's code
         for line in attach(args.package, client):
             print(line)
         return 0
-    except EvidenceError as error:
+    except (EvidenceError, OSError) as error:   # OSError: no network, no `gh`
         print(f'evidence: {error}', file=sys.stderr)
         return 2

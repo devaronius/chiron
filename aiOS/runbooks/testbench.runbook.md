@@ -112,8 +112,8 @@ Nothing else sits at its root, and each folder holds only its kind (`.mp4` and i
   | Verdict | When |
   |---|---|
   | `shown` | its screenshot or excerpt shows all of what it asks, and the app logged no error at its step |
-  | `fails` | the app does something else than it asks, **or** the screen shows it while the app logged an error at its step |
-  | `gap` | you could not show it, or only part of it, and what you did see was right |
+  | `fails` | the app does something else than it asks, **or** the screen shows it while the app logged an error at its step, **or** it is the first one the app itself keeps you from: it crashes, hangs or blocks the way |
+  | `gap` | you could not show it, or only part of it, and what you did see was right; also each one after a criterion the app itself blocked |
 
 - **An error the app logged** is an exception, a framework error, a crash or an ANR, or a request that failed. Two things are none: **the failure the criterion itself asks for** (a wrong code it wants refused, answered with a 400, and the exception the app logs for it), and what the device's own system logs. Name both in your report all the same.
 - Every `gap` has a line in `gaps` that **starts** `<ticket>-<ac>:` and says why, and no other criterion has one. A criterion shown in part keeps its screenshot, and its line names the part that is missing.
@@ -124,7 +124,7 @@ Nothing else sits at its root, and each folder holds only its kind (`.mp4` and i
 ### 1. Pin the commit
 
 ```
-git fetch origin <branch>
+git fetch origin <branch> <the branch it merges into, for a ticket's own branch>
 git rev-parse origin/<branch>
 ```
 
@@ -165,7 +165,7 @@ Do Not Disturb hides banners, not the status bar: every screenshot and frame sho
 4. **Drive the flow** step by step, from the criteria. **Mark the log** at each step (`logs mark "<step>"`), so a line in it can be tied to the step it came from; leave `/` out of the mark, which the scope reads as a path. At each point a criterion describes, **take its screenshot** into `screenshots/<ticket>-<ac>.png`, then look at it. A screenshot you did not look at is not evidence: name what it shows in your report, in one line.
 5. **Stop the recording** after the flow's last step, naming `video/flow.mp4` again: a device CLI served to a remote client writes where `record stop` says, and without a path into the folder it runs in. Then `python3 aiOS/tools/testbench/evidence.py collect --package <scratchpad>/tb-evidence-<flow>` moves a recording still at the package's root into `video/`. An Android phone may cut a long recording into parts (`flow.mp4`, `flow.part-002.mp4`, …); `collect` moves them all, and every part goes in the manifest's `videos`. Stop the timings into `timings.json`, and the log.
 
-**A criterion that fails** (the screen shows something else, an error, a crash) still gets its screenshot, and its line in your report says what it shows and what the criterion asked for. It is `fails`, never a gap. You do not stop the flow at it unless the app cannot go on; if it cannot, the criteria after it are gaps that say so.
+**A criterion that fails** (the screen shows something else, an error, a crash) still gets its screenshot, and its line in your report says what it shows and what the criterion asked for. It is `fails`, never a gap. You do not stop the flow at it unless the app cannot go on. If it cannot, also when it never started, **the first criterion it blocks is `fails`**, with a screenshot or the log's excerpt, and the ones after it are gaps that name that failure.
 
 **Read the log.** The screen shows what the user saw; the log shows what the app did meanwhile, and catches what the screen hides. Read the whole log where the device CLI keeps it (it names the path) and, when the device CLI has one, the network log. Look for exceptions and stack traces, the framework's errors, a crash or an ANR, and requests that failed (a 4xx or 5xx status, a timeout). Tie each to the step whose mark precedes it: an error the app logged at a criterion's step makes that criterion `fails`, whatever the screen shows ([what counts as one](#the-package)). Copy each finding's lines into `logs/<name>.txt` (`logs/<ticket>-<ac>.txt` when it shows a criterion) with every token, session or cookie value written as `<redacted>`; the full log never goes into the package. A development account's typed access code or PIN is not a secret.
 
@@ -173,7 +173,7 @@ Do Not Disturb hides banners, not the status bar: every screenshot and frame sho
 
 ### 5. Write the gaps
 
-Everything the package does not show: a criterion you could not reach or photograph, a step the device cannot do (on a simulator: a push, a camera, a fingerprint), a recording that broke off, timings you could not take. One line each.
+Everything the package does not show: a criterion you could not reach or photograph, a step the device cannot do (on a simulator: a push, a camera, a fingerprint), a recording that broke off, timings you could not take, **a log you did not take or did not read whole**. One line each. The first criterion the app itself kept you from is `fails`, not a gap (step 4).
 
 ### 6. Write the manifest and check it
 
