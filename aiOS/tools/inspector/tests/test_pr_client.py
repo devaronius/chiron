@@ -440,6 +440,16 @@ class GivenCheckRuns(unittest.TestCase):
         self.assertEqual(build_state([ok, {**ok, 'conclusion': 'skipped'}]), 'approved')
         self.assertEqual(build_state([ok, {**ok, 'conclusion': 'failure'}]), 'failed')
 
+    def test_WHEN_every_check_was_skipped_THEN_nothing_ran(self):
+        skipped = {'name': 'dart', 'status': 'completed', 'conclusion': 'skipped'}
+        self.assertEqual(build_state([skipped, skipped]), 'none')
+        fake = cli_gh(PR7)
+        fake.answers[f'api repos/{{owner}}/{{repo}}/commits/{HEAD}/check-runs'] = (
+            json.dumps(skipped))
+        code, out, err = run_cli(['policy', '--pr', '7'], GitHub(CONFIG, run=fake))
+        self.assertEqual(code, 0, err)
+        self.assertEqual((json.loads(out)['state'], json.loads(out)['current']), ('none', False))
+
 
 class GivenAWorkingTree(unittest.TestCase):
     def test_WHEN_an_untracked_package_holds_tests_THEN_its_dart_files_count(self):
@@ -933,6 +943,12 @@ class GivenBody(unittest.TestCase):
     def test_WHEN_the_body_check_ran_on_the_head_THEN_a_missing_heading_is_left_to_it(self):
         runs = [{'name': 'body', 'status': 'completed', 'conclusion': 'failure'}]
         self.assertNotIn(self.MISSING, self.body(runs))
+
+    def test_WHEN_the_body_check_was_skipped_THEN_a_missing_heading_is_reported(self):
+        skipped = {'name': 'body', 'status': 'completed', 'conclusion': 'skipped'}
+        self.assertIn(self.MISSING, self.body([skipped]))
+        # A PR marked ready without a new push has both on one head.
+        self.assertNotIn(self.MISSING, self.body([skipped, {**skipped, 'conclusion': 'failure'}]))
 
     def test_WHEN_only_other_checks_ran_THEN_a_missing_heading_is_reported(self):
         runs = [{'name': 'dart', 'status': 'completed', 'conclusion': 'success'}]
