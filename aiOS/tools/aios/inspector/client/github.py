@@ -72,7 +72,8 @@ def commentable_lines(diff: str) -> dict[str, set[int]]:
 
 def build_state(runs: list[dict]) -> str:
     """One word for a head commit's check runs: none, queued, running, approved, failed."""
-    if not runs:
+    # A skipped job leaves a completed check run too, but nothing ran.
+    if all(r.get('conclusion') == 'skipped' for r in runs):
         return 'none'
     if any(r['status'] == 'queued' for r in runs):
         return 'queued'
@@ -183,7 +184,8 @@ class GitHub:
     def body_checked_by_ci(self, pr: dict) -> bool:
         """Whether the configured `bodyCheck` ran on the head and already judged headings."""
         return bool(self.body_check) and any(
-            r['name'] == self.body_check for r in self.check_runs(pr['head_sha']))
+            r['name'] == self.body_check and r['conclusion'] != 'skipped'
+            for r in self.check_runs(pr['head_sha']))
 
     def check_runs(self, sha: str) -> list[dict]:
         raw = self.run(['api', f'repos/{{owner}}/{{repo}}/commits/{sha}/check-runs',
@@ -193,8 +195,9 @@ class GitHub:
     def build(self, pr: dict) -> dict:
         runs = self.check_runs(pr['head_sha'])
         # Asked for by the head SHA, so every run returned is current by construction; a
-        # head with no runs yet is `none`, never approved.
-        return {'head': pr['head_sha'], 'state': build_state(runs), 'current': bool(runs),
+        # head where nothing ran is `none`, never approved.
+        state = build_state(runs)
+        return {'head': pr['head_sha'], 'state': state, 'current': state != 'none',
                 'checks': runs}
 
     def worktree_hint(self, pr: dict) -> str:

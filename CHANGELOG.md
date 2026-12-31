@@ -7,6 +7,13 @@ unit** — `VERSION` covers everything under `aiOS/`, `seeds/`, `skills/` and `h
 - **minor** — new files, skills or templates; backward compatible
 - **patch** — fixes to existing files
 
+## [Unreleased]
+
+### Fixed
+
+- **On GitHub, `pr.py policy` answers `none` for a commit whose checks were all skipped**, such as a draft PR that CI skips, where it said `approved` (#247).
+- **`pr.py body` reports a missing template heading when the `bodyCheck` run was skipped**, where it left the heading to a check that never ran (#247).
+
 ## [4.21.0] — 2026-12-30
 
 ### Added

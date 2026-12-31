@@ -47,7 +47,7 @@ Everything else — how you judge, how you grade, what you refuse — is identic
 | `verdict` *(optional)* | what the posted review recommends and for which commit, for a script that decides on a merge |
 | `body` *(optional)* | the published PR body's breaks of the project's template, each with its `rule`, a `summary` and a `fix` |
 | `threads` *(optional)* | every thread on the PR, each flagged `mine` or not; `--full` gives each comment whole |
-| `policy` *(optional)* | the build-validation run for the PR's head: `running`, `queued` or `approved`, and whether it is `current` |
+| `policy` *(optional)* | the build-validation run for the PR's head: `running`, `queued`, `approved`, `failed`, or `none` when nothing ran, and whether it is `current` |
 
 Six more keys under `agents.inspector` tune the shipped client: `acHeadings` (the headings a ticket's acceptance criteria sit under, `Acceptance` or `Acceptance criteria` by default; a project whose tickets say `## Done when` names that), `testAffecting` (what `tree` counts as able to change a test result — a path suffix such as `.py` or `package.json`, or a folder ending in `/` such as `fixtures/`; with none set, every dirty path counts), `releaseTargets` and `releaseSources` (branches whose PRs are release integration, which `sync` refuses), `bodyCheck` (on GitHub, the CI check that already fails a body missing a template heading, so `body` leaves that to it), and `bodyScript` (the project's own body check, which `body` runs in place of the shipped one). When `story` reports no acceptance criteria, its `reason` names the headings it looked for: if the ticket plainly has criteria under another heading, say in the report that `acHeadings` is unset for it rather than reporting `missing-ac`.
 
