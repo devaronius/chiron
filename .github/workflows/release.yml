@@ -121,4 +121,15 @@ jobs:
           fi
           git tag "v$VERSION" "$merge"
           git push -q origin "v$VERSION"
-          git push -q origin --delete "release/v$VERSION"
+          # With "Automatically delete head branches" on, GitHub deletes the branch at the
+          # merge, possibly while this runs: a failed delete is an error only if the branch
+          # is still there. ls-remote exits 2 when it is not.
+          if ! git push -q origin --delete "release/v$VERSION"; then
+            rc=0
+            git ls-remote --exit-code origin "refs/heads/release/v$VERSION" >/dev/null || rc=$?
+            if [ "$rc" != 2 ]; then
+              echo "::error::v$VERSION is released and tagged, but release/v$VERSION could not be deleted: delete it by hand."
+              exit 1
+            fi
+            echo "release/v$VERSION was already deleted."
+          fi
